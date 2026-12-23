@@ -14,7 +14,7 @@ import (
 )
 
 // Ce que fait le passage automatique, réglé dans l'unité systemd : « run » suit les choix du fichier (prévient, installe ce qui
-// est en auto), « check » observe seulement (ni message ni installation). L'unité fournie observe ; `init` pose la question.
+// est en auto), « check » observe seulement (ni message ni installation). L'unité fournie observe ; `init` la fait suivre les choix.
 
 const (
 	passRun   = "run"
@@ -101,9 +101,9 @@ func passText(mode string, auto bool) string {
 	return "commande de l'unité non reconnue"
 }
 
-// scheduleStep règle le passage automatique pendant init. wanted : --passage ("" : non donné). fresh : init vient d'écrire
-// l'unité. Une unité déjà là n'est changée que sur une réponse ou une option explicite.
-func scheduleStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, wanted string, yes, fresh, auto bool, log func(string)) (int, error) {
+// scheduleStep règle ce que lance le passage automatique pendant init. wanted : --passage ("" : non donné). fresh : init vient
+// d'écrire l'unité, elle suit alors les choix. Une unité déjà là n'est changée que sur une réponse (timerStep) ou une option.
+func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes, fresh, auto bool, log func(string)) (int, error) {
 	mode, override := schedule(env)
 	if override {
 		if wanted != "" && wanted != mode {
@@ -119,44 +119,23 @@ func scheduleStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, wante
 		}
 		return 0, nil
 	}
+	quiet := false
 	switch {
 	case wanted != "":
-	case yes && fresh:
-		wanted = passRun
-	case mode == passRun:
+	case fresh:
+		wanted, quiet = passRun, !yes // au terminal, la question qui suit le dit
+	case mode == passRun || !yes:
 		return 0, nil
-	case yes: // unité déjà là, en observation : on ne la change pas sans le demander
+	default: // unité déjà là, en observation : on ne la change pas sans le demander
 		log(" " + pal.warn("⚠") + " passage automatique : " + passText(mode, auto) + ". Pour qu'il suive vos choix :")
 		log("     " + pal.cyan(runModeCmd))
 		return 0, nil
-	default:
-		log("")
-		log(pal.title("Passage automatique, toutes les heures", ""))
-		log(pal.bar(""))
-		first := "suivre vos choix : prévenir, et installer ce qui est en auto après le délai"
-		if !auto {
-			first = "suivre vos choix : prévenir (aucune application n'est en auto, rien ne s'installe seul)"
-		}
-		pal.para(pal.wrap("1", "1")+"  ", first, nil, log)
-		pal.para(pal.wrap("1", "2")+"  ", "observer seulement : ni message, ni installation", nil, log)
-		log(pal.end(""))
-		for wanted == "" {
-			a, err := pr.ask("Votre choix (Entrée : 1) : ")
-			if err != nil {
-				return 0, nil // pas de réponse : l'unité reste telle quelle
-			}
-			switch a {
-			case "", "1":
-				wanted = passRun
-			case "2":
-				wanted = passCheck
-			default:
-				log("réponse non comprise : 1 ou 2")
-			}
-		}
 	}
 	if err := setSchedule(env, run, wanted); err != nil {
 		return 0, fmt.Errorf("réglage du passage automatique impossible : %w", err)
+	}
+	if quiet {
+		return 0, nil
 	}
 	for i, l := range pal.wrapped("passage automatique : "+passText(wanted, auto), 0) {
 		log(" " + map[bool]string{true: pal.ok("✓"), false: " "}[i == 0] + " " + l)

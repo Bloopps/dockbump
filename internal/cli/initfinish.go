@@ -14,15 +14,19 @@ import (
 // Les dernières questions d'init : où envoyer les alertes, faut-il lancer le passage toutes les heures, et la page de suivi.
 // Toutes peuvent attendre : relancer init repose celles qui restent. Jamais posées avec --yes, qui n'active rien.
 
-// finishSetup pose les questions utiles ; vrai si quelque chose a été réglé.
-func finishSetup(env *Env, pal palette, pr *prompter, run dockerx.Runner, p paths.Paths, log func(string)) bool {
+// finishSetup pose les questions utiles ; vrai si quelque chose a été réglé. passage : --passage. auto : une pile est en auto.
+func finishSetup(env *Env, pal palette, pr *prompter, run dockerx.Runner, p paths.Paths, passage string, auto bool, log func(string)) bool {
+	mode, override := schedule(env)
+	t := timerState{on: timerOn(run), auto: auto, observes: mode == passCheck}
+	// une unité en observation que personne n'a choisie : la réponse la fera suivre les choix
+	t.follow = t.observes && !override && passage != passCheck
 	done := false
-	if mode, _ := schedule(env); mode != passCheck { // en observation, aucun message ne part : rien à demander
+	if !t.observes || t.follow { // en observation, aucun message ne part : pas d'adresse à demander
 		done = webhookStep(env, pal, pr, p, log)
 	}
-	timer := timerStep(env, pal, pr, run, log)
-	done = pageStep(env, pal, pr, run, log) || timer || done
-	if timer {
+	started := timerStep(env, pal, pr, run, t, log)
+	done = pageStep(env, pal, pr, run, log) || started || done
+	if started {
 		firstPass(pal, run, p, log)
 	}
 	return done
@@ -114,29 +118,54 @@ func webhookStep(env *Env, pal palette, pr *prompter, p paths.Paths, log func(st
 	}
 }
 
-// timerStep propose de lancer le passage toutes les heures. Sans réponse, rien n'est activé.
-func timerStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, log func(string)) bool {
-	if _, there := exists(filepath.Join(env.UnitDir, timerUnit)); !there {
+// timerState : où en est le passage automatique. observes : il ne fait qu'observer ; follow : et init peut changer cela.
+type timerState struct{ on, auto, observes, follow bool }
+
+// timerOn dit si le minuteur tourne, et tournera encore après un redémarrage.
+func timerOn(run dockerx.Runner) bool {
+	return timerActive(run) && run.Run([]string{"systemctl", "is-enabled", timerUnit}, false, 30*time.Second).RC == 0
+}
+
+// timerStep propose, en une question, le passage de chaque heure. Sans réponse, rien n'est changé.
+func timerStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, t timerState, log func(string)) bool {
+	if _, there := exists(filepath.Join(env.UnitDir, timerUnit)); !there || (t.on && !t.follow) {
 		return false
 	}
-	if timerActive(run) && run.Run([]string{"systemctl", "is-enabled", timerUnit}, false, 30*time.Second).RC == 0 {
-		return false
+	what, question := "Toutes les heures, dockbump cherche les nouvelles versions et vous prévient. Il n'installe rien.", "L'activer ? [O/n] "
+	switch {
+	case t.on:
+		what, question = "Il tourne déjà, mais observe seulement : ni message, ni installation.", "Lui faire suivre vos choix ? [O/n] "
+	case t.observes && !t.follow:
+		what = "Toutes les heures, dockbump cherche les nouvelles versions, sans message ni installation."
+	case t.auto:
+		what = "Toutes les heures, dockbump cherche les nouvelles versions, vous prévient, et installe celles des piles en auto après leur délai."
 	}
 	log("")
+	log(pal.title("Passage automatique", ""))
+	log(pal.bar(""))
+	pal.para("", what, nil, log)
+	log(pal.end(""))
 	for {
-		a, err := pr.ask("Vérifier automatiquement toutes les heures, dès maintenant ? [O/n] ")
+		a, err := pr.ask(question)
 		if err != nil {
 			return false
 		}
 		switch strings.ToLower(a) {
 		case "", "o", "oui", "y", "yes":
+			if t.follow {
+				if err := setSchedule(env, run, passRun); err != nil {
+					log(" " + pal.warn("⚠") + " passage automatique non réglé : " + textutil.CleanText(err.Error(), 200))
+					return false
+				}
+			}
 			if r := run.Run([]string{"systemctl", "enable", "--now", timerUnit}, true, 60*time.Second); r.RC != 0 {
 				log(" " + pal.warn("⚠") + " passage automatique non activé : " + shortErr(r))
 				return false
 			}
-			log(" " + pal.ok("✓") + " passage automatique activé, toutes les heures")
+			log(" " + pal.ok("✓") + " passage automatique activé")
 			return true
 		case "n", "non", "no":
+			log(" " + pal.dim("passage automatique : plus tard, en relançant sudo dockbump init"))
 			return false
 		}
 		log("réponse non comprise : o ou n")

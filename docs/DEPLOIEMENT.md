@@ -18,17 +18,16 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` pose huit questions. Les réponses conseillées pour commencer :
+`init` pose sept questions. Les réponses conseillées pour commencer :
 
 | Question | Réponse |
 | --- | --- |
 | Continuer ? | `o` : il installe ses unités `systemd` et crée ses dossiers |
 | Le délai avant une installation automatique | Entrée : 3 jours |
 | Les applications à suivre | Entrée : toutes, en « prévenir » |
-| Écrire ce fichier ? | `o` : il enregistre vos choix |
-| Ce que fait le passage automatique | Entrée : suivre vos choix |
+| Enregistrer ces choix ? | `o` : il enregistre vos choix |
 | L'adresse des alertes | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
-| Vérifier automatiquement toutes les heures ? | Entrée : oui |
+| Activer le passage automatique, toutes les heures ? | Entrée : oui |
 | Activer la page de suivi ? | `o` si vous la voulez : `init` donne son adresse. Entrée : non, car elle n'a pas de mot de passe |
 
 Il ne met rien à jour et ne touche à aucun conteneur.

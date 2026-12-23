@@ -212,7 +212,7 @@ func applyEditShown(env *Env, g globals, path string, p *prompter, yes bool, old
 		log("annulé : le fichier relu est invalide, l'ancien est remis en place : " + err.Error())
 		return 1, nil
 	}
-	if show != nil { // init dit ensuite lui-même « c'est écrit »
+	if show != nil { // init dit ensuite lui-même que c'est enregistré
 		log("copie de l'ancien fichier : " + backup)
 		return 0, nil
 	}

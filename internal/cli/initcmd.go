@@ -190,35 +190,33 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			}
 			log(" " + pal.ok("✓") + " vos réglages sont repris de " + p.Config)
 			auto := anyAuto(ch)
-			code, err := scheduleStep(env, pal, pr, run, passage, yes, true, auto, log)
+			code, err := scheduleStep(env, pal, run, passage, yes, true, auto, log)
 			if err != nil {
 				return code, err
 			}
-			if !yes && finishSetup(env, pal, pr, run, p, log) {
+			if !yes && finishSetup(env, pal, pr, run, p, passage, auto, log) {
 				checks = ck.all(sub.flags["--skip-checks"])
 			}
 			mode, _ := schedule(env)
 			todoSection(pal, checks, passText(mode, auto), stacks.Watchtowers(run), log)
 			return code, nil
 		}
-		mode, override := schedule(env)
-		if !g.dryRun && (passage != "" || (!yes && !override && mode == passCheck)) { // le seul réglage d'init hors du fichier
+		if !g.dryRun && passage != "" { // le seul réglage d'init hors du fichier
 			ch, err := env.LoadChoices(p.Config)
 			if err != nil {
 				return 0, err
 			}
-			if code, err := scheduleStep(env, pal, pr, run, passage, yes, false, anyAuto(ch), log); err != nil || code != 0 || passage != "" {
-				return code, err
-			}
+			return scheduleStep(env, pal, run, passage, yes, false, anyAuto(ch), log)
 		}
 		if !g.dryRun && !yes { // ce qui avait été laissé pour plus tard
 			ch, err := env.LoadChoices(p.Config)
 			if err != nil {
 				return 0, err
 			}
-			now, _ := schedule(env)
-			if finishSetup(env, pal, pr, run, p, log) || now != mode {
-				todoSection(pal, ck.all(sub.flags["--skip-checks"]), passText(now, anyAuto(ch)), stacks.Watchtowers(run), log)
+			auto := anyAuto(ch)
+			if finishSetup(env, pal, pr, run, p, passage, auto, log) {
+				mode, _ := schedule(env)
+				todoSection(pal, ck.all(sub.flags["--skip-checks"]), passText(mode, auto), stacks.Watchtowers(run), log)
 				return 0, nil
 			}
 		}
@@ -311,14 +309,14 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		for _, c := range chosen {
 			auto = auto || c.hasAuto()
 		}
-		finishInit(pal, p.Config, chosen, log)
+		log(" " + pal.ok("✓") + " vos choix sont enregistrés, aucun conteneur n'a été touché")
 		legacyWebhook(env, p, pal, log)
 		legacyNotice(pal, p, old, log)
-		code, err := scheduleStep(env, pal, pr, run, passage, yes, !hadUnit, auto, log)
+		code, err := scheduleStep(env, pal, run, passage, yes, !hadUnit, auto, log)
 		if err != nil {
 			return code, err
 		}
-		if asked := !yes && finishSetup(env, pal, pr, run, p, log); asked || old != nil { // réglé à l'instant, ou webhook repris : « Reste à faire » ne doit plus le demander
+		if asked := !yes && finishSetup(env, pal, pr, run, p, passage, auto, log); asked || old != nil { // réglé à l'instant, ou webhook repris : « Reste à faire » ne doit plus le demander
 			checks = ck.all(sub.flags["--skip-checks"])
 		}
 		mode, _ := schedule(env)
@@ -346,7 +344,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		log("[simulation] rien n'est écrit")
 		return 0, nil
 	}
-	if !yes && !pr.yes("Écrire ce fichier ?") {
+	if !yes && !pr.yes("Enregistrer ces choix ?") {
 		log("annulé, rien n'est écrit")
 		return 1, nil
 	}
@@ -546,28 +544,6 @@ func (c *candidate) hasAuto() bool {
 		}
 	}
 	return false
-}
-
-func finishInit(pal palette, path string, chosen []*candidate, log func(string)) {
-	auto := 0
-	for _, c := range chosen {
-		if c.hasAuto() {
-			auto++
-		}
-	}
-	allAuto := true
-	for _, c := range chosen {
-		allAuto = allAuto && c.mode == "auto" && !customized(c)
-	}
-	modes := "aucune en auto"
-	switch {
-	case allAuto:
-		modes = plural(auto, "en auto", "toutes en auto")
-	case auto > 0:
-		modes = fmt.Sprintf("dont %d en auto", auto)
-	}
-	log(fmt.Sprintf(" %s c'est écrit : %s (%d %s, %s)", pal.ok("✓"), path, len(chosen), plural(len(chosen), "pile", "piles"), modes))
-	log("   " + pal.dim("Aucune mise à jour lancée, aucun conteneur touché."))
 }
 
 // writeNew écrit un fichier neuf (droits 644) de façon atomique.

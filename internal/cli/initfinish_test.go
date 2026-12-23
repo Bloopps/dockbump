@@ -24,7 +24,7 @@ func (r *rig) webhook() string {
 func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 	r := newInitRig(t)
 	url, hits := hookServer(t)
-	r.env.Stdin = lines("tout", "", "o", "", url, "")
+	r.env.Stdin = lines("tout", "", "o", url, "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -35,7 +35,7 @@ func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 	if !slices.Contains(r.docker.mutated, enableTimer) {
 		t.Fatalf("minuteur : %v", r.docker.mutated)
 	}
-	r.must("✓ passage automatique activé, toutes les heures")
+	r.must("✓ passage automatique activé")
 	r.must("◆ C'est prêt   plus rien à faire")
 	r.mustNot("set-webhook\n │")
 	r.mustNot(timerOnCmd)
@@ -45,7 +45,7 @@ func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 // Les deux peuvent attendre : la fin d'init donne alors les commandes, et code 0.
 func TestInitAlertsAndTimerCanWait(t *testing.T) {
 	r := newInitRig(t)
-	r.env.Stdin = lines("tout", "", "o", "", "", "peut-être", "n")
+	r.env.Stdin = lines("tout", "", "o", "", "peut-être", "n")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -68,7 +68,7 @@ func TestInitAlertsAndTimerCanWait(t *testing.T) {
 func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	r := newInitRig(t)
 	url, _ := hookServer(t)
-	r.env.Stdin = lines("tout", "", "o", "", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "n")
+	r.env.Stdin = lines("tout", "", "o", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "n")
 	r.run("init")
 	r.must("Adresse (Entrée : plus tard) : ")
 	r.must("le message de test n'est pas parti")
@@ -81,7 +81,7 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	r.mustNot("C'est prêt") // le minuteur est resté arrêté
 	r.must(timerOnCmd)
 	r = newInitRig(t)
-	r.env.Stdin = lines("tout", "", "o", "", "http://127.0.0.1:1/hook/x", "", "n")
+	r.env.Stdin = lines("tout", "", "o", "http://127.0.0.1:1/hook/x", "", "n")
 	r.run("init")
 	if r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("Entrée garde l'adresse : %q", r.webhook())
@@ -94,7 +94,7 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 func TestInitReadsTheAddressHiddenOnATerminal(t *testing.T) {
 	r := newInitRig(t)
 	url, _ := hookServer(t)
-	r.env.Stdin = lines("tout", "", "o", "", "o")
+	r.env.Stdin = lines("tout", "", "o", "o")
 	r.env.IsTerminal = func(io.Reader) bool { return true }
 	asked := 0
 	r.env.ReadHidden = func(string) (string, error) { asked++; return url, nil }
@@ -103,7 +103,7 @@ func TestInitReadsTheAddressHiddenOnATerminal(t *testing.T) {
 		t.Fatalf("%d saisies masquées, adresse %q\n%s", asked, r.webhook(), r.out)
 	}
 	r = newInitRig(t)
-	r.env.Stdin = lines("tout", "", "o", "", "o")
+	r.env.Stdin = lines("tout", "", "o", "o")
 	r.env.IsTerminal = func(io.Reader) bool { return true }
 	r.env.ReadHidden = func(string) (string, error) { return "", errors.New("saisie masquée impossible") }
 	if r.run("init"); r.webhook() != "" || !slices.Contains(r.docker.mutated, enableTimer) {
@@ -114,13 +114,16 @@ func TestInitReadsTheAddressHiddenOnATerminal(t *testing.T) {
 func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	r := newInitRig(t)
 	installEverything(r) // webhook et minuteur déjà réglés
-	r.env.Stdin = lines("tout", "", "o", "", "o", "o")
+	if err := setSchedule(r.env, r.docker, passRun); err != nil {
+		t.Fatal(err)
+	}
+	r.env.Stdin = lines("tout", "", "o", "o", "o")
 	r.run("init")
 	r.mustNot("◆ Alertes")
-	r.mustNot("toutes les heures, dès maintenant")
+	r.mustNot("◆ Passage automatique")
 	r = newInitRig(t)
-	r.env.Stdin = lines("tout", "", "o", "2", "o") // observation : aucun message ne part, l'adresse n'est pas demandée
-	r.run("init")
+	r.env.Stdin = lines("tout", "", "o", "o") // observation : aucun message ne part, l'adresse n'est pas demandée
+	r.run("init", "--passage", "check")
 	r.mustNot("◆ Alertes")
 	r.wantPass(passCheck, "observation")
 	if !slices.Contains(r.docker.mutated, enableTimer) {
@@ -128,7 +131,7 @@ func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	}
 	r = newInitRig(t)
 	r.docker.reply[enableTimer] = dockerx.Result{RC: 1, Err: "Failed to enable unit"}
-	r.env.Stdin = lines("tout", "", "o", "", "", "o")
+	r.env.Stdin = lines("tout", "", "o", "", "o")
 	r.run("init")
 	r.must("⚠ passage automatique non activé : Failed to enable unit")
 	r.must(timerOnCmd)
@@ -140,7 +143,7 @@ func TestInitOnKeptSettingsAsksToo(t *testing.T) {
 	os.MkdirAll(r.cfgDir, 0o755)
 	r.writeCfg("[edge]\n")
 	url, _ := hookServer(t)
-	r.env.Stdin = lines("o", "", url, "o")
+	r.env.Stdin = lines("o", url, "o")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -156,7 +159,7 @@ const enablePage = "systemctl enable --now dockbump-page.service"
 func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 	for answer, want := range map[string]bool{"o": true, "": false, "n": false, "peut-être": false} {
 		r := newInitRig(t)
-		r.env.Stdin = lines("tout", "", "o", "", "", "o", answer)
+		r.env.Stdin = lines("tout", "", "o", "", "o", answer)
 		var dialed []string
 		r.env.Dial = func(a string) error { dialed = append(dialed, a); return nil }
 		if code := r.run("init"); code != 0 {
@@ -176,7 +179,7 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 		}
 	}
 	r := newInitRig(t)
-	r.env.Stdin = lines("tout", "", "o", "", "", "o") // plus de réponse
+	r.env.Stdin = lines("tout", "", "o", "", "o") // plus de réponse
 	if r.run("init"); slices.Contains(r.docker.mutated, enablePage) {
 		t.Fatal("sans réponse, rien n'est activé")
 	}
@@ -188,7 +191,7 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 }
 
 func TestInitPageProblems(t *testing.T) {
-	answers := func(r *rig) { r.env.Stdin = lines("tout", "", "o", "", "", "o", "o") }
+	answers := func(r *rig) { r.env.Stdin = lines("tout", "", "o", "", "o", "o") }
 	r := newInitRig(t) // la page démarre après quelques essais, sur le port choisi dans l'unité
 	unit := filepath.Join(r.env.UnitDir, pageUnit)
 	b, _ := os.ReadFile(unit)
@@ -256,7 +259,7 @@ func TestInitAgainOffersWhatWasLeft(t *testing.T) {
 	r.mustNot("◆ Alertes")
 	r = newInitRig(t)
 	r.writeCfg("[edge]\n")
-	r.env.Stdin = lines("1", url, "o", "o")
+	r.env.Stdin = lines(url, "o", "o")
 	if r.run("--dry-run", "init"); r.webhook() != "" || len(r.docker.mutated) != 0 {
 		t.Fatal("simulation : rien n'est demandé ni changé")
 	}
@@ -275,7 +278,7 @@ func TestInitStartsTheFirstPassOnlyWithoutHistory(t *testing.T) {
 		if c.history {
 			os.WriteFile(filepath.Join(r.stateDir, "state.json"), []byte("{}"), 0o600)
 		}
-		r.env.Stdin = lines("tout", "auto", "o", "", "", c.timer, "o")
+		r.env.Stdin = lines("tout", "auto", "o", "", c.timer, "o")
 		r.run("init")
 		if got := slices.Contains(r.docker.mutated, start); got != c.want {
 			t.Errorf("%s : premier passage lancé = %v", name, got)

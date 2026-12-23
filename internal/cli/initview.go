@@ -531,7 +531,7 @@ func previewSection(p palette, path string, chosen []*candidate, def, window str
 		"manual": "ni message ni installation",
 	}
 	icons := map[string]string{"notify": "🔔", "auto": "⚡", "manual": "🔕"}
-	log(p.title("Ce qui sera écrit", path))
+	log(p.title("Vos choix", "à enregistrer dans "+path))
 	log(p.bar(""))
 	var all []string
 	for _, c := range chosen {
@@ -561,7 +561,7 @@ func previewSection(p palette, path string, chosen []*candidate, def, window str
 	}
 	what := "avant d'installer une nouvelle version, en auto"
 	if !anyAuto { // sans auto, le délai ne joue pas : une version est annoncée dès qu'elle sort
-		what += " (aucune pile n'y est)"
+		what = "avant d'installer, seulement si vous passez une pile en auto"
 	}
 	if len(byDelay) == 0 {
 		row("⏳", p.delay(humanDelay(def)), what, nil)
@@ -581,9 +581,8 @@ func previewSection(p palette, path string, chosen []*candidate, def, window str
 	if replacing {
 		log(p.end("l'ancien fichier est gardé en copie (" + filepath.Base(path) + ".bak-<date>)"))
 	} else {
-		log(p.end(""))
+		log(p.end("tout se change plus tard avec sudo dockbump edit"))
 	}
-	log("   " + p.dim("✎ plus tard : sudo dockbump edit (le fichier est commenté)"))
 }
 
 // delayChoicesAnd : les délais de byDelay, du plus court au plus long (ceux de delayChoices d'abord).

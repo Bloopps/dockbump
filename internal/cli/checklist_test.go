@@ -127,7 +127,7 @@ func TestInitWithTheChecklist(t *testing.T) {
 		t.Fatalf("fichier :\n%s", got)
 	}
 	r.mustNot("Piles à suivre (ex.")
-	r.must("(2 piles, dont 1 en auto)")
+	r.must("✓ vos choix sont enregistrés")
 
 	r = newInitRig(t)
 	r.env.PickStacks = func(p palette, l *pickList) error { return errQuit }
@@ -229,7 +229,7 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 	if _, err := r.env.LoadChoices(r.cfg); err != nil {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
-	r.must("(2 piles, dont 1 en auto)")
+	r.must("✓ vos choix sont enregistrés")
 	r.must(" │  ⚡ auto        installe seul les nouvelles versions, et vous le dit : boutique/web\n │                 boutique/admin\n")
 	r.must(" │  ➖ de côté     boutique : migrate\n")
 }
@@ -336,7 +336,7 @@ func TestInitWritesDelays(t *testing.T) {
 	if _, err := r.env.LoadChoices(r.cfg); err != nil {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
-	r.must(" │  ⏳ 7 jours     avant d'installer une nouvelle version, en auto (aucune pile n'y est), sauf :\n")
+	r.must(" │  ⏳ 7 jours     avant d'installer, seulement si vous passez une pile en auto, sauf :\n")
 	r.must(" │     1 jour      boutique/web · boutique/admin\n")
 	r.must(" │     14 jours    edge · boutique/migrate\n")
 

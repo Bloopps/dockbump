@@ -3,6 +3,13 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les numéros suivent le
 [versionnage sémantique](https://semver.org/lang/fr/). Avant la version 1.0, une version mineure peut changer la configuration.
 
+## Non publié
+
+### Changé
+
+- `init` : une seule question pour le passage automatique (avant : ce qu'il fait, puis faut-il l'activer), résumé des choix plus court. Pour
+  observer seulement, sans message : `sudo dockbump init --passage check`.
+
 ## 0.2.1 (23/12/2026)
 
 ### Ajouté

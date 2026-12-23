@@ -46,16 +46,16 @@ attestation d'origine (`gh attestation verify`) et des notes, les changements qu
    reste à 3 jours (ou `--delai`).
 4. **Écriture** de `config.toml` après un aperçu en clair (piles suivies, mode, délai, services laissés de côté) et
    confirmation (droits 644). Le fichier est commenté et écrit le `mode` de chaque pile, même `notify`.
-5. **Passage automatique** : `init` demande ce que fait le passage de chaque heure et l'écrit dans l'unité. Voir ci-dessous.
-6. **Alertes** : l'adresse du webhook, en saisie masquée, comme `set-webhook` (format détecté, message de test). Une adresse refusée, ou un
+5. **Alertes** : l'adresse du webhook, en saisie masquée, comme `set-webhook` (format détecté, message de test). Une adresse refusée, ou un
    test qui n'arrive pas, fait reposer la question. Entrée : plus tard. Rien n'est demandé si une adresse est déjà enregistrée, ou si
    le passage observe seulement (aucun message ne part).
-7. **Minuteur** : `init` propose de l'activer (Entrée : oui). Il ne l'active jamais sans cette réponse, ni avec `--yes`. Sur une
-   installation neuve, le premier passage part aussitôt (il ne peut rien installer : le délai commence) ; sinon, dans l'heure.
-8. **Page de suivi** : `init` propose de l'activer (Entrée : non, elle n'a pas de mot de passe), attend qu'elle réponde et donne son
+6. **Passage automatique** : `init` propose de l'activer (Entrée : oui). Il suit alors les choix du fichier (voir ci-dessous). Le minuteur n'est
+   jamais activé sans cette réponse, ni avec `--yes`. Sur une installation neuve, le premier passage part aussitôt (il ne peut rien
+   installer : le délai commence) ; sinon, dans l'heure.
+7. **Page de suivi** : `init` propose de l'activer (Entrée : non, elle n'a pas de mot de passe), attend qu'elle réponde et donne son
    adresse. Rien n'est proposé si le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
 
-Relancer `init` sur une installation déjà faite repose seulement les questions 5 à 8 encore sans réponse ; le fichier de choix ne change pas.
+Relancer `init` sur une installation déjà faite repose seulement les questions 5 à 7 encore sans réponse ; le fichier de choix ne change pas.
 
 À la fin, `init` dit « C'est prêt », ou **ce qui reste à faire, dans l'ordre** (une phrase par étape, la commande seule sur sa ligne) :
 choisir entre dockbump et Watchtower si un conteneur Watchtower est en marche (`init` ne l'arrête pas), `set-webhook`, premier `check`, puis les identifiants du registre seulement si ce `check` signale une image « privée sans identifiants
@@ -78,9 +78,8 @@ Le minuteur lance chaque heure la commande écrite dans `dockbump.service` :
 | `run` | suit les choix du fichier : prévient (`notify`), installe après le délai (`auto`) |
 | `check` | observe seulement : ni message, ni installation ; le résultat se lit avec `journalctl -u dockbump` et sur la page |
 
-`init` pose la question (Entrée : `run`) ; `sudo dockbump init --passage run` ou `--passage check` change la réponse plus tard,
-sans toucher au fichier de choix. Avec `init --yes`, une unité que `init` vient d'installer passe en `run` ; une unité déjà là n'est pas
-changée sans `--passage`. Une surcharge systemd (`systemctl edit dockbump.service`) qui donne sa propre commande l'emporte :
+Une unité que `init` vient d'installer est en `run`. `sudo dockbump init --passage check` ou `--passage run` la change, sans toucher au fichier
+de choix. Une unité déjà là en `check` n'est changée que par cette option ou par un « oui » à la question d'`init`, jamais par `init --yes`. Une surcharge systemd (`systemctl edit dockbump.service`) qui donne sa propre commande l'emporte :
 l'outil la lit, le dit, et ne la modifie jamais. Après `edit` ou `add`, l'outil avertit si le passage automatique ne suivra pas
 les choix (observation seulement, ou minuteur arrêté).
 

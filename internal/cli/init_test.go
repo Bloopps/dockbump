@@ -194,9 +194,9 @@ func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
 	for _, want := range []string{
 		"Piles Compose trouvées", "  1  app      1 service    db écarté (base de données)",
 		"dbonly   —            rien à suivre (base de données)", "broken   —            ✗ web : fichier compose illisible",
-		"c'est écrit : " + r.cfg + " (3 piles, aucune en auto)", "Aucune mise à jour lancée",
+		"✓ vos choix sont enregistrés, aucun conteneur n'a été touché",
 		" │  📦 3 piles     app · edge · other\n", " │  🔔 prévenir    partout : dès qu'une version sort ; c'est vous qui l'installez\n",
-		" │  ⏳ 3 jours     avant d'installer une nouvelle version, en auto (aucune pile n'y est)\n",
+		" │  ⏳ 3 jours     avant d'installer, seulement si vous passez une pile en auto\n",
 	} {
 		r.must(want)
 	}
@@ -216,7 +216,7 @@ func TestInitIncludeExcludeAndModeFlags(t *testing.T) {
 	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	r.must("(1 pile, en auto)")
+	r.must("⚡ auto        partout")
 	r = newInitRig(t)
 	if code := r.run("init", "--yes", "--exclude", "app,edge,other"); code != 1 {
 		t.Fatalf("tout exclu : code %d", code)
@@ -251,7 +251,7 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 	if len(r.backups()) != 1 {
 		t.Fatalf("sauvegardes : %v", r.backups())
 	}
-	r.must(" ◆ Ce qui sera écrit   " + r.cfg)
+	r.must(" ◆ Vos choix   à enregistrer dans " + r.cfg)
 	r.must(" ╰─ l'ancien fichier est gardé en copie (config.toml.bak-<date>)\n")
 	r.mustNot("-[edge]") // un aperçu en clair, pas un diff de tout le fichier
 	if b := r.backups(); len(b) == 1 {
@@ -271,12 +271,12 @@ func TestInitInteractiveSession(t *testing.T) {
 	}
 	r.must("réponse non comprise : des numéros entre 1 et 3")
 	r.must("réponse non comprise : Entrée, un mode")
-	r.must(" ◆ Ce qui sera écrit   " + r.cfg + "\n │\n │  📦 2 piles     app · other\n")
+	r.must(" ◆ Vos choix   à enregistrer dans " + r.cfg + "\n │\n │  📦 2 piles     app · other\n")
 	r.must(" │  🔔 prévenir    dès qu'une version sort ; c'est vous qui l'installez : app\n")
 	r.must(" │  ⚡ auto        installe seul les nouvelles versions, et vous le dit : other\n")
 	r.must(" │  ⏳ 3 jours     avant d'installer une nouvelle version, en auto\n")
 	r.mustNot("de côté")
-	r.must("(2 piles, dont 1 en auto)")
+	r.must("✓ vos choix sont enregistrés")
 	if len(r.docker.mutated) != 0 {
 		t.Fatalf("sans réponse, le minuteur n'est pas activé : %v", r.docker.mutated)
 	}
