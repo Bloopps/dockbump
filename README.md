@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  Des mises à jour prudentes pour vos piles <strong>Docker Compose</strong> : il attend, contrôle, installe, vérifie, et vous le dit.<br>
+  Vos applications <strong>Docker Compose</strong> à jour, sans mauvaise surprise.<br>
   <strong>Français</strong> · <a href="README.en.md">English</a>
 </p>
 
@@ -16,125 +16,96 @@
   <a href="LICENSE"><img alt="Licence MIT" src="https://img.shields.io/github/license/Bloopps/dockbump"></a>
 </p>
 
+dockbump surveille les applications Docker de votre serveur et vous prévient quand une nouvelle version sort. Vous l'installez en une
+commande, ou vous le laissez faire après quelques jours, le temps que les premiers bugs soient corrigés.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-sombre.png">
-    <img src="docs/images/page-claire.png" alt="La page de suivi : d'abord ce qui demande votre attention, puis les installations prévues et les nouvelles versions" width="640">
+    <img src="docs/images/page-claire.png" alt="La page de suivi : deux applications à mettre à jour, dont une pour la sécurité, et quatre à jour" width="640">
   </picture>
 </p>
 
-## Pourquoi
+## Ce qu'il fait
 
-Installer une image dès sa publication, c'est être le premier à rencontrer ses bugs, ou une version compromise. Ne jamais mettre à
-jour, c'est garder des failles connues. dockbump se place entre les deux :
+- **Il prévient** sur Discord, ntfy ou un autre webhook. Rien ne s'installe sans votre accord.
+- **Il repère les failles** publiées sur GitHub : si votre version en a une, il le dit, avec la version qui la corrige.
+- **Il vérifie après chaque mise à jour** que l'application marche toujours. Sinon, il vous alerte.
+- **Il revient en arrière** en une commande, si la nouvelle version ne vous convient pas.
+- **Il trouve tout seul** vos applications et leurs réglages : pas d'étiquette à ajouter dans vos fichiers compose.
 
-- **Il attend.** Une nouvelle image n'est installée qu'après 3 jours sans changement (à votre choix), ou 6 heures si elle corrige un
-  avis de sécurité grave qui touche votre version.
-- **Vous décidez.** Chaque pile commence en mode `notify` : dockbump vous prévient, vous installez. `auto` est toujours un choix explicite.
-- **Il vérifie.** Après une mise à jour, il contrôle le conteneur, sa santé Docker, les ports qui répondaient avant, et une adresse si
-  vous en donnez une.
-- **Il reste discret.** Un seul binaire statique, lancé par un minuteur `systemd`. Aucun conteneur n'a accès au socket Docker, et il
-  n'y a aucune dépendance tierce.
-- **Vous donnez des choix, pas des faits.** Fichiers compose, services, ordre, dépôts GitHub et versions sont détectés à chaque passage.
-
-```toml
-# /etc/dockbump/config.toml
-delai   = "3d"
-fenetre = "02:00-05:00"    # quand installer
-
-[traefik]                  # une table par pile Compose à suivre ; tous ses services sont suivis
-
-[immich]
-
-[blog]
-delai = "1d"
-```
+C'est un seul programme, installé sur le serveur. Il ne tourne pas dans un conteneur.
 
 ## Installation
 
 Il faut un serveur Linux avec `systemd`, et Docker avec ses plugins `compose` et `buildx`.
 
-**1. Télécharger**
-
 ```sh
 sudo curl -fsSL -o /usr/local/sbin/dockbump https://github.com/Bloopps/dockbump/releases/latest/download/dockbump
 sudo chmod +x /usr/local/sbin/dockbump
-```
-
-**2. Installer**
-
-```sh
 sudo dockbump init
 ```
 
-`init` trouve vos applications, vous demande lesquelles suivre, où envoyer les alertes (Discord, ntfy…) et s'il doit vérifier
-toutes les heures. Il propose aussi la page de suivi et vous donne son adresse. Tout peut attendre : relancez `sudo dockbump init`,
-il repose les questions restées sans réponse.
+`init` vous pose quelques questions : les applications à suivre, où envoyer les alertes, et si vous voulez la page de suivi. Il ne met
+rien à jour. Une question peut attendre : relancez `sudo dockbump init` plus tard.
 
-C'est tout : dockbump vous prévient des nouvelles versions et n'installe rien sans votre accord. Si un autre outil
-met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.
+> [!IMPORTANT]
+> Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes applications.
 
-Images privées, installation automatique, page de suivi, dépannage : voir le [guide d'installation](docs/DEPLOIEMENT.md).
+Chaque question est expliquée dans le [guide d'installation](docs/DEPLOIEMENT.md).
 
-## Au quotidien
+## Utiliser
 
-```sh
-sudo dockbump check                  # ce qui a une mise à jour ; n'installe rien
-sudo dockbump now blog --yes         # installer maintenant (une pile, ou un service : blog/web)
-sudo dockbump revert blog/web        # revenir à la version d'avant la dernière mise à jour faite par dockbump
-sudo dockbump hold blog              # mettre en pause ; unhold pour reprendre
-sudo dockbump edit                   # changer tous les réglages dans un menu
-sudo dockbump list                   # ce qui est suivi, et tout ce qui a été détecté
-sudo dockbump validate               # refaire toutes les détections et dire ce qui ne va pas
-sudo dockbump update                 # mettre à jour dockbump lui-même (sommes vérifiées)
-```
+| Pour | Commande |
+| --- | --- |
+| voir ce qui a une mise à jour | `sudo dockbump check` |
+| mettre à jour l'application « blog » | `sudo dockbump now blog --yes` |
+| remettre la version d'avant du service « web » de « blog » | `sudo dockbump revert blog/web` |
+| mettre en pause, puis reprendre | `sudo dockbump hold blog`, `sudo dockbump unhold blog` |
+| changer les réglages, dans un menu | `sudo dockbump edit` |
 
-## Mises à jour de dockbump lui-même
+## Prévenir, ou installer seul
 
-dockbump vous prévient une fois quand une nouvelle version de lui-même sort, et la page de suivi l'affiche ; `sudo dockbump update`
-l'installe. Pour qu'il installe seul les corrections, écrivez ceci en haut de `config.toml` (ou passez par `sudo dockbump edit`) :
+Au départ, toutes les applications sont en « prévenir ». Avec `sudo dockbump edit`, vous choisissez pour chacune :
 
-```toml
-maj_dockbump = "auto"      # par défaut : "notify" ; "manual" : ne jamais regarder
-```
+| Mode | Nouvelle version | Correctif d'une faille grave |
+| --- | --- | --- |
+| **prévenir** | un message, vous installez | un message, vous installez |
+| **auto** | installée après 3 jours | installée après 6 heures |
+| **ne rien faire** | rien | rien |
 
-Il attend alors le même délai que pour vos images. Seules les versions qui ne vous demandent rien s'installent ainsi (0.2.1 → 0.2.2) ;
-les autres sont annoncées. Le programme téléchargé est vérifié et essayé une fois avant de remplacer l'ancien.
-
-## Désinstallation
-
-```sh
-sudo dockbump uninstall              # montre la liste de ce qui sera supprimé, puis demande
-```
-
-La commande arrête le passage automatique et la page de suivi, puis supprime le programme lui-même (la commande `dockbump`
-n'existe plus), ses unités `systemd`, les réglages, l'historique et les identifiants enregistrés. Vos conteneurs, vos images et
-vos fichiers compose ne sont pas touchés. Les fichiers que dockbump n'a pas créés sont laissés en place et cités. Ajoutez
-`--keep-data` pour garder réglages et historique en vue d'un prochain `init`.
-
-## Aussi inclus
-
-- **Page de suivi** (facultative) : en lecture seule, pour votre réseau local, sans aucun droit. Elle n'a pas de mot de passe : toute
-  personne sur ce réseau voit vos applications, leurs versions et leurs failles connues.
-- **Veille de sécurité** : avis GitHub et notes de version des projets que vous utilisez.
-- **Plugins Traefik** : comparés à leurs dernières versions. Installés seulement si vous écrivez `plugins = "auto"`, et remis comme
-  avant si Traefik ne marche plus pareil.
+Les 3 jours se changent, et vous pouvez limiter les installations à certaines heures, la nuit par exemple.
 
 ## Bon à savoir
 
-- **Sauvegardez vos données.** dockbump met à jour des images, il ne sauvegarde rien. Une application qui a migré sa base peut
-  refuser de démarrer sur l'image précédente.
-- Quand une mise à jour échoue, dockbump vous alerte et **ne revient pas en arrière tout seul** : `revert` tient en une commande, et la
-  décision est à vous.
-- Les bases de données, les images construites sur l'hôte et les images épinglées par digest ne sont jamais suivies.
-- Podman et le binaire séparé `docker-compose` ne sont pas gérés.
+- **Sauvegardez vos données.** dockbump met à jour des applications, il ne sauvegarde rien. Si la nouvelle version a transformé sa base de
+  données, l'ancienne peut refuser de démarrer.
+- **Une mise à jour qui échoue n'est pas annulée toute seule.** Vous recevez une alerte, et `revert` remet l'ancienne version.
+- **Les bases de données ne sont jamais mises à jour**, ni les images construites sur votre serveur, ni celles figées par une empreinte
+  (`@sha256:…`).
+- **La page de suivi n'a pas de mot de passe.** Elle est facultative et ne permet pas d'agir, mais tout votre réseau local peut la voir.
+- Podman et l'ancienne commande `docker-compose` ne sont pas gérés.
 
-Tous les réglages, le modèle de menace et les limites connues sont dans [`docs/REFERENCE.md`](docs/REFERENCE.md).
+## Mettre à jour ou retirer dockbump
+
+```sh
+sudo dockbump update       # installer la dernière version de dockbump
+sudo dockbump uninstall    # tout retirer : montre la liste, puis demande
+```
+
+dockbump vous prévient de ses propres nouvelles versions. `uninstall` supprime aussi la commande `dockbump`, vos réglages et l'historique
+(`--keep-data` les garde), mais ne touche ni à vos conteneurs ni à vos fichiers compose.
+
+## En savoir plus
+
+- [Guide d'installation](docs/DEPLOIEMENT.md) : images privées, installation automatique, page de suivi, dépannage.
+- [Référence](docs/REFERENCE.md) : tous les réglages et commandes, plugins Traefik, sécurité, limites connues.
+- [Journal des versions](CHANGELOG.md).
 
 ## Contribuer
 
 Bugs, idées et pull requests sont les bienvenus, en français ou en anglais : voir [CONTRIBUTING.md](CONTRIBUTING.md). Les failles se
-signalent [en privé](SECURITY.md). Les changements sont dans [CHANGELOG.md](CHANGELOG.md).
+signalent [en privé](SECURITY.md).
 
 ## Licence
 

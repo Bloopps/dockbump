@@ -17,7 +17,7 @@ import (
 //
 // écrit un dossier par jeu contenant page/page.json, prêt pour `dockbump page`.
 
-var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret", "outil"}
+var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret", "outil", "readme"}
 
 func ep(now time.Time, d time.Duration) int64 { return now.Add(d).Unix() }
 
@@ -89,6 +89,16 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 	case "calme":
 		calm("blog", "cloud", "dns", "photos", "rss")
 		s.Verdict, s.Off = green("Tout est à jour"), nil
+	case "readme": // l'image du README : tout en « prévenir », comme après l'installation
+		since := func(d time.Duration) page.Part { return at(page.PartSince, ep(now, -d)) }
+		s.Apps = []page.App{
+			{Name: "wiki", Kind: page.KindGrave, Ver: ver("2.3.4", "2.4.1"), Sig: "grave", Say: say(f(txt("Corrige 5 failles, "), p(page.PartRed, "dont 2 graves")), f(txt("depuis "), since(5*time.Hour))),
+				Sheet: &page.Sheet{Acts: []page.Command{act("Installer", "sudo dockbump now wiki --yes")}, Rows: []page.Row{{Label: "Failles", Vulns: demoVulns()}}}},
+			{Name: "photos", Kind: page.KindNew, Ver: ver("3.8.1", "3.8.2"), Sig: "new", Say: say(f(txt("Disponible depuis "), since(26*time.Hour))),
+				Sheet: &page.Sheet{Acts: []page.Command{act("Installer", "sudo dockbump now photos --yes")}}}}
+		calm("agenda", "blog", "musique", "rss")
+		s.Off, s.Settings = nil, []string{"Installation : à la main", "Alertes : Discord"}
+		s.Verdict = page.Verdict{Tone: page.ToneRed, Icon: page.IconShield, Title: "2 applications à mettre à jour", Parts: f(txt("dont 1 pour la sécurité")), Count: 2}
 	case "outil":
 		calm("blog", "cloud", "dns", "photos", "rss")
 		s.Apps, s.Off = append([]page.App{demoTool(now)}, s.Apps...), nil

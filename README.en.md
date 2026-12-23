@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  Careful updates for your <strong>Docker Compose</strong> stacks: it waits, checks, installs, verifies, and tells you.<br>
+  Your <strong>Docker Compose</strong> applications up to date, without bad surprises.<br>
   <a href="README.md">Français</a> · <strong>English</strong>
 </p>
 
@@ -16,125 +16,98 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Bloopps/dockbump"></a>
 </p>
 
+dockbump watches the Docker applications on your server and tells you when a new version is out. You install it with one command, or let
+dockbump do it after a few days, once the first bugs have been fixed.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-sombre.png">
-    <img src="docs/images/page-claire.png" alt="The status page: what needs attention first, then planned installations and new versions" width="640">
+    <img src="docs/images/page-claire.png" alt="The status page: two applications to update, one of them for security, and four up to date" width="640">
   </picture>
 </p>
 
 > [!NOTE]
 > The program, its messages and the detailed documentation are **in French**. This page is the only one in English for now.
 
-## Why
+## What it does
 
-Installing an image the minute it is published means being the first to meet its bugs, or a compromised release. Never updating means
-keeping known vulnerabilities. dockbump sits in between:
+- **It tells you** on Discord, ntfy or another webhook. Nothing is installed without your consent.
+- **It spots vulnerabilities** published on GitHub: if your version has one, it says so, with the version that fixes it.
+- **It checks after every update** that the application still works. If not, it alerts you.
+- **It goes back** with one command, if you do not like the new version.
+- **It finds everything by itself**, your applications and their settings: no label to add to your compose files.
 
-- **It waits.** A new image is installed only after staying unchanged for 3 days (your choice), or 6 hours when it fixes a serious
-  security advisory that affects the version you run.
-- **You decide.** Every stack starts in `notify` mode: dockbump tells you, you install. `auto` is always an explicit choice.
-- **It verifies.** After an update it checks the container, its Docker health, the ports that answered before, and a URL if you give one.
-- **It stays out of the way.** One static binary, started by a `systemd` timer. No container holds the Docker socket, and there is no
-  third-party dependency.
-- **You configure choices, not facts.** Compose files, services, update order, GitHub repositories and versions are detected at every run.
-
-```toml
-# /etc/dockbump/config.toml
-delai   = "3d"             # delay
-fenetre = "02:00-05:00"    # installation window
-
-[traefik]                  # one table per Compose stack to follow; all its services are followed
-
-[immich]
-
-[blog]
-delai = "1d"
-```
+It is a single program, installed on the server. It does not run in a container.
 
 ## Installation
 
 You need a Linux server with `systemd`, and Docker with its `compose` and `buildx` plugins.
 
-**1. Download**
-
 ```sh
 sudo curl -fsSL -o /usr/local/sbin/dockbump https://github.com/Bloopps/dockbump/releases/latest/download/dockbump
 sudo chmod +x /usr/local/sbin/dockbump
-```
-
-**2. Install**
-
-```sh
 sudo dockbump init
 ```
 
-`init` finds your applications, asks which ones to follow, where to send the alerts (Discord, ntfy…) and whether to check every
-hour (its messages are in French). It also offers the status page and gives you its address. Everything can wait: run
-`sudo dockbump init` again, it asks what was left out.
+`init` asks you a few questions: which applications to follow, where to send the alerts, and whether you want the status page. It updates
+nothing. A question can wait: run `sudo dockbump init` again later.
 
-That's it: dockbump tells you about new versions and installs nothing without your consent. If another tool
-already updates your containers, stop it: two tools must not manage the same services.
+> [!IMPORTANT]
+> If another tool already updates your containers, stop it: two tools must not manage the same applications.
 
-Private images, automatic installation, status page, troubleshooting: see the [installation guide](docs/DEPLOIEMENT.md) (in French).
+Every question is explained in the [installation guide](docs/DEPLOIEMENT.md) (in French).
 
-## Everyday use
+## Use
 
-```sh
-sudo dockbump check                  # what has an update; installs nothing
-sudo dockbump now blog --yes         # install now (a stack, or a service: blog/web)
-sudo dockbump revert blog/web        # back to the version before the last update made by dockbump
-sudo dockbump hold blog              # pause; unhold to resume
-sudo dockbump edit                   # change every setting in a menu
-sudo dockbump list                   # what is followed, and everything that was detected
-sudo dockbump validate               # run every detection again and report what is wrong
-sudo dockbump update                 # update dockbump itself (checksums verified)
-```
+| To | Command |
+| --- | --- |
+| see what has an update | `sudo dockbump check` |
+| update the "blog" application | `sudo dockbump now blog --yes` |
+| put back the previous version of the "web" service of "blog" | `sudo dockbump revert blog/web` |
+| pause, then resume | `sudo dockbump hold blog`, `sudo dockbump unhold blog` |
+| change the settings, in a menu | `sudo dockbump edit` |
 
-## Updates of dockbump itself
+## Tell me, or install alone
 
-dockbump tells you once when a new version of itself is out, and the status page shows it; `sudo dockbump update` installs it. To let it install fixes alone, write
-this at the top of `config.toml` (or use `sudo dockbump edit`):
+At first, every application is in "tell me" mode. With `sudo dockbump edit`, you choose for each one:
 
-```toml
-maj_dockbump = "auto"      # default: "notify"; "manual": never look
-```
+| Mode | New version | Fix for a serious vulnerability |
+| --- | --- | --- |
+| **prévenir** (tell me) | a message, you install | a message, you install |
+| **auto** | installed after 3 days | installed after 6 hours |
+| **ne rien faire** (do nothing) | nothing | nothing |
 
-It then waits for the same delay as your images. Only versions that need nothing from you are installed this way (0.2.1 → 0.2.2);
-the others are announced. The downloaded program is checked and started once before it replaces the old one.
-
-## Uninstall
-
-```sh
-sudo dockbump uninstall              # shows the list of what will be removed, then asks
-```
-
-It stops the automatic run and the status page, then removes the program itself (the `dockbump` command is gone), its `systemd`
-units, settings, history and stored credentials. Your containers, images and compose files are not touched. Files that dockbump
-did not create are left in place and listed. Add `--keep-data` to keep settings and history for a later `init`.
-
-## Also included
-
-- **Status page** (optional): read-only, for your local network, without any privilege. It has no login: anyone on that network can see
-  your applications, their versions and their known vulnerabilities.
-- **Security watch**: GitHub advisories and release notes of the projects you run.
-- **Traefik plugins**: compared with their releases. Installed only if you write `plugins = "auto"`, and put back if Traefik no
-  longer works as before.
+The 3 days can be changed, and you can limit installations to certain hours, at night for example.
 
 ## Good to know
 
-- **Back up your data.** dockbump updates images, it does not back anything up. An application that migrated its database may refuse
-  to start on the previous image.
-- When an update fails, dockbump alerts you and **does not roll back by itself**: `revert` is one command, and the decision is yours.
-- Databases, images built on the host and images pinned by digest are never followed.
-- Podman and the separate `docker-compose` binary are not supported.
+- **Back up your data.** dockbump updates applications, it does not back anything up. If the new version converted its database, the old one
+  may refuse to start.
+- **A failed update is not undone by itself.** You get an alert, and `revert` puts the old version back.
+- **Databases are never updated**, nor are images built on your server or pinned by digest (`@sha256:…`).
+- **The status page has no password.** It is optional and cannot change anything, but your whole local network can see it.
+- Podman and the old `docker-compose` command are not supported.
 
-Every setting, the threat model and the known limits are in [`docs/REFERENCE.md`](docs/REFERENCE.md) (French).
+## Update or remove dockbump
+
+```sh
+sudo dockbump update       # install the latest version of dockbump
+sudo dockbump uninstall    # remove everything: shows the list, then asks
+```
+
+dockbump tells you about its own new versions. `uninstall` also removes the `dockbump` command, your settings and the history
+(`--keep-data` keeps them), but touches neither your containers nor your compose files.
+
+## Learn more
+
+- [Installation guide](docs/DEPLOIEMENT.md): private images, automatic installation, status page, troubleshooting (in French).
+- [Reference](docs/REFERENCE.md): every setting and command, Traefik plugins, security, known limits (in French).
+- [Changelog](CHANGELOG.md) (in French).
 
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome, in English or in French: see [CONTRIBUTING.md](CONTRIBUTING.md). Report
-vulnerabilities [privately](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+vulnerabilities [privately](SECURITY.md).
 
 ## License
 
