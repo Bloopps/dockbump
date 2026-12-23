@@ -151,3 +151,25 @@ func ScanNotes(text string) []Hit {
 	})
 	return hits
 }
+
+// Motifs de rupture d'une note de release (veille des plugins Traefik), calibrés sur 86 notes réelles de
+// trois plugins : « breaking » (geoblock v1.2.0, bouncer v1.4.0 « [BREAKING-CHANGE] », sections « Breaking Changes »
+// d'oidc-auth), encadrés GitHub `[!IMPORTANT]` et `[!WARNING]`, « ⚠ », « incompatible ». « migrate » est écarté :
+// « migrate website from npm to bun » n'annonce rien. Une négation (« no breaking changes ») n'est pas un signal.
+var (
+	breakingRE    = regexp.MustCompile(`(?i)\bbreaking\b|\[!IMPORTANT\]|\[!WARNING\]|⚠|\bincompatib`)
+	notBreakingRE = regexp.MustCompile(`(?i)\b(?:no|non|not|without|zero)[- ](?:\w+[- ])?breaking\b`)
+)
+
+// BreakingLine : la première ligne d'une note de release qui annonce une rupture, nettoyée et bornée (120) ; "" sinon.
+// Seuls les MaxNotes premiers caractères sont lus.
+func BreakingLine(text string) string {
+	for _, line := range strings.Split(headRunes(text, MaxNotes), "\n") {
+		if breakingRE.MatchString(line) && !notBreakingRE.MatchString(line) {
+			if s := CleanText(line, 120); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}

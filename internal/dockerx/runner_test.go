@@ -179,8 +179,8 @@ func TestNoShellAnywhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	// seconde exception : `edit` lance l'éditeur de l'utilisateur sur son terminal (liste d'arguments, jamais de shell)
-	if len(callers) != 2 || !strings.HasSuffix(callers[0], "internal/cli/editcmd.go") || !strings.HasSuffix(callers[1], "internal/dockerx/runner.go") {
-		t.Errorf("exec.Command ne doit apparaître que dans dockerx/runner.go et cli/editcmd.go : %v", callers)
+	if len(callers) != 2 || !strings.HasSuffix(callers[0], "internal/cli/stackedit.go") || !strings.HasSuffix(callers[1], "internal/dockerx/runner.go") {
+		t.Errorf("exec.Command ne doit apparaître que dans dockerx/runner.go et cli/stackedit.go : %v", callers)
 	}
 	_ = exec.ErrNotFound
 }

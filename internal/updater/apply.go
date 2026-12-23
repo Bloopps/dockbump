@@ -1,46 +1,65 @@
 package updater
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/state"
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/state"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
-// up démarre le service avec l'image déjà en place (jamais de tirage), attend sa santé, puis fait le test de fumée.
+// up démarre le service avec l'image déjà en place (jamais de tirage), puis le vérifie (verify.go).
 func (u *Updater) up(e *Eval) bool {
 	svc := e.Svc
 	r := u.mutate(time.Duration(svc.HealthTimeout+120)*time.Second,
 		with(base(svc), "up", "-d", "--no-deps", "--pull", "never", "--wait", "--wait-timeout", itoa(svc.HealthTimeout), svc.Service)...)
 	if r.RC != 0 {
 		u.log(fmt.Sprintf("  up a échoué pour %s: %s", svc.Name, textutil.Truncate(textutil.Strip(r.Err), 200)))
+		u.doing = append(u.doing, fmt.Sprintf("%s : docker compose up a échoué (%s)", svc.Name, textutil.Truncate(textutil.Strip(r.Err), 200)))
+		e.VerifyText = fmt.Sprintf("docker compose up a échoué (%s)", textutil.Truncate(textutil.Strip(r.Err), 200))
 		return false
 	}
 	if u.run.DryRun() {
 		return true
 	}
 	u.sleep(time.Duration(u.cfg.Settings.SettleSeconds) * time.Second)
-	cid, err := u.containerID(svc)
-	if err != nil || cid == "" {
-		return false
+	return u.verify(e)
+}
+
+// shownBefore : version de l'image en cours (étiquette de l'image, sinon empreinte sur le registre), sinon le digest court.
+func (u *Updater) shownBefore(e *Eval) string {
+	if v := u.currentVersion(e, false); v != "" {
+		return textutil.CleanText(v, 40)
 	}
-	r = u.sh("docker", "inspect", "--format", "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}", cid)
-	status, health, _ := strings.Cut(textutil.Strip(r.Out), "|")
-	if !(status == "running" && (health == "" || health == "healthy")) {
-		h := health
-		if h == "" {
-			h = "-"
-		}
-		u.log(fmt.Sprintf("  %s: état après démarrage = %s/%s", svc.Name, status, h))
-		return false
+	return short(e.OldDigest)
+}
+
+// shownAfter : version de l'image appliquée (étiquette complète de l'image tirée, sinon nom de l'étiquette ou empreinte
+// sur le registre, sinon étiquette partielle, comme currentVersion), sinon le digest court.
+func (u *Updater) shownAfter(e *Eval) string {
+	repo, _, _ := textutil.SplitRef(e.Ref)
+	full, partial := u.labelReleaseVersions(repo + "@" + e.Remote)
+	v := full
+	if v == "" {
+		v = cmp.Or(u.remoteVersion(e, false), partial) // le registre n'est interrogé que sans étiquette complète
 	}
-	if !u.smoke(svc) {
-		u.log(fmt.Sprintf("  %s: test de fumée en échec (%s)", svc.Name, svc.SmokeURL))
-		return false
+	if v != "" {
+		return textutil.CleanText(v, 40)
 	}
-	return true
+	return short(e.Remote)
+}
+
+// fromTo : « 3.6.1 → 3.6.2 » ; même version des deux côtés (image reconstruite) : les digests courts s'ajoutent.
+func fromTo(before, after, oldDigest, newDigest string) string {
+	if before == after && before != short(newDigest) {
+		return fmt.Sprintf("%s (%s → %s)", before, short(oldDigest), short(newDigest))
+	}
+	if before == "" {
+		before = "?"
+	}
+	return before + " → " + after
 }
 
 // target : ce qu'il faut tirer et étiqueter pour une référence.
@@ -54,6 +73,11 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 		names[i] = e.Svc.Name
 	}
 	u.log(fmt.Sprintf("mise à jour de %s : %s", unit, strings.Join(names, ", ")))
+	// Versions de départ lues avant tout changement : après un nettoyage, l'image précédente n'est plus là pour le dire.
+	before := map[*Eval]string{}
+	for _, e := range todo {
+		before[e] = u.shownBefore(e)
+	}
 	var targets []target
 	oldIDs := map[string]string{}
 	var oldOrder []string
@@ -71,6 +95,8 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 			msg := fmt.Sprintf("%s: tirage de %s@%s impossible, rien n'a été modifié (%s)", unit, t.repo, short(t.digest), textutil.Truncate(textutil.Strip(r.Err), 150))
 			u.log(msg)
 			u.report.Add("echec", "Mise à jour impossible : "+unit, msg, "error")
+			u.recordIntact(todo, before, fmt.Sprintf("tirage de %s impossible (%s)", t.repo, textutil.Truncate(textutil.Strip(r.Err), 150)))
+			u.done(MarkFail, unit, fmt.Sprintf("tirage de %s impossible, rien n'a été modifié (%s)", t.repo, textutil.Truncate(textutil.Strip(r.Err), 150)), nil)
 			return false
 		}
 	}
@@ -80,20 +106,36 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 			msg := fmt.Sprintf("%s: étiquetage local de %s impossible, rien n'a été modifié", unit, t.ref)
 			u.log(msg)
 			u.report.Add("echec", "Mise à jour impossible : "+unit, msg, "error")
+			u.recordIntact(todo, before, "étiquetage local de "+t.ref+" impossible")
+			u.done(MarkFail, unit, "étiquetage local de "+t.ref+" impossible, rien n'a été modifié", nil)
 			return false
+		}
+	}
+	if !u.run.DryRun() {
+		// ce que les anciens conteneurs répondent, relevé avant de toucher au premier : la vérification compare
+		for _, e := range todo {
+			e.Baseline = u.measure(e)
 		}
 	}
 	var touched []*Eval
 	for _, e := range todo {
 		touched = append(touched, e)
 		if !u.up(e) {
-			return u.fail(unit, todo, touched, targets)
+			return u.fail(unit, todo, touched, targets, before)
 		}
 	}
 	shorts := make([]string, len(todo))
+	moves := make([]string, len(todo)) // pour « Faites » : le nom n'est pas répété pour un service seul
 	secSet := map[string]bool{}
 	for i, e := range todo {
-		shorts[i] = fmt.Sprintf("%s → %s", e.Svc.Name, short(e.Remote))
+		after := u.shownAfter(e)
+		u.record(u.entryFor(e, state.JournalDone, before[e], after, e.VerifyText))
+		u.remember(e.Svc.Name, e.NewImageID)
+		moves[i] = fromTo(before[e], after, e.OldDigest, e.Remote)
+		shorts[i] = e.Svc.Name + " : " + moves[i]
+		if len(todo) > 1 {
+			moves[i] = shorts[i]
+		}
 		for _, id := range e.SecIDs {
 			secSet[id] = true
 		}
@@ -111,7 +153,32 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 	first, more, _ := strings.Cut(text, "\n")
 	u.report.Add("maj", first, more, "ok")
 	u.cleanup(todo, oldOrder, oldIDs)
+	var lines []string
+	if more != "" {
+		lines = append(lines, strings.ToLower(more[:1])+more[1:])
+	}
+	u.done(MarkOK, unit, strings.Join(moves, ", "), lines)
 	return true
+}
+
+// recordIntact journalise un échec qui n'a rien modifié (tirage ou étiquetage impossible) : le conteneur n'a pas bougé.
+func (u *Updater) recordIntact(todo []*Eval, before map[*Eval]string, reason string) {
+	for _, e := range todo {
+		en := u.entryFor(e, state.JournalFailed, before[e], u.shownAfter(e), reason)
+		en.Intact = true
+		u.record(en)
+	}
+}
+
+// done range une mise à jour dans « Faites », avec ce qu'elle a fait en route (vérification, nettoyage), puis l'oublie.
+// Le nom de l'unité n'est pas répété dans ses propres lignes.
+func (u *Updater) done(mark, unit, text string, more []string) {
+	var lines []string
+	for _, l := range append(more, u.doing...) {
+		lines = append(lines, strings.TrimPrefix(l, unit+" : "))
+	}
+	u.add(secDone, Fact{Mark: mark, Who: unit, Text: text, More: lines})
+	u.doing = nil
 }
 
 // cleanup supprime l'image précédente une fois la mise à jour réussie (comme le nettoyage de Watchtower).
@@ -135,15 +202,24 @@ func (u *Updater) cleanup(todo []*Eval, order []string, oldIDs map[string]string
 		}
 		if r.RC == 0 {
 			u.log(fmt.Sprintf("  nettoyage : image précédente de %s supprimée (%s)", ref, textutil.ShortID(old)))
+			u.doing = append(u.doing, fmt.Sprintf("image précédente supprimée (%s)", textutil.ShortID(old)))
 		} else {
 			u.log(fmt.Sprintf("  nettoyage : image précédente de %s conservée (%s)", ref, textutil.CleanText(r.Err, 120)))
+			u.doing = append(u.doing, fmt.Sprintf("image précédente conservée (%s)", textutil.CleanText(r.Err, 120)))
 		}
 	}
 }
 
 // fail : échec, on prévient et on s'arrête. AUCUN retour arrière automatique (une base ou une application peut avoir
 // migré : défaire à l'aveugle est pire que laisser en l'état). L'image précédente reste sur le disque.
-func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target) bool {
+func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target, versions map[*Eval]string) bool {
+	for _, e := range touched {
+		if e.NewImageID == "" {
+			e.NewImageID = u.imageIDOf(e.Svc)
+		}
+		u.record(u.entryFor(e, state.JournalFailed, versions[e], u.shownAfter(e), e.VerifyText))
+		u.remember(e.Svc.Name, e.NewImageID)
+	}
 	for _, t := range targets {
 		rec := u.state.Get(t.ref)
 		if rec == nil {
@@ -153,11 +229,21 @@ func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target) boo
 		u.state.Put(t.ref, rec)
 	}
 	failed := touched[len(touched)-1].Svc.Name
+	// le retour se demande pour toute l'unité : ses services partagent la référence d'image
+	touchedNames := make([]string, len(todo))
+	for i, e := range todo {
+		touchedNames[i] = e.Svc.Name
+	}
 	before := make([]string, len(touched))
 	for i, e := range touched {
-		before[i] = fmt.Sprintf("%s (%s)", e.Svc.Name, textutil.ShortID(e.OldImageID))
+		id := textutil.ShortID(e.OldImageID)
+		if v := versions[e]; v != "" && v != short(e.OldDigest) {
+			id = v + ", " + id
+		}
+		before[i] = fmt.Sprintf("%s (%s)", e.Svc.Name, id)
 	}
 	var untouched []string
+	var untouchedEvals []*Eval
 	for _, e := range todo {
 		found := false
 		for _, t := range touched {
@@ -167,12 +253,14 @@ func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target) boo
 		}
 		if !found {
 			untouched = append(untouched, e.Svc.Name)
+			untouchedEvals = append(untouchedEvals, e)
 		}
 	}
+	u.recordIntact(untouchedEvals, versions, "pas touché : un service précédent de l'unité ne repart pas")
 	lines := []string{
 		failed + " ne repart pas avec la nouvelle image. Aucun retour arrière automatique : intervention manuelle.",
 		"Images précédentes conservées : " + strings.Join(before, ", ") + ".",
-		"Pour revenir : `docker tag <image> <référence>` puis `docker compose up -d --no-deps <service>`.",
+		"Pour revenir : `sudo dockbump revert " + strings.Join(touchedNames, " ") + "`.",
 	}
 	if len(untouched) > 0 {
 		lines = append(lines, "Pas touchés : "+strings.Join(untouched, ", ")+".")
@@ -183,5 +271,12 @@ func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target) boo
 		title = fmt.Sprintf("%s (%s)", unit, failed)
 	}
 	u.report.Add("echec", title, strings.Join(lines, "\n"), "error")
+	more := append(u.doing, lines[1:]...) // la raison de l'échec d'abord
+	u.doing = nil
+	text := "ne repart pas avec la nouvelle image : aucun retour arrière automatique, intervention manuelle"
+	if unit != failed {
+		text = failed + " " + text
+	}
+	u.done(MarkFail, unit, text, more)
 	return false
 }

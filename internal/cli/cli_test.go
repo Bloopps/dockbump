@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
-	"github.com/Bloopps/docker-update/deploy"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,45 +13,179 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/notify"
-	"github.com/Bloopps/docker-update/internal/selfupdate"
-	"github.com/Bloopps/docker-update/internal/state"
-	"github.com/Bloopps/docker-update/internal/tomlmini"
+	"github.com/Bloopps/dockbump/deploy"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/selfupdate"
+	"github.com/Bloopps/dockbump/internal/stacks"
+	"github.com/Bloopps/dockbump/internal/state"
+	"github.com/Bloopps/dockbump/internal/updater"
 )
 
-type rig struct {
-	t      *testing.T
-	dir    string
-	cfg    string
-	out    *strings.Builder
-	errOut *strings.Builder
-	env    *Env
+// fakeDocker répond aux commandes par leur ligne exacte (réussite vide sinon) et note celles qui modifient.
+type fakeDocker struct {
+	t       *testing.T
+	reply   map[string]dockerx.Result
+	seen    []string
+	mutated []string
 }
 
-func newRig(t *testing.T, extra string) *rig {
+func newFakeDocker(t *testing.T) *fakeDocker {
+	return &fakeDocker{t: t, reply: map[string]dockerx.Result{
+		"docker version --format {{.Server.Version}}": {Out: "27.0.1\n"},
+		"docker compose version --short":              {Out: "2.29.0\n"},
+		"docker buildx version":                       {Out: "github.com/docker/buildx v0.16\n"},
+		"systemctl is-enabled dockbump.timer":         {RC: 1},
+		"systemctl is-active dockbump.timer":          {RC: 3},
+	}}
+}
+
+func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.Result {
+	line := strings.Join(argv, " ")
+	f.seen = append(f.seen, line)
+	if mutating {
+		if argv[0] != "systemctl" {
+			f.t.Fatalf("la ligne de commande ne modifie rien côté docker : %s", line)
+		}
+		f.mutated = append(f.mutated, line)
+		return dockerx.Result{}
+	}
+	return f.reply[line]
+}
+func (f *fakeDocker) RunBytes([]string, time.Duration) (int, []byte, string) {
+	f.t.Fatal("RunBytes")
+	return 0, nil, ""
+}
+func (f *fakeDocker) DryRun() bool { return false }
+
+// rig : dossiers de l'outil dans un dossier temporaire (comme systemd les donne), piles détectées simulées.
+type rig struct {
+	t                     *testing.T
+	dir, cfgDir, stateDir string
+	cfg                   string // fichier de choix
+	out, errOut           *strings.Builder
+	env                   *Env
+	world                 []*stacks.Stack
+	detected              []map[string]bool // filtre de chaque détection (nil : toutes les piles)
+	traefik               map[string]stacks.TraefikInfo
+	docker                *fakeDocker
+	vars                  map[string]string
+}
+
+func stackSvc(stack, name, image string) *stacks.Service {
+	return &stacks.Service{Stack: stack, Name: name, Image: image,
+		Location:   stacks.Location{WorkDir: "/srv/" + stack, Files: []string{"/srv/" + stack + "/compose.yml"}},
+		Containers: []stacks.Container{{ID: stack + "-" + name + "-id", Name: stack + "-" + name + "-1"}}}
+}
+
+// defaultWorld : « app » (web, base écartée d'office), « edge » (Traefik), « other » (non suivie au départ).
+func defaultWorld() []*stacks.Stack {
+	db := stackSvc("app", "db", "postgres:17")
+	db.Excluded = "base de données : écartée d'office"
+	return []*stacks.Stack{
+		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
+		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
+		{Name: "other", Services: []*stacks.Service{stackSvc("other", "x", "nginx:1")}},
+	}
+}
+
+func newRig(t *testing.T, cfgText string) *rig {
 	t.Helper()
 	dir := t.TempDir()
-	r := &rig{t: t, dir: dir, cfg: filepath.Join(dir, "updates.toml"), out: &strings.Builder{}, errOut: &strings.Builder{}}
-	r.writeCfg(extra)
-	r.env = &Env{Stdin: strings.NewReader(""), Stdout: r.out, Stderr: r.errOut, Version: "test"}
+	r := &rig{t: t, dir: dir, cfgDir: filepath.Join(dir, "etc"), stateDir: filepath.Join(dir, "var"),
+		out: &strings.Builder{}, errOut: &strings.Builder{}, world: defaultWorld(), traefik: map[string]stacks.TraefikInfo{}, docker: newFakeDocker(t)}
+	r.cfg = filepath.Join(r.cfgDir, "config.toml")
+	for _, d := range []string{r.cfgDir, r.stateDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfgText != "" {
+		r.writeCfg(cfgText)
+	}
+	r.vars = map[string]string{"CONFIGURATION_DIRECTORY": r.cfgDir, "STATE_DIRECTORY": r.stateDir}
+	r.env = &Env{Stdin: strings.NewReader(""), Stdout: r.out, Stderr: r.errOut, Version: "test",
+		Getenv:       func(k string) string { return r.vars[k] },
+		NewRunner:    func(bool, func(string)) dockerx.Runner { return r.docker },
+		RegistryTool: func(dockerx.Runner) string { return "buildx" },
+		Probe:        func(string) int { return 404 },
+		Detect: func(_ dockerx.Runner, only map[string]bool) ([]*stacks.Stack, error) {
+			r.detected = append(r.detected, only)
+			var out []*stacks.Stack
+			for _, s := range r.world {
+				if only == nil || only[s.Name] {
+					out = append(out, s)
+				}
+			}
+			return out, nil
+		},
+		Traefik: func(_ dockerx.Runner, id string) stacks.TraefikInfo { return r.traefik[id] },
+		UnitDir: filepath.Join(dir, "systemd"),
+		Euid:    func() int { return 0 },
+		Dial:    func(string) error { return nil },
+		Now:     func() time.Time { return time.Date(2026, 10, 19, 15, 4, 5, 0, time.Local) },
+		GHGet: func(string, string, string) (int, any, string) {
+			r.t.Fatal("aucun appel GitHub attendu")
+			return 0, nil, ""
+		},
+		Edit:       func(string) error { r.t.Fatal("aucun éditeur attendu"); return nil },
+		Binary:     filepath.Join(dir, "bin-dockbump"),
+		InstallBin: filepath.Join(dir, "bin-dockbump"),
+	}
+	if err := os.WriteFile(r.env.Binary, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 
-func (r *rig) writeCfg(extra string) {
-	body := fmt.Sprintf("[settings]\nstate_file = %q\nlock_file = %q\n[[service]]\nname = \"a\"\ncompose_dir = %q\nservice = \"a\"\n%s\n",
-		filepath.Join(r.dir, "state", "state.json"), filepath.Join(r.dir, "lock"), r.dir, extra)
-	if err := os.WriteFile(r.cfg, []byte(body), 0o600); err != nil {
+func (r *rig) writeCfg(text string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.cfg, []byte(text), 0o644); err != nil {
 		r.t.Fatal(err)
 	}
 }
 
-// run lance la commande avec la configuration du banc (en plus des options données avant la commande).
+func (r *rig) read() string {
+	r.t.Helper()
+	b, err := os.ReadFile(r.cfg)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// run lance la commande (la configuration du banc n'appartient pas à root : --allow-untrusted-config).
 func (r *rig) run(args ...string) int {
 	r.t.Helper()
-	return Main(append([]string{"--config", r.cfg, "--allow-untrusted-config"}, args...), r.env)
+	return Main(append([]string{"--allow-untrusted-config"}, args...), r.env)
 }
+
+func (r *rig) fresh() { r.out.Reset(); r.errOut.Reset() }
+
+func (r *rig) must(want string) {
+	r.t.Helper()
+	if !strings.Contains(r.out.String(), want) {
+		r.t.Fatalf("%q absent de la sortie :\n%s%s", want, r.out, r.errOut)
+	}
+}
+
+func (r *rig) mustNot(unwanted string) {
+	r.t.Helper()
+	if strings.Contains(r.out.String()+r.errOut.String(), unwanted) {
+		r.t.Fatalf("%q ne doit pas apparaître :\n%s%s", unwanted, r.out, r.errOut)
+	}
+}
+
+func (r *rig) state() *state.State {
+	r.t.Helper()
+	st, err := state.Load(filepath.Join(r.stateDir, "state.json"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return st
+}
+
+func join(l []string) string { return strings.Join(l, ",") }
 
 type call struct {
 	kind  string
@@ -74,36 +206,68 @@ func (e recorder) NowCmd(names []string, yes bool) (int, error) {
 	*e.calls = append(*e.calls, call{kind: "now", names: names, yes: yes})
 	return 0, nil
 }
+func (e recorder) View() *updater.View { return nil }
+
+func (e recorder) RevertCmd(names []string, ask func(string) bool) (int, error) {
+	*e.calls = append(*e.calls, call{kind: "revert", names: names, yes: ask == nil})
+	return 0, nil
+}
+
+func (e recorder) RevertPluginCmd(service, plugin string, ask func(string) bool) (int, error) {
+	*e.calls = append(*e.calls, call{kind: "revert-plugin", names: []string{service, plugin}, yes: ask == nil})
+	return 0, nil
+}
+
+func (e recorder) IgnoreIssue(ref string, on bool) (int, error) {
+	*e.calls = append(*e.calls, call{kind: "ignore-issue", names: []string{ref}, on: on})
+	return 0, nil
+}
+
 func (e recorder) Hold(names []string, on bool) (int, error) {
 	*e.calls = append(*e.calls, call{kind: "hold", names: names, on: on})
 	return 0, nil
 }
-func (e recorder) Status() { *e.calls = append(*e.calls, call{kind: "status"}) }
 
-func (r *rig) record() *[]call {
+// record remplace le cœur par un enregistreur ; deps reçoit ce que la ligne de commande lui a donné.
+func (r *rig) record() (*[]call, *updater.Deps) {
 	var calls []call
-	r.env.NewEngine = func(*config.Config, dockerx.Runner, *notify.Notifier, *state.State, func(string), bool) Engine {
+	deps := &updater.Deps{}
+	r.env.NewEngine = func(d updater.Deps) Engine {
+		*deps = d
 		return recorder{&calls}
 	}
-	return &calls
+	return &calls, deps
 }
 
-func TestCheckAndRunPassTheirNamesAndOptionsOn(t *testing.T) {
-	r := newRig(t, "")
-	calls := r.record()
+func cfgNames(c *config.Config) []string {
+	var out []string
+	for _, s := range c.Services {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+func TestCommandsPassTheirNamesAndOptionsToTheEngine(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	calls, _ := r.record()
 	for _, c := range []struct {
 		args []string
 		want call
 	}{
-		{[]string{"run", "a"}, call{kind: "cycle", apply: true, names: []string{"a"}}},
+		{[]string{"run", "app/web"}, call{kind: "cycle", apply: true, names: []string{"app/web"}}},
 		{[]string{"run"}, call{kind: "cycle", apply: true, names: []string{}}},
-		{[]string{"check", "a", "b", "--notify"}, call{kind: "cycle", names: []string{"a", "b"}, note: true}},
+		{[]string{"check", "app", "app/web", "--notify"}, call{kind: "cycle", names: []string{"app", "app/web"}, note: true}},
 		{[]string{"check"}, call{kind: "cycle", names: []string{}}},
-		{[]string{"now", "a", "--yes"}, call{kind: "now", names: []string{"a"}, yes: true}},
-		{[]string{"now", "a"}, call{kind: "now", names: []string{"a"}}},
-		{[]string{"hold", "a", "b"}, call{kind: "hold", names: []string{"a", "b"}, on: true}},
-		{[]string{"unhold", "a"}, call{kind: "hold", names: []string{"a"}}},
-		{[]string{"status"}, call{kind: "status"}},
+		{[]string{"now", "app", "--yes"}, call{kind: "now", names: []string{"app"}, yes: true}},
+		{[]string{"now", "app"}, call{kind: "now", names: []string{"app"}}},
+		{[]string{"revert", "app/web", "--yes"}, call{kind: "revert", names: []string{"app/web"}, yes: true}},
+		{[]string{"revert", "app/web"}, call{kind: "revert", names: []string{"app/web"}}},
+		{[]string{"hold", "app", "app/web"}, call{kind: "hold", names: []string{"app", "app/web"}, on: true}},
+		{[]string{"unhold", "app"}, call{kind: "hold", names: []string{"app"}}},
+		{[]string{"revert", "edge/traefik", "--plugin", "bouncer"}, call{kind: "revert-plugin", names: []string{"edge/traefik", "bouncer"}}},
+		{[]string{"revert", "--plugin=bouncer", "edge/traefik", "--yes"}, call{kind: "revert-plugin", names: []string{"edge/traefik", "bouncer"}, yes: true}},
+		{[]string{"ignore-issue", "owner/repo#444"}, call{kind: "ignore-issue", names: []string{"owner/repo#444"}, on: true}},
+		{[]string{"unignore-issue", "owner/repo#444"}, call{kind: "ignore-issue", names: []string{"owner/repo#444"}}},
 	} {
 		*calls = nil
 		if rc := r.run(c.args...); rc != 0 {
@@ -115,27 +279,101 @@ func TestCheckAndRunPassTheirNamesAndOptionsOn(t *testing.T) {
 	}
 }
 
-func TestValidateAndStatusAndHold(t *testing.T) {
-	r := newRig(t, "")
-	if rc := r.run("hold", "a"); rc != 0 {
-		t.Fatalf("hold : %d", rc)
+func TestPluginCommandsRefuseAmbiguousArguments(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	calls, _ := r.record()
+	for _, args := range [][]string{
+		{"revert", "a/b", "c/d", "--plugin", "x"},
+		{"revert", "a/b", "--plugin", "x", "--plugin", "y"},
+		{"revert", "a/b", "--plugin"},
+		{"ignore-issue"},
+		{"ignore-issue", "a/b#1", "c/d#2"},
+		{"unignore-issue"},
+	} {
+		*calls = nil
+		if rc := r.run(args...); rc != 2 || len(*calls) != 0 {
+			t.Errorf("%v : code %d, appels %+v", args, rc, *calls)
+		}
 	}
-	if rc := r.run("status"); rc != 0 {
-		t.Fatalf("status : %d", rc)
+}
+
+// Le cœur reçoit les services détectés des piles suivies (et seulement elles), les chemins trouvés, les écartés et
+// l'emplacement de chaque pile.
+func TestTheEngineGetsWhatWasDetected(t *testing.T) {
+	r := newRig(t, "delai = \"2d\"\n[app]\nmode = \"auto\"\n[edge]\n")
+	r.traefik["edge-traefik-id"] = stacks.TraefikInfo{ConfigFile: "/srv/edge/traefik.yml"}
+	_, deps := r.record()
+	if rc := r.run("check"); rc != 0 {
+		t.Fatalf("code %d : %s", rc, r.out)
 	}
-	if !strings.Contains(r.out.String(), "en pause : a") {
-		t.Errorf("sortie sans « en pause : a » :\n%s", r.out.String())
+	if len(r.detected) != 1 || !reflect.DeepEqual(r.detected[0], map[string]bool{"app": true, "edge": true}) {
+		t.Fatalf("détection : %v (seulement les piles du fichier)", r.detected)
+	}
+	if got := join(cfgNames(deps.Cfg)); got != "app/web,edge/traefik" {
+		t.Fatalf("services : %s", got)
+	}
+	web := deps.Cfg.Services[0]
+	if web.Mode != "auto" || web.Cooldown != 2*86400 || web.Project != "app" || web.ComposeDir != "/srv/app" {
+		t.Fatalf("web : %+v", web)
+	}
+	if deps.Cfg.Services[1].TraefikConfig != "/srv/edge/traefik.yml" {
+		t.Fatal("configuration Traefik détectée non transmise")
+	}
+	s := deps.Cfg.Settings
+	if s.StateFile != filepath.Join(r.stateDir, "state.json") || s.LockFile != filepath.Join(r.stateDir, "lock") ||
+		s.NotifyURLFile != filepath.Join(r.cfgDir, "webhook") || s.RegistryTool != "buildx" || s.GithubTokenFile != "" {
+		t.Fatalf("réglages : %+v", s)
+	}
+	if len(deps.Skipped) != 1 || deps.Skipped[0].Name != "app/db" {
+		t.Fatalf("écartés : %+v", deps.Skipped)
+	}
+	if got := deps.Stacks["app"]; got == nil || join(got.Services) != "web" || got.WorkDir != "/srv/app" {
+		t.Fatalf("piles : %+v", deps.Stacks)
+	}
+	if deps.State == nil || deps.Notifier == nil || deps.Run != r.docker {
+		t.Fatal("dépendances incomplètes")
+	}
+}
+
+// Une pile suivie introuvable ou une table de service absent devient un service en erreur : le cœur le signale
+// (jamais en silence), avec le dernier emplacement connu.
+func TestProblemsReachTheEngineAsServicesInError(t *testing.T) {
+	r := newRig(t, "[app]\n[app.nope]\nmode = \"manual\"\n[gone]\n")
+	st := r.state()
+	st.Stacks = map[string]*state.Stack{"gone": {WorkDir: "/srv/gone", Files: []string{"/srv/gone/compose.yml"}, Services: []string{"x"}}}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	_, deps := r.record()
+	if rc := r.run("check"); rc != 0 {
+		t.Fatalf("code %d : %s", rc, r.out)
+	}
+	byName := map[string]*config.Service{}
+	for _, s := range deps.Cfg.Services {
+		byName[s.Name] = s
+	}
+	gone, nope := byName["gone"], byName["app/nope"]
+	if gone == nil || !strings.Contains(gone.Problem, "pile suivie introuvable") ||
+		!strings.Contains(gone.Problem, "dernier emplacement connu : /srv/gone") || !strings.Contains(gone.Problem, "docker compose -p gone") {
+		t.Fatalf("pile introuvable : %+v", gone)
+	}
+	if nope == nil || !strings.Contains(nope.Problem, "pas de service nope") || nope.Stack != "app" {
+		t.Fatalf("table de service absent : %+v", nope)
+	}
+	if byName["app/web"] == nil || byName["app/web"].Problem != "" {
+		t.Fatal("le reste de la pile est suivi")
+	}
+	if _, ok := deps.Stacks["gone"]; !ok {
+		t.Fatal("une pile introuvable reste connue (elle n'est pas oubliée)")
 	}
 }
 
 func TestNotifyTestCommand(t *testing.T) {
-	r := newRig(t, "")
+	r := newRig(t, "[app]\n")
 	if rc := r.run("notify-test"); rc != 1 {
 		t.Errorf("code %d, attendu 1", rc)
 	}
-	if !strings.Contains(r.out.String(), "aucune URL") {
-		t.Errorf("sortie : %s", r.out.String())
-	}
+	r.must("aucune URL")
 }
 
 func TestNotifyTestSendsAMessageAndNeverPrintsTheURL(t *testing.T) {
@@ -148,36 +386,43 @@ func TestNotifyTestSendsAMessageAndNeverPrintsTheURL(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	defer srv.Close()
-	r := newRig(t, "")
-	hook := filepath.Join(r.dir, "hook")
-	os.WriteFile(hook, []byte(srv.URL+"/hook/SECRET-TOKEN\n"), 0o600)
-	r.writeCfg("")
-	body, _ := os.ReadFile(r.cfg)
-	os.WriteFile(r.cfg, []byte(strings.Replace(string(body), "[[service]]", fmt.Sprintf("notify_url_file = %q\nnotify_format = \"json\"\n[[service]]", hook), 1)), 0o600)
+	r := newRig(t, "[app]\n")
+	os.WriteFile(filepath.Join(r.cfgDir, "webhook"), []byte(srv.URL+"/hook/SECRET-TOKEN\n"), 0o600)
+	os.WriteFile(filepath.Join(r.cfgDir, "webhook.format"), []byte("json\n"), 0o600)
 	if rc := r.run("notify-test"); rc != 0 {
 		t.Fatalf("code %d : %s", rc, r.out.String())
 	}
-	if len(got) != 1 || got[0]["title"] != "docker-update : test" {
+	if len(got) != 1 || got[0]["title"] != "dockbump : test" {
 		t.Errorf("message reçu : %v", got)
 	}
-	if strings.Contains(r.out.String()+r.errOut.String(), "SECRET-TOKEN") {
-		t.Error("l'URL du webhook est apparue dans la sortie")
-	}
+	r.mustNot("SECRET-TOKEN")
 }
 
 func TestBadConfigExitCode2(t *testing.T) {
-	r := newRig(t, `mode = "turbo"`)
-	if rc := r.run("validate"); rc != 2 {
-		t.Errorf("code %d, attendu 2", rc)
+	for text, want := range map[string]string{
+		"[app]\nmode = \"turbo\"\n":               "mode",
+		"[settings]\n[[service]]\nname = \"a\"\n": "ancien format",
+		"[App]\n":                       "App",
+		"[app]\n[app.web]\n[app.web]\n": "",
+		"delai = \"3d\"\n[app]\ndelai = \"demain\"\n": "delai",
+	} {
+		r := newRig(t, text)
+		if rc := r.run("validate"); rc != 2 {
+			t.Errorf("%q : code %d, attendu 2\n%s", text, rc, r.out)
+		}
+		r.must("configuration : ")
+		r.must(want)
 	}
-	if !strings.Contains(r.out.String(), "configuration : ") {
-		t.Errorf("sortie : %s", r.out.String())
+	r := newRig(t, "")
+	if rc := r.run("check"); rc != 2 {
+		t.Fatalf("fichier absent : code %d", rc)
 	}
+	r.must("dockbump init")
 }
 
 func TestLockPreventsConcurrentRuns(t *testing.T) {
-	r := newRig(t, "")
-	held, err := os.OpenFile(filepath.Join(r.dir, "lock"), os.O_WRONLY|os.O_CREATE, 0o600)
+	r := newRig(t, "[app]\n")
+	held, err := os.OpenFile(filepath.Join(r.stateDir, "lock"), os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,85 +430,71 @@ func TestLockPreventsConcurrentRuns(t *testing.T) {
 	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	calls := r.record()
+	calls, _ := r.record()
 	if rc := r.run("run"); rc != 0 {
 		t.Errorf("code %d, attendu 0", rc)
 	}
-	if !strings.Contains(r.out.String(), "autre passage") {
-		t.Errorf("sortie : %s", r.out.String())
-	}
+	r.must("autre passage")
 	if len(*calls) != 0 {
 		t.Errorf("le cœur ne doit pas tourner quand le verrou est pris : %+v", *calls)
 	}
-	// relâché : le passage suivant a lieu
+	// validate et list sont en lecture seule : pas de verrou
+	r.fresh()
+	r.run("validate")
+	r.run("list")
+	r.mustNot("autre passage")
 	held.Close()
 	if rc := r.run("run"); rc != 0 || len(*calls) != 1 {
 		t.Errorf("après libération : code %d, appels %v", rc, *calls)
 	}
 }
 
-func TestValidateAndSetWebhookDoNotTakeTheLock(t *testing.T) {
-	r := newRig(t, "")
-	held, _ := os.OpenFile(filepath.Join(r.dir, "lock"), os.O_WRONLY|os.O_CREATE, 0o600)
-	defer held.Close()
-	syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	r.run("validate")
-	if strings.Contains(r.out.String(), "autre passage") {
-		t.Error("validate ne prend pas le verrou")
-	}
-}
-
 func TestUntrustedConfigRefusedAsRoot(t *testing.T) {
-	r := newRig(t, "")
+	r := newRig(t, "[app]\n")
 	r.env.CheckTrusted = func(path string) error { return config.CheckTrusted(path, 0, 1000, 0o644) }
-	if rc := Main([]string{"--config", r.cfg, "validate"}, r.env); rc != 2 {
-		t.Errorf("code %d, attendu 2", rc)
+	for _, cmd := range []string{"validate", "check", "list", "add", "delete"} {
+		r.fresh()
+		args := []string{cmd}
+		if cmd == "add" || cmd == "delete" {
+			args = append(args, "app")
+		}
+		if rc := Main(args, r.env); rc != 2 {
+			t.Errorf("%s : code %d, attendu 2", cmd, rc)
+		}
+		r.must("doit appartenir à root")
 	}
-	if !strings.Contains(r.out.String(), "doit appartenir à root") {
-		t.Errorf("sortie : %s", r.out.String())
-	}
-	// avec l'option réservée aux tests, la vérification est sautée
-	r.out.Reset()
+	r.fresh()
 	if rc := r.run("validate"); rc == 2 {
 		t.Errorf("--allow-untrusted-config doit sauter la vérification : %s", r.out.String())
 	}
 }
 
-func TestValidate(t *testing.T) {
-	d := t.TempDir()
-	var cfg *config.Config
-	toml := fmt.Sprintf("[settings]\nnotify_url_file = %q\n[[service]]\nname = \"a\"\ncompose_dir = %q\nservice = \"a\"\ncompose_files = [\"absent.yml\"]\n"+
-		"[[service]]\nname = \"b\"\ncompose_dir = \"/nonexistent/dir\"\nservice = \"b\"\n", filepath.Join(d, "absent"), d)
-	doc, err := tomlmini.Parse([]byte(toml))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg, err = config.Parse(doc); err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	rc := validate(cfg, "", false, &Env{}, func(m string) { lines = append(lines, m) })
-	text := strings.Join(lines, "\n")
-	if rc != 1 {
+func TestStateErrorExitsWith1(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	os.WriteFile(filepath.Join(r.stateDir, "state.json"), []byte("{pas du json"), 0o600)
+	if rc := r.run("check"); rc != 1 {
 		t.Errorf("code %d, attendu 1", rc)
 	}
-	for _, want := range []string{"introuvable", "absent.yml", "AVERTISSEMENT", "2 service(s), 2 unité(s) : "} {
-		if !strings.Contains(text, want) {
-			t.Errorf("sortie sans %q :\n%s", want, text)
-		}
+	r.must("erreur : ")
+}
+
+func TestUnknownNameExitsWith1(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	if rc := r.run("hold", "inconnu"); rc != 1 {
+		t.Errorf("code %d, attendu 1", rc)
+	}
+	r.must("inconnu")
+	// une pile et un service suivis sont des noms valides pour le vrai cœur
+	r.fresh()
+	if rc := r.run("hold", "app", "app/web"); rc != 0 {
+		t.Fatalf("code %d : %s", rc, r.out)
+	}
+	if st := r.state(); !st.HasHold("app") || !st.HasHold("app/web") {
+		t.Fatalf("pauses : %v", st.Holds)
 	}
 }
 
-// ── set-webhook ─────────────────────────────────────────────────────────────
-
-const hookURL = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcDEF"
-
-func (r *rig) webhookCfg() string {
-	target := filepath.Join(r.dir, "etc", "discord_webhook")
-	body, _ := os.ReadFile(r.cfg)
-	os.WriteFile(r.cfg, []byte(strings.Replace(string(body), "[[service]]", fmt.Sprintf("notify_url_file = %q\n[[service]]", target), 1)), 0o600)
-	return target
-}
+// ── set-webhook ──
 
 type neverRead struct{ t *testing.T }
 
@@ -272,81 +503,107 @@ func (n neverRead) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-func TestInteractiveInputIsHidden(t *testing.T) {
+func hookServer(t *testing.T) (string, *[]string) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		paths = append(paths, req.URL.Path)
+		w.WriteHeader(204)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/hook/SECRET-TOKEN", &paths
+}
+
+func TestSetWebhookHiddenInputDetectedFormatAndTestMessage(t *testing.T) {
 	r := newRig(t, "")
-	target := r.webhookCfg()
+	url, hits := hookServer(t)
 	r.env.Stdin = neverRead{t}
 	r.env.IsTerminal = func(io.Reader) bool { return true }
 	prompt := ""
-	r.env.ReadHidden = func(p string) (string, error) { prompt = p; return hookURL, nil }
+	r.env.ReadHidden = func(p string) (string, error) { prompt = p; return url, nil }
 	if rc := r.run("set-webhook"); rc != 0 {
 		t.Fatalf("code %d : %s", rc, r.out.String())
 	}
 	if !strings.Contains(prompt, "invisible") {
 		t.Errorf("invite %q sans « invisible »", prompt)
 	}
-	got, _ := os.ReadFile(target)
-	if string(got) != hookURL+"\n" {
-		t.Errorf("fichier : %q", got)
+	got, _ := os.ReadFile(filepath.Join(r.cfgDir, "webhook"))
+	format, _ := os.ReadFile(filepath.Join(r.cfgDir, "webhook.format"))
+	if string(got) != url+"\n" || strings.TrimSpace(string(format)) != "json" {
+		t.Errorf("fichiers : %q %q", got, format)
 	}
-	if strings.Contains(r.out.String()+r.errOut.String(), "AbCdEfGh") {
-		t.Error("l'URL est apparue dans la sortie")
+	if len(*hits) != 1 || (*hits)[0] != "/hook/SECRET-TOKEN" {
+		t.Fatalf("message de test : %v", *hits)
 	}
+	r.must("message de test envoyé")
+	r.mustNot("SECRET-TOKEN")
 }
 
 func TestSetWebhookReadsOnlyTheFirstLineOfStdin(t *testing.T) {
 	r := newRig(t, "")
-	target := r.webhookCfg()
-	r.env.Stdin = strings.NewReader(hookURL + "\nautre chose\n")
+	url, _ := hookServer(t)
+	r.env.Stdin = strings.NewReader(url + "\nautre chose\n")
 	if rc := r.run("set-webhook"); rc != 0 {
 		t.Fatalf("code %d : %s", rc, r.out.String())
 	}
+	target := filepath.Join(r.cfgDir, "webhook")
 	got, _ := os.ReadFile(target)
-	if string(got) != hookURL+"\n" {
+	if string(got) != url+"\n" {
 		t.Errorf("fichier : %q", got)
 	}
-	info, _ := os.Stat(target)
-	if info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(target); info.Mode().Perm() != 0o600 {
 		t.Errorf("droits %o", info.Mode().Perm())
 	}
 }
 
-func TestTheURLIsNeverACommandLineArgument(t *testing.T) {
+func TestSetWebhookSaysWhenTheTestMessageFails(t *testing.T) {
 	r := newRig(t, "")
-	target := r.webhookCfg()
-	r.env.Stdin = strings.NewReader("")
-	if rc := r.run("set-webhook", hookURL); rc != 2 {
-		t.Errorf("code %d, attendu 2", rc)
+	r.env.Stdin = strings.NewReader("http://127.0.0.1:1/hook/SECRET-TOKEN\n")
+	if rc := r.run("set-webhook"); rc != 1 {
+		t.Fatalf("code %d : %s", rc, r.out.String())
 	}
-	if _, err := os.Stat(target); err == nil {
-		t.Error("rien ne doit être écrit")
-	}
-	if strings.Contains(r.out.String()+r.errOut.String(), "AbCdEfGh") {
-		t.Error("l'URL est répétée dans le message d'erreur")
-	}
+	r.must("l'URL est enregistrée")
+	r.mustNot("SECRET-TOKEN")
 }
 
-// ── ligne de commande ───────────────────────────────────────────────────────
+func TestTheURLIsNeverACommandLineArgument(t *testing.T) {
+	r := newRig(t, "")
+	if rc := r.run("set-webhook", "https://example.test/hook/SECRET-TOKEN"); rc != 2 {
+		t.Errorf("code %d, attendu 2", rc)
+	}
+	if _, err := os.Stat(filepath.Join(r.cfgDir, "webhook")); err == nil {
+		t.Error("rien ne doit être écrit")
+	}
+	r.mustNot("SECRET-TOKEN")
+}
+
+// ── ligne de commande ──
 
 func TestUsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"sans commande":                        {},
 		"commande inconnue":                    {"explose"},
+		"ancienne commande status":             {"status"},
 		"option globale après la commande":     {"check", "--dry-run"},
 		"option inconnue":                      {"--nope", "check"},
 		"now sans nom":                         {"now", "--yes"},
 		"hold sans nom":                        {"hold"},
-		"argument en trop":                     {"status", "x"},
+		"argument en trop":                     {"validate", "x"},
 		"--config sans valeur":                 {"--config"},
 		"option de sous-commande inconnue":     {"run", "--notify"},
-		"valeur donnée à une option booléenne": {"--dry-run=1", "status"},
+		"valeur donnée à une option booléenne": {"--dry-run=1", "check"},
+		"add sans pile":                        {"add"},
+		"add mode inconnu":                     {"add", "app", "--mode", "turbo"},
+		"add nom invalide":                     {"add", "App"},
+		"delete sans pile":                     {"delete"},
+		"list avec un nom":                     {"list", "app"},
+		"init mode inconnu":                    {"init", "--mode=turbo"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newRig(t, "")
+			r := newRig(t, "[app]\n")
 			if rc := Main(args, r.env); rc != 2 {
 				t.Errorf("code %d, attendu 2", rc)
 			}
-			if !strings.Contains(r.errOut.String(), "docker-update") {
+			if !strings.Contains(r.errOut.String(), "dockbump") {
 				t.Errorf("message d'usage absent : %q", r.errOut.String())
 			}
 		})
@@ -355,8 +612,10 @@ func TestUsageErrors(t *testing.T) {
 
 func TestOptionPrefixesAndEqualsForm(t *testing.T) {
 	r := newRig(t, "")
-	calls := r.record()
-	if rc := Main([]string{"--conf=" + r.cfg, "--allow", "check", "a", "--not"}, r.env); rc != 0 {
+	other := filepath.Join(r.dir, "autre.toml")
+	os.WriteFile(other, []byte("[app]\n"), 0o644)
+	calls, _ := r.record()
+	if rc := Main([]string{"--conf=" + other, "--allow", "check", "app", "--not"}, r.env); rc != 0 {
 		t.Fatalf("code %d : %s%s", rc, r.out.String(), r.errOut.String())
 	}
 	if len(*calls) != 1 || !(*calls)[0].note {
@@ -369,46 +628,21 @@ func TestHelpAndVersion(t *testing.T) {
 	if rc := Main([]string{"-h"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "Commandes :") {
 		t.Errorf("-h : code %d, sortie %q", rc, r.out.String())
 	}
-	r.out.Reset()
-	if rc := Main([]string{"version"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "docker-update test") {
+	r.fresh()
+	if rc := Main([]string{"version"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "dockbump test") {
 		t.Errorf("version : code %d, sortie %q", rc, r.out.String())
-	}
-}
-
-func TestStateErrorExitsWith1(t *testing.T) {
-	r := newRig(t, "")
-	if err := os.MkdirAll(filepath.Join(r.dir, "state"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(r.dir, "state", "state.json"), []byte("{pas du json"), 0o600)
-	if rc := r.run("status"); rc != 1 {
-		t.Errorf("code %d, attendu 1", rc)
-	}
-	if !strings.Contains(r.out.String(), "erreur : ") {
-		t.Errorf("sortie : %s", r.out.String())
-	}
-}
-
-func TestUnknownNameExitsWith1(t *testing.T) {
-	r := newRig(t, "")
-	if rc := r.run("hold", "inconnu"); rc != 1 {
-		t.Errorf("code %d, attendu 1", rc)
-	}
-	if !strings.Contains(r.out.String(), "erreur : inconnu : inconnu") {
-		t.Errorf("sortie : %s", r.out.String())
 	}
 }
 
 func TestUpdateCommandNeedsNoConfigAndCheckChangesNothing(t *testing.T) {
 	var out, errOut strings.Builder
-	target := filepath.Join(t.TempDir(), "docker-update")
+	target := filepath.Join(t.TempDir(), "dockbump")
 	os.WriteFile(target, []byte("ancien"), 0o755)
 	fetched := 0
 	env := &Env{Stdout: &out, Stderr: &errOut, Tag: "v0.1.0", UpdateDeps: func() selfupdate.Deps {
 		return selfupdate.Deps{Repo: "o/r", APIBase: "https://api.test", DownloadBase: "https://dl.test", GOOS: "linux", GOARCH: "amd64", Current: "v0.1.0", Target: target,
 			Fetch: func(url string, limit int64) ([]byte, error) { fetched++; return []byte(`{"tag_name":"v0.2.0"}`), nil }}
 	}}
-	// configuration inexistante : `update` ne doit pas la lire
 	if code := Main([]string{"--config", filepath.Join(t.TempDir(), "absente.toml"), "update", "--check"}, env); code != 0 {
 		t.Fatalf("code %d : %s %s", code, out.String(), errOut.String())
 	}
@@ -427,125 +661,129 @@ func TestUpdateCommandNeedsNoConfigAndCheckChangesNothing(t *testing.T) {
 	}
 }
 
-func TestMigrateRewritesOldConfigWithBackupAndIsIdempotent(t *testing.T) {
-	r := newRig(t, "")
-	before, _ := os.ReadFile(r.cfg)
-	// validate prévient, sans rien écrire
-	r.run("validate")
-	if !strings.Contains(r.out.String(), "ancien format") {
-		t.Fatalf("pas d'avertissement : %s", r.out.String())
-	}
-	if after, _ := os.ReadFile(r.cfg); string(after) != string(before) {
-		t.Fatal("validate a modifié le fichier")
-	}
-	// --dry-run : aperçu seulement
-	r.out.Reset()
-	if code := r.run("--dry-run", "migrate", "--yes"); code != 0 {
-		t.Fatalf("code %d : %s", code, r.out.String())
-	}
-	if after, _ := os.ReadFile(r.cfg); string(after) != string(before) {
-		t.Fatal("--dry-run a écrit")
-	}
-	r.out.Reset()
-	if code := r.run("migrate", "--yes"); code != 0 {
-		t.Fatalf("code %d : %s %s", code, r.out.String(), r.errOut.String())
-	}
-	after, _ := os.ReadFile(r.cfg)
-	if !strings.Contains(string(after), "config_version = 1") {
-		t.Fatalf("version non posée :\n%s", after)
-	}
-	baks, _ := filepath.Glob(r.cfg + ".bak-*")
-	if len(baks) != 1 {
-		t.Fatalf("sauvegardes : %v", baks)
-	}
-	if b, _ := os.ReadFile(baks[0]); string(b) != string(before) {
-		t.Fatal("sauvegarde différente de l'original")
-	}
-	r.out.Reset()
-	if code := r.run("migrate", "--yes"); code != 0 || !strings.Contains(r.out.String(), "à jour") {
-		t.Fatalf("seconde passe : %d %s", code, r.out.String())
-	}
-	if again, _ := os.ReadFile(r.cfg); string(again) != string(after) {
-		t.Fatal("seconde passe a réécrit")
-	}
-}
-
-// unités systemd : pristine sans marqueur = à jour ; adaptée sans marqueur = proposée (avec aperçu, refus possible) ; marqueur courant = laissée
+// unités systemd : d'origine sans marqueur = à jour ; ancienne version = proposée (aperçu, refus possible) ;
+// marqueur courant = laissée ; « run » déjà choisi est gardé.
 func TestMigrateUnits(t *testing.T) {
-	r := newRig(t, "")
-	r.writeCfg("") // configuration déjà migrée plus bas
+	r := newRig(t, "[app]\n")
+	r.env.InstallBin = "/usr/local/sbin/dockbump"
+	os.MkdirAll(r.env.UnitDir, 0o755)
+	svc := filepath.Join(r.env.UnitDir, "dockbump.service")
+	pristine := strings.Join(strings.Split(deploy.Service, "\n")[1:], "\n") // sans le marqueur
+	os.WriteFile(svc, []byte(pristine), 0o644)
+	os.WriteFile(filepath.Join(r.env.UnitDir, pageUnit), []byte(renderUnit(r.env, deploy.PageService)), 0o644) // la page : voir TestMigratePageUnit
 	r.run("migrate", "--yes")
-	unitDir := t.TempDir()
-	r.env.UnitDir = unitDir
-	r.env.InstallBin = "/usr/local/sbin/docker-update"
-	svc := filepath.Join(unitDir, "docker-update.service")
-	pristine := strings.Replace(deploy.Service, "/etc/docker-update/updates.toml", r.cfg, 1)
-	pristineOld := strings.Join(strings.Split(pristine, "\n")[1:], "\n") // version d'avant le marqueur
-	os.WriteFile(svc, []byte(pristineOld), 0o644)
+	r.must("unités systemd à jour")
 
-	r.out.Reset()
-	r.run("migrate", "--yes")
-	if !strings.Contains(r.out.String(), "unités systemd à jour") {
-		t.Fatalf("une unité d'origine ne doit pas être proposée : %s", r.out.String())
-	}
-
-	custom := strings.Replace(pristineOld, "Nice=10", "Nice=5", 1)
-	os.WriteFile(svc, []byte(custom), 0o644)
-	r.out.Reset()
+	old := "# dockbump-unit-version: 1\n[Service]\nExecStart=/usr/local/sbin/dockbump --config /etc/dockbump/updates.toml run\nNice=5\n"
+	os.WriteFile(svc, []byte(old), 0o644)
+	r.fresh()
 	r.run("validate")
-	if !strings.Contains(r.out.String(), "unité(s) systemd") {
-		t.Fatalf("validate n'avertit pas : %s", r.out.String())
-	}
-	// refus : rien n'est touché
+	r.must("unité(s) systemd")
 	r.env.Stdin = strings.NewReader("n\n")
-	r.out.Reset()
+	r.fresh()
 	r.run("migrate")
-	if b, _ := os.ReadFile(svc); string(b) != custom {
+	if b, _ := os.ReadFile(svc); string(b) != old {
 		t.Fatal("unité modifiée malgré le refus")
 	}
-	if !strings.Contains(r.out.String(), "-Nice=5") && !strings.Contains(r.out.String(), "Nice=5") {
-		t.Fatalf("pas d'aperçu : %s", r.out.String())
-	}
-	// --dry-run : rien non plus
+	r.must("-Nice=5")
 	r.run("--dry-run", "migrate", "--yes")
-	if b, _ := os.ReadFile(svc); string(b) != custom {
+	if b, _ := os.ReadFile(svc); string(b) != old {
 		t.Fatal("--dry-run a écrit")
 	}
-	// acceptation : sauvegarde, remplacement, daemon-reload demandé
-	var cmds []string
-	r.env.NewRunner = func(dry bool, log func(string)) dockerx.Runner { return &cmdRecorder{cmds: &cmds} }
-	r.out.Reset()
+	r.fresh()
 	if code := r.run("migrate", "--yes"); code != 0 {
 		t.Fatalf("code %d : %s %s", code, r.out.String(), r.errOut.String())
 	}
 	b, _ := os.ReadFile(svc)
-	if !strings.Contains(string(b), "docker-update-unit-version: 1") || strings.Contains(string(b), "Nice=5") {
-		t.Fatalf("unité non remplacée :\n%s", b)
+	if !strings.Contains(string(b), "dockbump-unit-version: 4") || !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump run\n") ||
+		strings.Contains(string(b), "--config") || !strings.Contains(string(b), "ConfigurationDirectory=dockbump") {
+		t.Fatalf("unité non remplacée ou « run » perdu :\n%s", b)
 	}
-	baks, _ := filepath.Glob(svc + ".bak-*")
-	if len(baks) != 1 {
+	if baks, _ := filepath.Glob(svc + ".bak-*"); len(baks) != 1 {
 		t.Fatalf("sauvegardes : %v", baks)
 	}
-	if b, _ := os.ReadFile(baks[0]); string(b) != custom {
-		t.Fatal("sauvegarde différente de l'ancienne unité")
+	if join(r.docker.mutated) != "systemctl daemon-reload" {
+		t.Fatalf("commandes : %v", r.docker.mutated)
 	}
-	if len(cmds) != 1 || cmds[0] != "systemctl daemon-reload" {
-		t.Fatalf("commandes : %v", cmds)
+	// une ancienne unité en « check » reçoit l'unité fournie telle quelle
+	os.WriteFile(svc, []byte(strings.Replace(old, " run\n", " check\n", 1)), 0o644)
+	r.run("migrate", "--yes")
+	if b, _ := os.ReadFile(svc); !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump check\n") {
+		t.Fatalf("unité :\n%s", b)
 	}
 	// unité portant le marqueur courant : adaptée mais laissée
+	b, _ = os.ReadFile(svc)
 	os.WriteFile(svc, []byte(strings.Replace(string(b), "Nice=10", "Nice=3", 1)), 0o644)
-	r.out.Reset()
+	r.fresh()
 	r.run("migrate", "--yes")
-	if !strings.Contains(r.out.String(), "unités systemd à jour") {
-		t.Fatalf("unité adaptée à la version courante proposée : %s", r.out.String())
+	r.must("unités systemd à jour")
+}
+
+// Les adresses de remplacement du registre et de Docker Hub sont réservées aux tests : 127.0.0.1 ou localhost seulement.
+func TestTestEndpointOnlyLocal(t *testing.T) {
+	for v, want := range map[string]string{
+		"http://127.0.0.1:5000/":     "http://127.0.0.1:5000",
+		"http://localhost:1":         "http://localhost:1",
+		"https://registry.evil.test": "",
+		"http://10.0.0.1:5000":       "",
+		"ftp://127.0.0.1":            "",
+		"":                           "",
+	} {
+		if got := testEndpoint(v); got != want {
+			t.Errorf("testEndpoint(%q) = %q, attendu %q", v, got, want)
+		}
 	}
 }
 
-type cmdRecorder struct{ cmds *[]string }
-
-func (c *cmdRecorder) Run(argv []string, mutating bool, timeout time.Duration) dockerx.Result {
-	*c.cmds = append(*c.cmds, strings.Join(argv, " "))
-	return dockerx.Result{}
+// Les commandes docker lancées par l'outil lisent les identifiants de registre de l'outil (dossier d'état), même lancé
+// à la main hors systemd.
+func TestDockerCommandsUseTheToolCredentials(t *testing.T) {
+	e := &Env{Getenv: func(k string) string {
+		if k == "STATE_DIRECTORY" {
+			return "/x/state"
+		}
+		return ""
+	}}
+	e.fill()
+	ex, ok := e.NewRunner(false, func(string) {}).(*dockerx.Exec)
+	if !ok || join(ex.Env) != "DOCKER_CONFIG=/x/state/docker" {
+		t.Fatalf("runner : %#v", e.NewRunner(false, nil))
+	}
+	e = &Env{Getenv: func(k string) string {
+		if k == "DOCKER_CONFIG" {
+			return "/mine"
+		}
+		return ""
+	}}
+	e.fill()
+	if ex := e.NewRunner(false, nil).(*dockerx.Exec); join(ex.Env) != "DOCKER_CONFIG=/mine" {
+		t.Fatalf("DOCKER_CONFIG donné : %v", ex.Env)
+	}
 }
-func (c *cmdRecorder) RunBytes([]string, time.Duration) (int, []byte, string) { return 0, nil, "" }
-func (c *cmdRecorder) DryRun() bool                                           { return false }
+
+// L'API GitHub de remplacement est réservée aux tests : 127.0.0.1 seulement (de faux avis pourraient sinon accélérer
+// une mise à jour) ; la pause après démarrage peut être raccourcie, jamais allongée.
+func TestTestOverridesAreLocalOrShorterOnly(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	_, deps := r.record()
+	r.vars["DOCKBUMP_GITHUB_API"] = "https://evil.test"
+	r.vars["DOCKBUMP_SETTLE_SECONDS"] = "3600"
+	r.vars["DOCKBUMP_VERIFY_SECONDS"] = "60"
+	r.run("check")
+	if deps.Cfg.Settings.VerifySeconds != 5 {
+		t.Fatalf("intervalle de vérification allongé : %d s", deps.Cfg.Settings.VerifySeconds)
+	}
+	if deps.Cfg.Settings.GithubAPI != "https://api.github.com" || deps.Cfg.Settings.SettleSeconds != 20 {
+		t.Fatalf("réglages : %s, %d s", deps.Cfg.Settings.GithubAPI, deps.Cfg.Settings.SettleSeconds)
+	}
+	r.vars["DOCKBUMP_GITHUB_API"] = "http://127.0.0.1:8080/"
+	r.vars["DOCKBUMP_SETTLE_SECONDS"] = "0"
+	r.vars["DOCKBUMP_VERIFY_SECONDS"] = "0"
+	r.run("check")
+	if deps.Cfg.Settings.VerifySeconds != 0 {
+		t.Fatalf("intervalle de vérification : %d s", deps.Cfg.Settings.VerifySeconds)
+	}
+	if deps.Cfg.Settings.GithubAPI != "http://127.0.0.1:8080" || deps.Cfg.Settings.SettleSeconds != 0 {
+		t.Fatalf("réglages : %s, %d s", deps.Cfg.Settings.GithubAPI, deps.Cfg.Settings.SettleSeconds)
+	}
+}

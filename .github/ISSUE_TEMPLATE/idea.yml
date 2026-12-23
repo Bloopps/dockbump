@@ -1,0 +1,14 @@
+name: Idea / Idée
+description: Suggest an improvement. / Proposer une amélioration.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need, and why? / De quoi avez-vous besoin, et pourquoi ?
+      description: The situation matters more than the solution. / La situation compte plus que la solution.
+    validations: {required: true}
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like to see? / Que souhaiteriez-vous ?

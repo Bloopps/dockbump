@@ -1,0 +1,42 @@
+# Journal des versions
+
+Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les numéros suivent le
+[versionnage sémantique](https://semver.org/lang/fr/). Avant la version 1.0, une version mineure peut changer la configuration.
+
+## Non publié
+
+Rien pour l'instant.
+
+## 0.2.0 (23/12/2026)
+
+Première version sous le nom **dockbump** (avant : docker-update). Le passage depuis l'ancien nom est décrit dans
+[`docs/REFERENCE.md`](docs/REFERENCE.md#depuis-docker-update).
+
+### Ajouté
+
+- Configuration réduite à des choix : piles, services, ordre, dépôts GitHub, versions et configuration de Traefik sont détectés.
+- `edit` : un menu pour changer tous les réglages. `init` propose les piles trouvées dans une liste à cocher.
+- `revert` : revenir à la version d'avant la dernière mise à jour.
+- Page de suivi facultative : lecture seule, réseau local, https, sans aucun droit.
+- Plugins Traefik : veille, et installation automatique si elle est demandée, avec contrôles, vérification et retour arrière.
+- Vérification après mise à jour par la santé Docker et les ports, sans rien à configurer.
+- `maj_dockbump` : dockbump annonce ses propres nouvelles versions ; en `"auto"`, il installe seul les corrections, après le délai.
+- `uninstall` : retire tout ce que l'outil a installé, après en avoir montré la liste ; `--keep-data` garde les réglages et l'historique.
+- Attestation d'origine des binaires publiés.
+
+### Corrigé
+
+- `init` sur des réglages déjà présents mais sans unités `systemd` (réinstallation, passage depuis docker-update) reprend ces réglages et
+  dit ce qui reste à faire, au lieu de s'arrêter sur « rien n'est changé ».
+
+### Changé
+
+- `update` essaie le programme téléchargé avant de remplacer l'ancien, et relance la page de suivi.
+- Unités `systemd` en version 4 : `migrate` les met à jour.
+- La commande, les dossiers (`/etc`, `/var/lib`) et les unités `systemd` s'appellent `dockbump`.
+- `updates.toml` devient `config.toml` ; `init` reprend l'ancien fichier et le montre avant d'écrire.
+- En mode `notify`, une nouvelle version est annoncée tout de suite ; le délai ne joue plus qu'en `auto`.
+
+## 0.1.1 et 0.1.0 (19/10/2026)
+
+Premières versions, sous le nom docker-update.

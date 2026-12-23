@@ -76,3 +76,15 @@ func readHidden(f *os.File, out io.Writer, prompt string) (string, error) {
 	fmt.Fprintln(out)
 	return string(line), nil
 }
+
+// tcflsh / tciflush : ioctl TCFLSH (même numéro sur linux amd64 et arm64) et son argument « entrée seulement ».
+const (
+	tcflsh   = 0x540B
+	tciflush = 0
+)
+
+// flushInput oublie ce qui a été tapé au terminal et pas encore lu (équivalent de tcflush(fd, TCIFLUSH)).
+func flushInput(f *os.File) bool {
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), tcflsh, tciflush)
+	return errno == 0
+}

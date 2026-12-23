@@ -1,81 +1,124 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/discover"
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/textutil"
-	"github.com/Bloopps/docker-update/internal/tomledit"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/stacks"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
-// initDefaults : les réglages écrits par `init`, d'accord avec les unités systemd fournies (deploy/).
-func initDefaults() config.Settings {
-	s := config.DefaultSettings()
-	s.StateFile = "/var/lib/docker-update/state.json"
-	s.LockFile = "/run/docker-update/lock"
-	s.NotifyURLFile = "/etc/docker-update/discord_webhook"
-	s.SettleSeconds = 20
-	return s
+// candidate : une pile détectée, proposée par init.
+type candidate struct {
+	st          *stacks.Stack
+	follow      []string // services qui seraient suivis
+	excludedRaw []named  // services écartés d'office, avec la raison
+	problemsRaw []named  // services en erreur de détection
+	chosen      bool
+	mode        string
+	delay       string    // délai propre à la pile ; vide : le délai commun
+	subs        []*subRow // services suivables, regroupés quand ils partagent la même image (réglages communs obligés)
+	open        bool      // sous-lignes affichées dans la liste à cocher
+	preset      bool      // déjà réglée par l'ancien fichier (legacyChoices) : la liste part de là
 }
 
-// unit : un service Compose qui tourne, avec ce que l'utilisateur a décidé pour lui.
-type unit struct {
-	name, project, service, image, dir string
-	files                              []string
-	follow                             bool
-	why                                string // pourquoi il est écarté par défaut
-	group                              string
-	mode                               string
-	cleanup                            bool
-	repo                               string // dépôt GitHub des avis ("" : aucun)
-	notes                              bool   // release_notes
+// subRow : un service suivable, ou un groupe de services liés (même image, même emplacement : mis à jour ensemble,
+// mêmes réglages). follow faux : listé dans « ignorer ». mode, delay vides : ceux de la pile.
+type subRow struct {
+	names  []string
+	follow bool
+	mode   string
+	delay  string
+	window *string // fenêtre à part, reprise d'une version 0.1 (nil : la commune)
+	group  string
 }
 
-var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+// named : un service et une raison.
+type named struct{ name, reason string }
 
-var nameCharsRE = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+func describeCandidates(detected []*stacks.Stack) []*candidate {
+	var out []*candidate
+	for _, st := range detected {
+		c := &candidate{st: st, mode: "notify"}
+		for _, s := range st.Services {
+			switch {
+			case s.Excluded != "":
+				c.excludedRaw = append(c.excludedRaw, named{s.Name, s.Excluded})
+			case s.Problem != "":
+				c.problemsRaw = append(c.problemsRaw, named{s.Name, textutil.CleanText(s.Problem, 300)})
+			default:
+				c.follow = append(c.follow, s.Name)
+				if g := s.Group; g != "" {
+					found := false
+					for _, sr := range c.subs {
+						if sr.group == g {
+							sr.names, found = append(sr.names, s.Name), true
+						}
+					}
+					if found {
+						continue
+					}
+				}
+				c.subs = append(c.subs, &subRow{names: []string{s.Name}, follow: true, group: s.Group})
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
 
-func sanitizeName(s string) string {
-	s = strings.Trim(nameCharsRE.ReplaceAllString(s, "-"), "-._")
-	if len(s) > 64 {
-		s = s[:64]
+// firstClause : la raison courte (avant les deux-points).
+func firstClause(s string) string {
+	if i := strings.Index(s, " :"); i > 0 {
+		return s[:i]
 	}
 	return s
 }
 
-func matches(u *unit, list []string) bool {
-	return slices.ContainsFunc(list, func(w string) bool { return w == u.name || w == u.service || w == u.project })
-}
-
-// initCmd vérifie l'installation, puis crée une configuration neuve à partir des conteneurs Compose qui tournent.
-// Il n'exécute aucune commande qui modifie quoi que ce soit côté Docker, et ne lance aucune mise à jour.
+// initCmd vérifie l'installation, installe ce qui manque, puis propose les piles détectées : on choisit lesquelles
+// suivre et en quel mode. Il n'exécute aucune commande qui modifie quoi que ce soit côté Docker et ne lance aucune
+// mise à jour.
 func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	yes := sub.flags["--yes"]
-	mode, _ := lastValue(sub, "--mode")
-	if mode != "" && !slices.Contains(config.Modes, mode) {
+	mode, passage := "notify", ""
+	_, modeGiven := sub.values["--mode"]
+	if v := sub.values["--mode"]; len(v) > 0 {
+		mode = v[len(v)-1]
+	}
+	if !slices.Contains(config.Modes, mode) {
 		return 0, usagef("init : --mode doit être l'un de : %s", strings.Join(config.Modes, ", "))
 	}
-	settings := env.Defaults()
-	_, fileThere := exists(g.config)
-	if fileThere {
-		if cfg, err := env.Load(g.config); err == nil {
-			settings = cfg.Settings
+	delay := defaultDelay
+	_, delayGiven := sub.values["--delai"]
+	if v := sub.values["--delai"]; len(v) > 0 {
+		delay = v[len(v)-1]
+		if _, err := checkChoices([]byte("delai = " + tomlQuote(delay) + "\n")); err != nil {
+			return 0, usagef("init : --delai attend une durée comme 1d, 3d, 12h ou 90m")
 		}
 	}
+	passage, err := passageFlag(sub)
+	if err != nil {
+		return 0, err
+	}
+	p := toolPaths(env, g)
 	run := env.NewRunner(g.dryRun, log)
-	ck := &checker{run: run, euid: env.Euid(), cfgPath: g.config, settings: settings, unitDir: env.UnitDir, binary: env.InstallBin,
-		getenv: env.Getenv, dial: env.Dial, trusted: env.CheckTrusted}
-	log("Vérification de l'installation (lecture seule) :")
-	blocked, warned := printChecks(ck.all(sub.flags["--skip-checks"]), log)
-	if sub.flags["--check"] {
+	var oldUnits []string
+	for _, u := range outdatedUnits(env, "") {
+		oldUnits = append(oldUnits, u.name)
+	}
+	ck := &checker{run: run, euid: env.Euid(), cfgPath: p.Config, paths: p, tool: env.RegistryTool(run), unitDir: env.UnitDir,
+		binary: env.InstallBin, getenv: env.Getenv, dial: env.Dial, trusted: env.CheckTrusted, oldUnits: oldUnits}
+	ck.pass, _ = schedule(env)
+	checks := ck.all(sub.flags["--skip-checks"])
+	if sub.flags["--check"] { // le détail, ligne par ligne, pour le dépannage
+		log("Vérification de l'installation (lecture seule) :")
+		blocked, warned := printChecks(checks, log)
 		if blocked+warned == 0 {
 			log("tout est en ordre")
 			return 0, nil
@@ -83,169 +126,434 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		log(fmt.Sprintf("%d point(s) bloquant(s), %d avertissement(s)", blocked, warned))
 		return 1, nil
 	}
-	if blocked > 0 {
-		log("init s'arrête : corrigez les points ✗ ci-dessus puis relancez (init --check rejoue ces contrôles).")
+	pal := newPalette(env)
+	log(" " + pal.wrap("1;36", "dockbump") + pal.dim(" · installation"))
+	log("")
+	var steps []installStep
+	reload := false
+	if !sub.flags["--no-install"] {
+		steps, reload = installPlan(env, p)
+	}
+	if can, _ := writableDir(filepath.Dir(p.Config)); env.Euid() != 0 && !g.dryRun && (len(steps) > 0 || !can) {
+		again := "sudo dockbump init"
+		if env.Binary != env.InstallBin { // pas encore installé : sudo ne le trouverait pas par son nom
+			again = "sudo " + env.Binary + " init"
+		}
+		log(pal.title("L'installation demande les droits root", ""))
+		for _, l := range pal.wrapped("Elle écrit dans "+filepath.Dir(env.InstallBin)+", "+filepath.Dir(p.Config)+" et systemd, et l'outil pilote Docker. À relancer :", 3) {
+			log(pal.bar(l))
+		}
+		log(pal.bar("     " + pal.cyan(again)))
+		log(pal.end("rien n'est changé"))
 		return 1, nil
 	}
-	if warned > 0 {
-		log("Les points ⚠ n'empêchent pas init ; ils se corrigent ensuite (init --check les rejoue).")
+	_, hadUnit := exists(filepath.Join(env.UnitDir, serviceUnit))
+	if blocked := serverSection(pal, checks, steps, log); blocked > 0 {
+		log("")
+		log(pal.bad("init s'arrête") + " : corrigez les points ✗ ci-dessus puis relancez (init --check donne le détail).")
+		return 1, nil
 	}
-	p := newPrompter(env)
-	if !sub.flags["--no-install"] {
-		steps, reload := installPlan(env, settings, g.config)
-		if len(steps) > 0 {
-			log("À installer :")
-			for _, s := range steps {
-				log("  - " + s.what)
-			}
-			switch {
-			case g.dryRun:
-				log("[simulation] rien n'est installé")
-			case env.Euid() != 0:
-				log("init s'arrête : l'installation demande root. Relancez avec sudo : sudo docker-update init")
+	pr := newPrompter(env)
+	if len(steps) > 0 {
+		planSection(pal, steps, log)
+		log("")
+		switch {
+		case g.dryRun:
+			log("[simulation] rien n'est installé")
+		case !yes && !pr.yes("Continuer ?"):
+			log("installation ignorée (relancez init pour la refaire)")
+		default:
+			if err := runInstall(run, steps, reload, func(string) {}); err != nil {
+				log(pal.bad("installation interrompue") + " : " + err.Error())
 				return 1, nil
-			case !yes && !p.yes("Installer maintenant ?"):
-				log("installation ignorée (relancez init pour la refaire)")
-			default:
-				if err := runInstall(run, steps, reload, log); err != nil {
-					log("installation interrompue : " + err.Error())
-					return 1, nil
-				}
-				log("Vérification après installation :")
-				if blocked, _ := printChecks(ck.all(sub.flags["--skip-checks"]), log); blocked > 0 {
+			}
+			log(" " + pal.ok("✓") + " installé")
+			after := ck.all(sub.flags["--skip-checks"])
+			for _, k := range after {
+				if !k.ok && k.level == blocking {
+					problemLines(pal, k, log)
 					log("init s'arrête : corrigez les points ✗ ci-dessus puis relancez.")
 					return 1, nil
 				}
 			}
+			checks = after
 		}
 	}
+	_, fileThere := exists(p.Config)
 	if fileThere && !sub.flags["--force"] {
-		log(fmt.Sprintf("%s existe déjà : `docker-update add` ajoute un service ; `init --force` repart de zéro (l'ancien fichier est sauvegardé).", g.config))
+		if _, hasUnit := exists(filepath.Join(env.UnitDir, serviceUnit)); hasUnit && !hadUnit {
+			// réinstallation sur des réglages gardés (uninstall --keep-data, passage depuis docker-update) : elle finit comme
+			// une première installation, sinon rien ne dirait que le minuteur est arrêté
+			ch, err := env.LoadChoices(p.Config)
+			if err != nil {
+				return 0, err
+			}
+			log(" " + pal.ok("✓") + " vos réglages sont repris de " + p.Config)
+			auto := anyAuto(ch)
+			code, err := scheduleStep(env, pal, pr, run, passage, yes, true, auto, log)
+			if err != nil {
+				return code, err
+			}
+			mode, _ := schedule(env)
+			todoSection(pal, checks, passText(mode, auto), log)
+			return code, nil
+		}
+		mode, override := schedule(env)
+		if !g.dryRun && (passage != "" || (!yes && !override && mode == passCheck)) { // le seul réglage d'init hors du fichier
+			ch, err := env.LoadChoices(p.Config)
+			if err != nil {
+				return 0, err
+			}
+			if code, err := scheduleStep(env, pal, pr, run, passage, yes, false, anyAuto(ch), log); err != nil || code != 0 || passage != "" {
+				return code, err
+			}
+		}
+		log("")
+		log(pal.title(p.Config+" existe déjà", "rien n'est changé"))
+		log(pal.bar(""))
+		log(pal.bar("Pour suivre une pile de plus :"))
+		log(pal.bar("     " + pal.cyan("sudo dockbump add PILE")))
+		log(pal.bar("Pour tout refaire (l'ancien fichier est gardé en copie) :"))
+		log(pal.bar("     " + pal.cyan("sudo dockbump init --force")))
+		log(pal.end(""))
 		return 1, nil
 	}
 
-	containers, err := discover.Running(run)
+	detected, err := env.Detect(run, nil)
 	if err != nil {
 		return 0, err
 	}
-	var units []*unit
-	seen := map[string]bool{}
-	for _, c := range containers {
-		key := c.Project + "|" + c.Service
-		if seen[key] {
-			continue
+	cands := describeCandidates(detected)
+	old := legacyChoices(config.OldFile(p.Config), cands)
+	window := ""
+	if old != nil {
+		window = old.window
+		if !delayGiven {
+			delay = old.delay
 		}
-		seen[key] = true
-		if why, ok := discover.Verify(run, c); !ok {
-			log(fmt.Sprintf("AVERTISSEMENT : %s/%s écarté : %s", textutil.CleanText(c.Project, 64), textutil.CleanText(c.Service, 64), why))
-			continue
-		}
-		u := &unit{project: c.Project, service: c.Service, image: textutil.CleanText(c.Image, 200), dir: c.WorkingDir,
-			files: discover.ComposeFiles(c), cleanup: true}
-		u.why, _ = discover.Never(c.Image)
-		u.follow = u.why == ""
-		units = append(units, u)
+		log("")
+		log(" " + pal.ok("✓") + " vos choix de la version 0.1 sont repris de " + config.OldFile(p.Config))
 	}
-	if len(units) == 0 {
-		log("aucun conteneur Compose utilisable en marche : rien à proposer (un fichier se rédige à la main à partir de examples/).")
+	if len(cands) == 0 {
+		log("aucune pile Docker Compose sur cet hôte : rien à proposer.")
 		return 1, nil
 	}
-	names := map[string]int{}
-	for _, u := range units {
-		names[sanitizeName(u.service)]++
-	}
-	for _, u := range units {
-		u.name = sanitizeName(u.service)
-		if names[u.name] > 1 {
-			u.name = sanitizeName(u.project + "-" + u.service)
+	switch {
+	case yes:
+		stacksTable(pal, cands, log)
+	case env.PickStacks != nil:
+		log("")
+		if env.PickDelay != nil && !delayGiven {
+			d, err := env.PickDelay(pal, delay)
+			if err != nil {
+				log("init interrompu : " + err.Error() + " ; rien n'est écrit.")
+				return 1, nil
+			}
+			delay = d
+			log("")
 		}
-		if u.name == "" {
-			u.name = "service"
+		if err := env.PickStacks(pal, newPickList(cands, delay)); err != nil {
+			log("init interrompu : " + err.Error() + " ; rien n'est écrit.")
+			return 1, nil
 		}
+		log("")
+	default:
+		stacksTable(pal, cands, log)
 	}
-
-	var ierr error
 	if yes {
-		selectAuto(units, sub, mode, log)
-	} else {
-		ierr = selectInteractive(env, p, run, units, settings, mode, log)
+		include, exclude := splitValues(sub.values["--include"]), splitValues(sub.values["--exclude"])
+		for _, c := range cands {
+			c.chosen = (len(include) == 0 && len(c.follow) > 0 && (!c.preset || c.chosen)) || slices.Contains(include, c.st.Name)
+			if slices.Contains(exclude, c.st.Name) {
+				c.chosen = false
+			}
+			if modeGiven || !c.preset {
+				c.mode = mode
+			}
+		}
+	} else if env.PickStacks == nil {
+		if err := chooseInteractive(pr, cands, log); err != nil {
+			log("init interrompu : " + err.Error() + " ; rien n'est écrit.")
+			return 1, nil
+		}
 	}
-	if ierr != nil {
-		log("init interrompu : " + ierr.Error() + " ; rien n'est écrit.")
-		return 1, nil
-	}
-	var chosen []*unit
-	for _, u := range units {
-		if u.follow {
-			chosen = append(chosen, u)
+	var chosen []*candidate
+	for _, c := range cands {
+		if c.following() {
+			chosen = append(chosen, c)
 		}
 	}
 	if len(chosen) == 0 {
-		log("aucun service retenu : rien n'est écrit.")
+		log("aucune pile retenue : rien n'est écrit.")
 		return 1, nil
 	}
-	text, err := buildConfig(settings, chosen, env.Now())
-	if err != nil {
-		return 0, err
-	}
-	if _, err := checkResult([]byte(text)); err != nil {
+	text := initText(chosen, env.Now().Format("2006-01-02"), delay, window)
+	if _, err := checkChoices([]byte(text)); err != nil {
 		log("erreur interne : la configuration produite est invalide, rien n'est écrit : " + err.Error())
 		return 1, nil
 	}
-
-	if fileThere { // --force : même chemin que add / delete (aperçu, sauvegarde, validation)
-		old, err := os.ReadFile(g.config)
+	done := func() (int, error) {
+		auto := false
+		for _, c := range chosen {
+			auto = auto || c.hasAuto()
+		}
+		finishInit(pal, p.Config, chosen, log)
+		legacyWebhook(env, p, pal, log)
+		legacyNotice(pal, p, old, log)
+		code, err := scheduleStep(env, pal, pr, run, passage, yes, !hadUnit, auto, log)
+		if err != nil {
+			return code, err
+		}
+		if old != nil { // le webhook vient peut-être d'être repris : « Reste à faire » ne doit plus le demander
+			checks = ck.all(sub.flags["--skip-checks"])
+		}
+		mode, _ := schedule(env)
+		todoSection(pal, checks, passText(mode, auto), log)
+		return code, nil
+	}
+	if fileThere { // --force : même chemin que add / delete (aperçu, sauvegarde, relecture)
+		old, err := os.ReadFile(p.Config)
 		if err != nil {
 			return 0, err
 		}
-		code, err := applyEdit(env, g, p, yes, old, []byte(text), log)
+		show := func() {
+			previewSection(pal, p.Config, chosen, delay, window, true, log)
+			log("")
+		}
+		code, err := applyEditShown(env, g, p.Config, pr, yes, old, []byte(text), log, show, "Remplacer le fichier actuel ?")
 		if err != nil || code != 0 || g.dryRun {
 			return code, err
 		}
-		return finishInit(env, g, p, yes, chosen, log)
+		return done()
 	}
-	fmt.Fprintf(env.Stdout, "\n----- %s -----\n%s----- fin -----\n", g.config, text)
+	previewSection(pal, p.Config, chosen, delay, window, false, log)
+	log("")
 	if g.dryRun {
 		log("[simulation] rien n'est écrit")
 		return 0, nil
 	}
-	if !yes && !p.yes("Écrire ce fichier ?") {
+	if !yes && !pr.yes("Écrire ce fichier ?") {
 		log("annulé, rien n'est écrit")
 		return 1, nil
 	}
-	if err := writeNew(g.config, []byte(text)); err != nil {
+	if err := writeNew(p.Config, []byte(text)); err != nil {
 		return 0, fmt.Errorf("écriture impossible : %w", err)
 	}
-	if _, err := env.Load(g.config); err != nil {
-		os.Remove(g.config)
+	if _, err := env.LoadChoices(p.Config); err != nil {
+		os.Remove(p.Config)
 		return 0, fmt.Errorf("le fichier écrit est invalide, il a été retiré : %w", err)
 	}
-	log("écrit : " + g.config)
-	return finishInit(env, g, p, yes, chosen, log)
+	return done()
 }
 
-func finishInit(env *Env, g globals, p *prompter, yes bool, chosen []*unit, log func(string)) (int, error) {
-	cfg, err := env.Load(g.config)
-	if err != nil {
-		return 0, err
-	}
-	if nu := cfg.Settings.NotifyURLFile; nu != "" && !yes {
-		if _, there := exists(nu); !there && p.yes("Enregistrer maintenant l'URL du webhook de notification ?") {
-			if err := setWebhook(cfg, false, env, log); err != nil {
-				log("webhook non enregistré : " + err.Error() + " (`docker-update set-webhook` le fait plus tard)")
+func splitValues(vals []string) []string {
+	var out []string
+	for _, v := range vals {
+		for _, x := range strings.Split(v, ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				out = append(out, x)
 			}
 		}
 	}
-	enableTimer(env, env.NewRunner(g.dryRun, log), p, yes, log)
+	return out
+}
+
+// chooseInteractive : numéros des piles à suivre, puis une seule question pour les modes (Entrée : notify partout ;
+// « auto » doit être tapé en toutes lettres, pour toutes ou pour un numéro).
+func chooseInteractive(pr *prompter, cands []*candidate, log func(string)) error {
+	var picked []int
+	question := "Piles à suivre (ex. 1,2,4 · « tout » · q : quitter) : "
+	if slices.ContainsFunc(cands, func(c *candidate) bool { return c.preset && c.chosen }) {
+		question = "Piles à suivre (Entrée : celles de la version 0.1 · ex. 1,2,4 · « tout » · q : quitter) : "
+	}
+	for {
+		a, err := pr.ask(question)
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(a) {
+		case "":
+			if slices.ContainsFunc(cands, func(c *candidate) bool { return c.preset && c.chosen }) {
+				return nil // les choix de la version 0.1, tels quels
+			}
+			log("tapez les numéros des piles à suivre, « tout », ou q pour quitter sans rien écrire")
+			continue
+		case "q", "quitter", "aucune":
+			for _, c := range cands {
+				c.chosen = false
+			}
+			return nil
+		}
+		var ok bool
+		if picked, ok = parsePicks(a, len(cands)); ok {
+			break
+		}
+		log("réponse non comprise : des numéros entre 1 et " + strconv.Itoa(len(cands)) + ", séparés par des virgules, ou « tout »")
+	}
+	if len(picked) == 0 {
+		return nil
+	}
+	for _, c := range cands {
+		c.chosen = false
+	}
+	for _, i := range picked {
+		cands[i].chosen = true
+	}
+	for {
+		a, err := pr.ask("Mode (Entrée : prévenir · « auto » : tout installer seul · pile par pile : « 2=auto, 5=manual », manual ne fait rien) : ")
+		if err != nil {
+			return err
+		}
+		modes, all, ok := parseModes(a, picked)
+		if !ok {
+			log("réponse non comprise : Entrée, un mode (notify, auto, manual), ou numéro=mode pour les piles choisies")
+			continue
+		}
+		for _, i := range picked {
+			if all != "" {
+				cands[i].mode = all
+			}
+			if m, there := modes[i]; there {
+				cands[i].mode = m
+			}
+		}
+		return nil
+	}
+}
+
+func parsePicks(a string, n int) ([]int, bool) {
+	a = strings.TrimSpace(strings.ToLower(a))
+	if a == "" {
+		return nil, true
+	}
+	if a == "tout" || a == "tous" || a == "toutes" {
+		out := make([]int, n)
+		for i := range out {
+			out[i] = i
+		}
+		return out, true
+	}
+	var out []int
+	for _, f := range strings.FieldsFunc(a, func(r rune) bool { return r == ',' || r == ' ' }) {
+		i, err := strconv.Atoi(f)
+		if err != nil || i < 1 || i > n {
+			return nil, false
+		}
+		if !slices.Contains(out, i-1) {
+			out = append(out, i-1)
+		}
+	}
+	return out, true
+}
+
+// initText : le fichier écrit par init. Seulement des choix ; les réglages possibles sont rappelés en commentaire.
+func initText(chosen []*candidate, date, def, window string) string {
+	var sb strings.Builder
+	sb.WriteString("# Configuration de dockbump, écrite par « dockbump init » le " + date + ".\n")
+	sb.WriteString("# Elle ne contient que des choix : le reste (fichiers compose, ordre de démarrage, dépôts GitHub, versions)\n")
+	sb.WriteString("# est retrouvé à chaque passage. Pour la changer : sudo dockbump edit. Toutes les clés : docs/REFERENCE.md.\n")
+	sb.WriteString("\n# En auto, une nouvelle version n'est installée qu'après être restée identique ce temps-là. En notify, elle est\n")
+	sb.WriteString("# annoncée tout de suite.\n")
+	sb.WriteString("# Une pile ou un service peut avoir le sien (même clé dans sa section).\n")
+	sb.WriteString("delai = " + tomlQuote(def) + "\n")
+	if window != "" {
+		sb.WriteString("\n# Heures où une installation automatique peut avoir lieu.\nfenetre = " + tomlQuote(window) + "\n")
+	}
+	sb.WriteString("\n# Une section par pile suivie ; une pile absente d'ici n'est jamais touchée.\n")
+	sb.WriteString("# mode : \"notify\" prévient sans rien installer · \"auto\" installe seul · \"manual\" ne fait rien.\n")
+	sb.WriteString("# ignorer : services de la pile à laisser de côté. [pile.service] : réglage d'un seul service.\n")
+	for _, c := range chosen {
+		sb.WriteString("\n[" + c.st.Name + "]\nmode = " + tomlQuote(cmp.Or(c.mode, "notify")) + "\n") // écrit même par défaut : le fichier se lit seul
+		if c.delay != "" && c.delay != def {
+			sb.WriteString("delai = " + tomlQuote(c.delay) + "\n")
+		}
+		var ignored []string
+		for _, sr := range c.subs {
+			if !sr.follow {
+				ignored = append(ignored, sr.names...)
+			}
+		}
+		if len(ignored) > 0 {
+			q := make([]string, len(ignored))
+			for i, n := range ignored {
+				q[i] = tomlQuote(n)
+			}
+			sb.WriteString("ignorer = [" + strings.Join(q, ", ") + "]\n")
+		}
+		for _, sr := range c.subs {
+			if !sr.follow {
+				continue
+			}
+			var keys string
+			if sr.mode != "" && sr.mode != c.mode {
+				keys += "mode = " + tomlQuote(sr.mode) + "\n"
+			}
+			if sr.delay != "" && sr.delay != stackDelay(c, def) {
+				keys += "delai = " + tomlQuote(sr.delay) + "\n"
+			}
+			if sr.window != nil {
+				keys += "fenetre = " + tomlQuote(*sr.window) + "\n"
+			}
+			if keys == "" {
+				continue
+			}
+			for _, n := range sr.names { // services liés : les mêmes valeurs pour chacun (l'outil l'exige)
+				sb.WriteString("\n" + scope{c.st.Name, n}.header() + "\n" + keys)
+			}
+		}
+	}
+	return sb.String()
+}
+
+// following : la pile suit au moins un service (cochée, et pas tous ses services décochés).
+func (c *candidate) following() bool {
+	if !c.chosen {
+		return false
+	}
+	if len(c.subs) == 0 {
+		return true
+	}
+	for _, sr := range c.subs {
+		if sr.follow {
+			return true
+		}
+	}
+	return false
+}
+
+// hasAuto : la pile, ou l'un de ses services suivis, est en auto.
+func (c *candidate) hasAuto() bool {
+	if c.mode == "auto" {
+		return true
+	}
+	for _, sr := range c.subs {
+		if sr.follow && sr.mode == "auto" {
+			return true
+		}
+	}
+	return false
+}
+
+func finishInit(pal palette, path string, chosen []*candidate, log func(string)) {
 	auto := 0
-	for _, u := range chosen {
-		if u.mode == "auto" {
+	for _, c := range chosen {
+		if c.hasAuto() {
 			auto++
 		}
 	}
-	log(fmt.Sprintf("%d service(s) écrit(s), dont %d en auto. init n'a lancé aucune mise à jour et n'a touché à aucun conteneur.", len(chosen), auto))
-	log("Suite : docker-update validate, puis docker-update check (observation seule) ; passer un service en auto se fait dans le fichier ou avec delete puis add.")
-	return 0, nil
+	allAuto := true
+	for _, c := range chosen {
+		allAuto = allAuto && c.mode == "auto" && !customized(c)
+	}
+	modes := "aucune en auto"
+	switch {
+	case allAuto:
+		modes = plural(auto, "en auto", "toutes en auto")
+	case auto > 0:
+		modes = fmt.Sprintf("dont %d en auto", auto)
+	}
+	log(fmt.Sprintf(" %s c'est écrit : %s (%d %s, %s)", pal.ok("✓"), path, len(chosen), plural(len(chosen), "pile", "piles"), modes))
+	log("   " + pal.dim("Aucune mise à jour lancée, aucun conteneur touché."))
 }
 
 // writeNew écrit un fichier neuf (droits 644) de façon atomique.
@@ -280,315 +588,3 @@ func writeNew(path string, data []byte) error {
 	ok = true
 	return nil
 }
-
-// selectAuto : version non interactive (--yes). Aucun regroupement ; seuls les dépôts d'avis certains sont repris.
-func selectAuto(units []*unit, sub subArgs, mode string, log func(string)) {
-	include := splitList(strings.Join(sub.values["--include"], ","))
-	exclude := splitList(strings.Join(sub.values["--exclude"], ","))
-	if mode == "" {
-		mode = "notify"
-	}
-	for _, u := range units {
-		if len(include) > 0 {
-			u.follow = matches(u, include)
-		}
-		if matches(u, exclude) {
-			u.follow = false
-		}
-		if !u.follow && u.why != "" && len(include) == 0 {
-			log(fmt.Sprintf("écarté : %s (%s)", u.name, u.why))
-		}
-		u.mode = mode
-		if repo, sure := discover.SuggestRepo(u.image); sure {
-			u.repo = repo
-		}
-	}
-	if mode == "auto" {
-		log("Rappel : --mode auto fait appliquer les mises à jour par l'outil lui-même (de nuit, après le délai) pour tous les services retenus.")
-	}
-}
-
-func parseYN(a string, def bool) (bool, bool) {
-	switch strings.ToLower(strings.TrimSpace(a)) {
-	case "":
-		return def, true
-	case "o", "oui", "y", "yes":
-		return true, true
-	case "n", "non", "no":
-		return false, true
-	}
-	return false, false
-}
-
-func askYN(p *prompter, question string, def bool) (bool, error) {
-	hint := " [O/n] "
-	if !def {
-		hint = " [o/N] "
-	}
-	for try := 0; try < 3; try++ {
-		a, err := p.ask(question + hint)
-		if err != nil {
-			return false, err
-		}
-		if v, ok := parseYN(a, def); ok {
-			return v, nil
-		}
-		fmt.Fprintln(p.out, "  réponse attendue : o ou n")
-	}
-	return def, nil
-}
-
-// selectInteractive pose les questions : quels services, quels groupes, puis les réglages de chaque unité.
-func selectInteractive(env *Env, p *prompter, run dockerx.Runner, units []*unit, settings config.Settings, modeFlag string, log func(string)) error {
-	fmt.Fprintln(p.out, "\nConteneurs Compose qui tournent. Réponse par défaut entre crochets (Entrée).")
-	for _, u := range units {
-		fmt.Fprintf(p.out, "\n%s  (projet %s, image %s)\n", u.name, u.project, u.image)
-		if u.why != "" {
-			fmt.Fprintf(p.out, "  Non suivi par défaut : %s.\n", u.why)
-		}
-		v, err := askYN(p, "  Suivre ce service ?", u.follow)
-		if err != nil {
-			return err
-		}
-		u.follow = v
-	}
-	var chosen []*unit
-	for _, u := range units {
-		if u.follow {
-			chosen = append(chosen, u)
-		}
-	}
-	// Regroupements : services d'un même projet qui partagent la même image (mêmes réglages, mise à jour ensemble).
-	byKey := map[string][]*unit{}
-	var keys []string
-	for _, u := range chosen {
-		k := u.project + "\x00" + u.image
-		if _, ok := byKey[k]; !ok {
-			keys = append(keys, k)
-		}
-		byKey[k] = append(byKey[k], u)
-	}
-	taken := map[string]bool{}
-	for _, u := range units {
-		taken[u.name] = true
-	}
-	for _, k := range keys {
-		members := byKey[k]
-		if len(members) < 2 {
-			continue
-		}
-		var list []string
-		for _, m := range members {
-			list = append(list, m.name)
-		}
-		fmt.Fprintf(p.out, "\n%s utilisent la même image (%s).\n", strings.Join(list, ", "), members[0].image)
-		for try := 0; try < 3; try++ {
-			a, err := p.ask("Les mettre à jour ensemble ? Nom du groupe (Entrée : non) : ")
-			if err != nil {
-				return err
-			}
-			if a == "" {
-				break
-			}
-			if !nameRE.MatchString(a) || taken[a] {
-				fmt.Fprintln(p.out, "  nom invalide ou déjà pris (lettres, chiffres, _ . -)")
-				continue
-			}
-			a2, err := p.ask(fmt.Sprintf("Ordre de mise à jour (noms séparés par des virgules ; Entrée : %s) : ", strings.Join(list, ", ")))
-			if err != nil {
-				return err
-			}
-			order := members
-			if a2 != "" {
-				var re []*unit
-				for _, n := range splitList(a2) {
-					for _, m := range members {
-						if m.name == n && !slices.Contains(re, m) {
-							re = append(re, m)
-						}
-					}
-				}
-				if len(re) == len(members) {
-					order = re
-				} else {
-					fmt.Fprintln(p.out, "  ordre non reconnu : ordre proposé conservé")
-				}
-			}
-			taken[a] = true
-			for _, m := range order {
-				m.group = a
-			}
-			reorder(units, order) // l'ordre du fichier est l'ordre de mise à jour
-			break
-		}
-	}
-	// Réglages par unité (un groupe se règle une fois, pour tous ses membres).
-	done := map[string]bool{}
-	for _, u := range units {
-		if !u.follow {
-			continue
-		}
-		label := u.name
-		members := []*unit{u}
-		if u.group != "" {
-			if done[u.group] {
-				continue
-			}
-			done[u.group] = true
-			label = "groupe " + u.group
-			members = nil
-			for _, m := range units {
-				if m.follow && m.group == u.group {
-					members = append(members, m)
-				}
-			}
-		}
-		fmt.Fprintf(p.out, "\n── %s ──\n", label)
-		mode := modeFlag
-		if mode == "" {
-			for try := 0; try < 3; try++ {
-				a, err := p.ask("  Mode : notify (prévient seulement), manual, auto (applique seul, de nuit) [notify] : ")
-				if err != nil {
-					return err
-				}
-				if a == "" {
-					a = "notify"
-				}
-				if slices.Contains(config.Modes, a) {
-					mode = a
-					break
-				}
-				fmt.Fprintln(p.out, "  mode inconnu")
-			}
-			if mode == "" {
-				mode = "notify"
-			}
-		}
-		if mode == "auto" {
-			a, err := p.ask("  « auto » : l'outil appliquera lui-même les mises à jour après le délai. Tapez auto pour confirmer : ")
-			if err != nil {
-				return err
-			}
-			if a != "auto" {
-				fmt.Fprintln(p.out, "  non confirmé : notify")
-				mode = "notify"
-			}
-		}
-		cleanup, err := askYN(p, "  Supprimer l'image précédente après une mise à jour réussie ?", true)
-		if err != nil {
-			return err
-		}
-		repo := ""
-		suggestion, sure := discover.SuggestRepo(u.image)
-		hint := "Entrée : aucun"
-		if suggestion != "" {
-			hint = "Entrée : " + suggestion
-			if !sure {
-				hint += " (à confirmer)"
-			}
-		}
-		a, err := p.ask(fmt.Sprintf("  Dépôt GitHub des avis de sécurité (propriétaire/nom ; %s ; - : aucun) : ", hint))
-		if err != nil {
-			return err
-		}
-		switch {
-		case a == "-":
-		case a == "":
-			repo = suggestion
-		default:
-			repo = a
-		}
-		notes := false
-		if repo != "" {
-			if v := discover.Version(run, u.image, settings.VersionLabel); v != "" {
-				notes, err = askYN(p, fmt.Sprintf("  Surveiller les notes de release de %s (version lue : %s ; alertes seulement) ?", repo, v), false)
-				if err != nil {
-					return err
-				}
-			} else {
-				fmt.Fprintln(p.out, "  (notes de release non proposées : l'image ne porte pas de version lisible)")
-			}
-		}
-		for i, m := range members {
-			m.mode, m.cleanup, m.repo = mode, cleanup, repo
-			m.notes = notes && i == 0
-		}
-	}
-	return nil
-}
-
-// reorder place les membres d'un groupe, dans l'ordre voulu, à la position du premier d'entre eux.
-func reorder(units []*unit, order []*unit) {
-	var slots []int
-	for i, u := range units {
-		if slices.Contains(order, u) {
-			slots = append(slots, i)
-		}
-	}
-	for i, s := range slots {
-		units[s] = order[i]
-	}
-}
-
-// buildConfig écrit le fichier : [settings], puis un bloc par service ; les membres d'un groupe se suivent.
-func buildConfig(s config.Settings, chosen []*unit, now time.Time) (string, error) {
-	var b strings.Builder
-	fmt.Fprintf(&b, `# Configuration de docker-update, écrite par `+"`docker-update init`"+` le %s.
-# Propriétaire root:root, mode 644 : l'outil refuse un fichier modifiable par d'autres comptes.
-# À éditer à la main, ou avec `+"`docker-update add` / `delete` / `list`"+`.
-
-[settings]
-state_file        = %s
-lock_file         = %s
-registry_tool     = %s
-notify_url_file   = %s   # à remplir avec `+"`docker-update set-webhook`"+` (saisie masquée)
-notify_format     = %s
-default_cooldown  = "3d"          # une image doit rester identique ce temps avant d'être appliquée
-window            = "02:00-05:00"  # on n'applique que la nuit ; "" = à toute heure
-cleanup           = true
-settle_seconds    = %d
-health_timeout    = %d
-`, now.Format("2006-01-02"), q(s.StateFile), q(s.LockFile), q(s.RegistryTool), q(s.NotifyURLFile), q(s.NotifyFormat), s.SettleSeconds, s.HealthTimeout)
-
-	emitted := map[*unit]bool{}
-	var order []*unit
-	for _, u := range chosen {
-		if emitted[u] {
-			continue
-		}
-		for _, m := range chosen {
-			if !emitted[m] && (m == u || (u.group != "" && m.group == u.group)) {
-				emitted[m] = true
-				order = append(order, m)
-			}
-		}
-	}
-	for _, u := range order {
-		entries := []tomledit.Entry{{Key: "name", Val: tomledit.String(u.name)}, {Key: "compose_dir", Val: tomledit.String(u.dir)},
-			{Key: "service", Val: tomledit.String(u.service)}}
-		if len(u.files) > 0 {
-			entries = append(entries, tomledit.Entry{Key: "compose_files", Val: tomledit.Strings(u.files)})
-		}
-		entries = append(entries, tomledit.Entry{Key: "mode", Val: tomledit.String(u.mode)})
-		if u.group != "" {
-			entries = append(entries, tomledit.Entry{Key: "group", Val: tomledit.String(u.group)})
-		}
-		if !u.cleanup {
-			entries = append(entries, tomledit.Entry{Key: "cleanup", Val: tomledit.Bool(false)})
-		}
-		if u.repo != "" {
-			entries = append(entries, tomledit.Entry{Key: "advisories", Val: tomledit.Strings([]string{u.repo})})
-		}
-		if u.notes {
-			entries = append(entries, tomledit.Entry{Key: "release_notes", Val: tomledit.Bool(true)})
-		}
-		block, err := tomledit.Render(entries)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&b, "\n# image : %s\n%s\n", strings.ReplaceAll(strings.ReplaceAll(u.image, "\n", " "), "\r", " "), block)
-	}
-	return b.String(), nil
-}
-
-func q(s string) string { return tomledit.Quote(s) }

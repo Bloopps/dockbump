@@ -2,6 +2,7 @@ package updater
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -9,17 +10,18 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/fakeworld"
-	"github.com/Bloopps/docker-update/internal/notify"
-	"github.com/Bloopps/docker-update/internal/state"
-	"github.com/Bloopps/docker-update/internal/tomlmini"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/notify"
+	"github.com/Bloopps/dockbump/internal/registry"
+	"github.com/Bloopps/dockbump/internal/smoke"
+	"github.com/Bloopps/dockbump/internal/state"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 const day = 86400
@@ -78,13 +80,69 @@ type env struct {
 	urlFile   string
 	statePath string
 	gh, ghRel map[string]ghReply
+	// ghGlobal : avis de la base globale, par GHSA (absent : 404).
+	ghGlobal map[string]ghReply
+	// ghIssues : issues par dépôt ; heads : réponses du catalogue des plugins Traefik (absent : 200) ; headCalls :
+	// liens demandés au catalogue.
+	ghIssues  map[string]ghReply
+	heads     map[string]int
+	headCalls []string
 	ghCalls   []ghCall
+	// Registre simulé pour les versions par empreinte : "image:étiquette@digest" -> version (absent : aucune
+	// étiquette ne correspond). nil : pas de registre branché.
+	vers     map[string]string
+	verErr   error // panne du registre
+	verCalls []string
+	hubDesc  map[string]string // image (telle que dans le compose) -> description Docker Hub
+	hubErr   error             // panne de Docker Hub
+	absent   map[string]bool   // images que le registre ne connaît pas (Available faux)
+	// ports : « ip:port » -> réponses successives (la dernière reste) ; absent : fermé. portCalls : adresses sondées.
+	ports     map[string][]smoke.PortResult
+	portCalls []string
+	// toolRel : dernière release de l'outil ; tool : l'outil donné au cœur (nil : aucun).
+	toolRel ghReply
+	tool    *Tool
+}
+
+type fakeFinder struct{ b *env }
+
+func (f fakeFinder) VersionOf(image, digest string) (registry.Match, error) {
+	f.b.verCalls = append(f.b.verCalls, image+"@"+digest)
+	if f.b.verErr != nil {
+		return registry.Match{}, f.b.verErr
+	}
+	if v, ok := f.b.vers[image+"@"+digest]; ok {
+		return registry.Match{Version: v, Tag: v}, nil
+	}
+	return registry.Match{}, registry.ErrNoMatch
+}
+
+func (f fakeFinder) Description(image string) (string, error) {
+	if f.b.hubErr != nil {
+		return "", f.b.hubErr
+	}
+	return f.b.hubDesc[image], nil
+}
+
+func (f fakeFinder) Available(image string) (bool, error) {
+	if f.b.absent == nil {
+		return false, errors.New("registre non simulé")
+	}
+	return !f.b.absent[image], nil
+}
+
+func (b *env) finder() RegistryInfo {
+	if b.vers == nil && b.verErr == nil && b.hubDesc == nil && b.hubErr == nil && b.absent == nil {
+		return nil
+	}
+	return fakeFinder{b}
 }
 
 func newBase(t *testing.T) *env {
 	t.Helper()
 	b := &env{t: t, tmp: t.TempDir(), clock: &clock{t: 1_000_000}, world: fakeworld.New(), minutes: 180,
-		httpCodes: map[string]int{}, gh: map[string]ghReply{}, ghRel: map[string]ghReply{}}
+		httpCodes: map[string]int{}, ports: map[string][]smoke.PortResult{}, gh: map[string]ghReply{}, ghRel: map[string]ghReply{}, ghGlobal: map[string]ghReply{},
+		ghIssues: map[string]ghReply{}, heads: map[string]int{}}
 	b.urlFile = filepath.Join(b.tmp, "notify_url")
 	if err := os.WriteFile(b.urlFile, []byte("https://discord.test/api/webhooks/1/SECRET-TOKEN\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -95,13 +153,62 @@ func newBase(t *testing.T) *env {
 
 func (b *env) log(m string) { b.logs = append(b.logs, m) }
 
+// port : sonde de port simulée (jamais de vrai réseau).
+func (b *env) port(addr string) smoke.PortResult {
+	b.portCalls = append(b.portCalls, addr)
+	seq := b.ports[addr]
+	if len(seq) == 0 {
+		return smoke.PortResult{}
+	}
+	r := seq[0]
+	if len(seq) > 1 {
+		b.ports[addr] = seq[1:]
+	}
+	return r
+}
+
 func (b *env) logtext() string { return strings.Join(b.logs, "\n") }
 
 func (b *env) ghGet(url, token, etag string) (int, any, string) {
 	b.ghCalls = append(b.ghCalls, ghCall{url, token, etag})
 	var rep ghReply
 	var ok bool
-	if strings.Contains(url, "/releases?") {
+	if strings.HasSuffix(url, "/repos/Bloopps/dockbump/releases/latest") { // l'outil lui-même
+		if b.toolRel.code == 200 && etag != "" && etag == b.toolRel.etag {
+			return 304, nil, etag
+		}
+		return b.toolRel.code, b.toolRel.body, b.toolRel.etag
+	}
+	if _, ghsa, isGlobal := strings.Cut(url, "/advisories/"); isGlobal && !strings.Contains(url, "/repos/") {
+		rep, ok = b.ghGlobal[ghsa]
+		if !ok {
+			return 404, nil, ""
+		}
+		if rep.code == 200 && etag != "" && etag == rep.etag {
+			return 304, nil, rep.etag
+		}
+		return rep.code, rep.body, rep.etag
+	}
+	if repoPath, tag, isTag := strings.Cut(strings.SplitN(url, "/repos/", 2)[1], "/releases/tags/"); isTag {
+		// release d'une étiquette (détection du dépôt) : cherchée dans la liste des releases du dépôt
+		rep, ok = b.ghRel[repoPath]
+		if !ok {
+			return 404, nil, ""
+		}
+		if rep.code != 200 {
+			return rep.code, nil, ""
+		}
+		list, _ := rep.body.([]any)
+		for _, r := range list {
+			if m, _ := r.(M); m["tag_name"] == tag {
+				return 200, m, ""
+			}
+		}
+		return 404, nil, ""
+	}
+	if repo, _, isIssues := strings.Cut(strings.SplitN(url, "/repos/", 2)[1], "/issues?"); isIssues {
+		rep, ok = b.ghIssues[repo]
+	} else if strings.Contains(url, "/releases?") {
 		repo := strings.SplitN(strings.SplitN(url, "/repos/", 2)[1], "/releases", 2)[0]
 		rep, ok = b.ghRel[repo]
 	} else {
@@ -117,6 +224,15 @@ func (b *env) ghGet(url, token, etag string) (int, any, string) {
 	return rep.code, rep.body, rep.etag
 }
 
+// head : faux catalogue des plugins Traefik (200 sauf réponse donnée).
+func (b *env) head(url string) int {
+	b.headCalls = append(b.headCalls, url)
+	if c, ok := b.heads[url]; ok {
+		return c
+	}
+	return 200
+}
+
 // mk : options de make.
 type mk struct {
 	Settings M
@@ -124,57 +240,177 @@ type mk struct {
 	Dry      bool
 	NoSave   bool
 	Fmt      string
+	// PageDir : dossier de l'instantané de la page ("" : aucun).
+	PageDir string
+	// DockerConfig : dossier des identifiants de registre (commande docker login de la page).
+	DockerConfig string
 }
 
-func tomlValue(v any) string {
-	switch x := v.(type) {
-	case string:
-		return strconv.Quote(x)
-	case int:
-		return strconv.Itoa(x)
-	case bool:
-		return strconv.FormatBool(x)
-	case []string:
-		parts := make([]string, len(x))
-		for i, s := range x {
-			parts[i] = strconv.Quote(s)
+// tryConfig construit la configuration du cœur à partir de dictionnaires : clés des réglages et des services du cœur
+// (le fichier de choix, lui, est lu et testé dans config et plan). Une clé inconnue est une faute de frappe du test.
+func tryConfig(settings M, services []M) (*config.Config, error) {
+	cfg := &config.Config{Settings: config.DefaultSettings()}
+	st := &cfg.Settings
+	for _, k := range sortedM(settings) {
+		v := settings[k]
+		var err error
+		switch k {
+		case "state_file":
+			st.StateFile = v.(string)
+		case "lock_file":
+			st.LockFile = v.(string)
+		case "notify_url_file":
+			st.NotifyURLFile = v.(string)
+		case "notify_format":
+			st.NotifyFormat = v.(string)
+		case "registry_tool":
+			st.RegistryTool = v.(string)
+		case "settle_seconds":
+			st.SettleSeconds = v.(int)
+		case "health_timeout":
+			st.HealthTimeout = v.(int)
+		case "default_cooldown":
+			st.DefaultCooldown, err = dur(v)
+		case "window":
+			st.Window = v.(string)
+		case "github_api":
+			st.GithubAPI = v.(string)
+		case "github_token_file":
+			st.GithubTokenFile = v.(string)
+		case "advisory_poll":
+			st.AdvisoryPoll, err = dur(v)
+		case "advisory_lookback":
+			st.AdvisoryLookback, err = dur(v)
+		case "version_label":
+			st.VersionLabel = v.(string)
+		case "cleanup":
+			b, ok := v.(bool)
+			if !ok {
+				err = fmt.Errorf("cleanup : booléen attendu")
+			}
+			st.Cleanup = b
+		default:
+			err = fmt.Errorf("réglage de test inconnu : %s", k)
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case []int:
-		parts := make([]string, len(x))
-		for i, n := range x {
-			parts[i] = strconv.Itoa(n)
+		if err != nil {
+			return nil, err
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
 	}
-	panic(fmt.Sprintf("type TOML non géré : %T", v))
+	for _, m := range services {
+		s, err := testService(*st, m)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Services = append(cfg.Services, s)
+	}
+	return cfg, nil
 }
 
-func tomlTable(m M) string {
+func sortedM(m M) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var sb strings.Builder
-	for _, k := range keys {
-		sb.WriteString(k + " = " + tomlValue(m[k]) + "\n")
-	}
-	return sb.String()
+	return keys
 }
 
-// tryConfig construit une configuration comme parse_config(dict) en Python.
-func tryConfig(settings M, services []M) (*config.Config, error) {
-	var sb strings.Builder
-	sb.WriteString("[settings]\n" + tomlTable(settings))
-	for _, s := range services {
-		sb.WriteString("\n[[service]]\n" + tomlTable(s))
+func dur(v any) (int64, error) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), nil
+	case string:
+		return textutil.ParseDuration(x)
 	}
-	doc, err := tomlmini.Parse([]byte(sb.String()))
+	return 0, fmt.Errorf("durée de test illisible : %v", v)
+}
+
+func joinDir(dir, f string) string {
+	if f == "" || strings.HasPrefix(f, "/") {
+		return f
+	}
+	return strings.TrimRight(dir, "/") + "/" + f
+}
+
+// testService : un service du cœur, avec les défauts des réglages (délai, fenêtre, nettoyage…).
+func testService(st config.Settings, m M) (*config.Service, error) {
+	s := &config.Service{Mode: "notify", Cooldown: st.DefaultCooldown, HealthTimeout: st.HealthTimeout, MinSeverity: "high",
+		SecurityPolicy: "fast", SecurityCooldown: 6 * 3600, Cleanup: st.Cleanup}
+	window := st.Window
+	for _, k := range sortedM(m) {
+		v := m[k]
+		var err error
+		switch k {
+		case "name":
+			s.Name = v.(string)
+		case "compose_dir":
+			s.ComposeDir = v.(string)
+		case "service":
+			s.Service = v.(string)
+		case "compose_files":
+			for _, f := range v.([]string) {
+				s.ComposeFiles = append(s.ComposeFiles, joinDir(m["compose_dir"].(string), f))
+			}
+		case "mode":
+			s.Mode = v.(string)
+		case "cooldown":
+			s.Cooldown, err = dur(v)
+		case "group":
+			s.Group = v.(string)
+		case "stack":
+			s.Stack, s.Project = v.(string), v.(string)
+		case "health_timeout":
+			s.HealthTimeout = v.(int)
+		case "window":
+			window = v.(string)
+		case "smoke_url":
+			s.SmokeURL = v.(string)
+		case "smoke_expect":
+			s.SmokeExpect = v.([]int)
+		case "advisories":
+			s.Advisories = v.([]string)
+		case "min_severity":
+			s.MinSeverity = v.(string)
+		case "security_cooldown":
+			s.SecurityCooldown, err = dur(v)
+		case "security_policy":
+			s.SecurityPolicy = v.(string)
+		case "cleanup":
+			b, ok := v.(bool)
+			if !ok {
+				err = fmt.Errorf("cleanup : booléen attendu")
+			}
+			s.Cleanup = b
+		case "release_notes":
+			s.ReleaseNotes = v.(bool)
+		case "release_notes_repos":
+			s.ReleaseNotesRepos = v.([]string)
+		case "release_notes_ignore":
+			s.ReleaseNotesIgnore = v.([]string)
+			for _, p := range s.ReleaseNotesIgnore {
+				re, cerr := config.CompileIgnore(p)
+				if cerr != nil {
+					return nil, cerr
+				}
+				s.IgnoreRE = append(s.IgnoreRE, re)
+			}
+		case "traefik_config":
+			s.TraefikConfig = joinDir(m["compose_dir"].(string), v.(string))
+		case "plugins":
+			s.PluginsMode = v.(string)
+		default:
+			err = fmt.Errorf("clé de service de test inconnue : %s", k)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	w, err := textutil.ParseWindow(window)
 	if err != nil {
-		return nil, fmt.Errorf("TOML de test invalide : %w\n%s", err, sb.String())
+		return nil, err
 	}
-	return config.Parse(doc)
+	s.Window = w
+	return s, nil
 }
 
 func parseConfig(t *testing.T, settings M, services []M) *config.Config {
@@ -216,8 +452,8 @@ func (b *env) make(services []M, o ...mk) *Updater {
 	}
 	return New(Deps{Cfg: cfg, Run: b.world, Notifier: notifier, State: s, Now: b.clock.now,
 		Sleep: func(d time.Duration) { b.sleeps = append(b.sleeps, d) }, Log: b.log,
-		HTTP: func(url string) int { return b.httpCodes[url] }, Minutes: func() int { return b.minutes },
-		NoSave: opt.NoSave, GHGet: b.ghGet})
+		HTTP: func(url string) int { return b.httpCodes[url] }, Head: b.head, Port: b.port, Minutes: func() int { return b.minutes },
+		NoSave: opt.NoSave, GHGet: b.ghGet, Registry: b.finder(), PageDir: opt.PageDir, DockerConfig: opt.DockerConfig, Tool: b.tool})
 }
 
 // svc : un service « traefik » par défaut, complété par kw.

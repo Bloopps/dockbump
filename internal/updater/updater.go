@@ -1,8 +1,6 @@
 // Package updater est le cœur : évaluation des images, délais de sécurité, application, nettoyage, passage.
 //
-// Le comportement est celui de la classe Updater du script Python d'origine (docker-update.py), qui fait foi. Toutes
-// les dépendances (commandes, horloge, sommeil, HTTP, GitHub) sont injectées, comme les paramètres du constructeur
-// Python : les tests rejouent des scénarios complets sans jamais toucher à un vrai Docker, à GitHub ou à Discord.
+// Toutes les dépendances (commandes, horloge, sommeil, HTTP, GitHub) sont injectées : les tests rejouent des scénarios complets sans jamais toucher à un vrai Docker, à GitHub ou à Discord.
 package updater
 
 import (
@@ -19,17 +17,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/github"
-	"github.com/Bloopps/docker-update/internal/notify"
-	"github.com/Bloopps/docker-update/internal/smoke"
-	"github.com/Bloopps/docker-update/internal/state"
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/github"
+	"github.com/Bloopps/dockbump/internal/notify"
+	"github.com/Bloopps/dockbump/internal/smoke"
+	"github.com/Bloopps/dockbump/internal/sources"
+	"github.com/Bloopps/dockbump/internal/state"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Error est une erreur d'exécution (code de sortie 1), comme UpdateError en Python.
 type Error = state.Error
+
+// kindGone : le service n'a plus de conteneur (Error.Kind, Eval.Kind).
+const kindGone = "sans-conteneur"
 
 func errf(format string, args ...any) error { return &Error{Msg: fmt.Sprintf(format, args...)} }
 
@@ -46,9 +48,6 @@ var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // États de conteneur qu'on accepte de toucher ; les autres (exited, created, paused, dead…) sont laissés tels quels.
 var runningStates = []string{"running", "restarting"}
 
-// Étiquettes flottantes : un service en `auto` qui les suit reçoit un avertissement.
-var floatingTags = []string{"latest", "main", "master", "dev", "edge", "nightly", "stable"}
-
 func contains[T comparable](list []T, v T) bool {
 	for _, x := range list {
 		if x == v {
@@ -64,23 +63,46 @@ type Deps struct {
 	Run      dockerx.Runner
 	Notifier *notify.Notifier
 	State    *state.State
-	Now      func() int64         // secondes depuis l'epoch
-	Sleep    func(time.Duration)  // attente
-	Log      func(string)         // journal
-	HTTP     func(url string) int // test de fumée : code HTTP (0 : injoignable)
-	Minutes  func() int           // heure locale, en minutes depuis minuit
-	NoSave   bool                 // vrai : l'état n'est jamais écrit
-	GHGet    github.GetFunc       // lecture de l'API GitHub
+	Now      func() int64                       // secondes depuis l'epoch
+	Sleep    func(time.Duration)                // attente
+	Log      func(string)                       // journal
+	HTTP     func(url string) int               // verifier_url : code HTTP (0 : injoignable)
+	Port     func(addr string) smoke.PortResult // port d'un conteneur après mise à jour (« ip:port »)
+	Minutes  func() int                         // heure locale, en minutes depuis minuit
+	NoSave   bool                               // vrai : l'état n'est jamais écrit
+	GHGet    github.GetFunc                     // lecture de l'API GitHub
+	Head     func(url string) int               // catalogue des plugins Traefik : code HTTP d'un HEAD (0 : injoignable)
+	Registry RegistryInfo                       // registres : version par empreinte, description Docker Hub ; nil : aucun
+	// Stacks : piles suivies détectées à ce passage (services suivis, emplacement principal) ; nil : pas de détection
+	// de piles (configuration construite autrement, tests du cœur).
+	Stacks map[string]*state.Stack
+	// Skipped : services des piles suivies écartés d'office, avec la raison (journalisés par check).
+	Skipped []Skipped
+	// PageDir : dossier de l'instantané de la page, écrit à la fin de chaque passage complet ("" : pas d'instantané).
+	PageDir string
+	// Passage : ce que lance le passage automatique (« run », « check », "" : inconnu), pour l'instantané de la page.
+	Passage string
+	// DockerConfig : dossier des identifiants de registre de l'outil, pour la commande `docker login` de la page.
+	DockerConfig string
+	// Tool : l'outil lui-même, pour annoncer ou installer sa nouvelle version (nil : rien n'est vérifié).
+	Tool *Tool
 }
+
+// Skipped : service écarté d'office.
+type Skipped struct{ Name, Reason string }
 
 // Eval est le verdict d'évaluation d'un service.
 type Eval struct {
 	Svc          *config.Service
 	Status       string // uptodate | pending | skipped | error
+	Kind         string // pour skipped : hold | stopped | pinned | absent | local ; pour error : kindGone ou ""
 	Detail       string
 	Ref          string
 	Remote       string
 	OldImageID   string
+	OldDigest    string    // digest de l'image en cours (le premier connu), pour dire d'où l'on part
+	OldName      string    // nom du conteneur avant la mise à jour ("" : inconnu)
+	Baseline     *baseline // ports de l'ancien conteneur, relevés juste avant la mise à jour
 	FirstSeen    int64
 	Eligible     bool
 	FailedBefore bool
@@ -89,6 +111,44 @@ type Eval struct {
 	SecIDs       []string
 	SecVersion   string
 	AdvPub       int64 // publication (epoch) de l'avis le plus récent qui justifie l'accélération
+	// Dépôt GitHub détecté (avis et notes de release) quand la configuration n'en donne pas.
+	Repo       string
+	RepoLevel  sources.Level
+	RepoSource string
+	RepoOthers []string
+	// Rempli par la vérification après mise à jour : image et nom du conteneur recréé, ce qui a été vérifié (ou la
+	// raison de l'échec). Lus pour le journal.
+	NewImageID, Container, VerifyText string
+	// TagWatch : ce que l'étiquette du compose ne prendra jamais (version à changer à la main, majeure plus récente).
+	TagWatch TagWatch
+	// Applied : une mise à jour a été tentée à ce passage (réussie ou non : dite dans « Faites »). OutOfWindow : prête
+	// en auto, mais hors de la fenêtre horaire.
+	Applied, OutOfWindow bool
+}
+
+// advisoryRepos : dépôts dont on lit les avis : ceux de la configuration, sinon le dépôt détecté (certain ou probable).
+func (e *Eval) advisoryRepos() []string {
+	if len(e.Svc.Advisories) > 0 {
+		return e.Svc.Advisories
+	}
+	if e.Repo != "" {
+		return []string{e.Repo}
+	}
+	return nil
+}
+
+// notesRepos : dépôts dont on lit les notes de release : release_notes_repos, sinon les dépôts des avis.
+func (e *Eval) notesRepos() []string {
+	if len(e.Svc.ReleaseNotesRepos) > 0 {
+		return e.Svc.ReleaseNotesRepos
+	}
+	return e.advisoryRepos()
+}
+
+// fastAllowed : le raccourci du délai de sécurité n'est permis que sur un dépôt sûr : écrit dans la configuration,
+// ou détecté au niveau « certain ». Un dépôt « probable » ne donne que des alertes.
+func (e *Eval) fastAllowed() bool {
+	return len(e.Svc.Advisories) > 0 || e.RepoLevel == sources.Certain
 }
 
 // Updater fait un passage.
@@ -101,9 +161,21 @@ type Updater struct {
 	sleep    func(time.Duration)
 	log      func(string)
 	http     func(string) int
+	port     func(string) smoke.PortResult
 	minutes  func() int
 	persist  bool
 	ghGet    github.GetFunc
+	head     func(string) int
+	registry RegistryInfo
+	stacks   map[string]*state.Stack
+	skipped  []Skipped
+	pageDir  string
+	passage  string
+	// startOfPass : début du passage en cours (pour reconnaître les événements du journal écrits par ce passage).
+	startOfPass int64
+	// dockerConfig : voir Deps.DockerConfig.
+	dockerConfig string
+	tool         *Tool
 
 	alertsOn bool
 	// Alertes et « prêt » du rapport en cours : inscrits dans l'état seulement si l'envoi réussit.
@@ -112,6 +184,20 @@ type Updater struct {
 	report       *notify.Report
 	// notes : service -> {avis cité (en minuscules) -> (release, lien)}
 	notes map[string]map[string][2]string
+	// lastEvals : les évaluations du dernier passage (pour la page).
+	lastEvals []*Eval
+	// plugins : service Traefik -> plugins déclarés, tels que la veille les a vus à ce passage (pour la page).
+	plugins map[string][]PluginInfo
+	// catalog : réponses du catalogue des plugins Traefik à ce passage (lien -> code HTTP).
+	catalog map[string]int
+	// pluginJobs : plugins prêts à installer à ce passage (plugins en auto, contrôles passés), dans l'ordre.
+	pluginJobs []pluginJob
+	// issuesFrom : dépôt de plugin -> début de la période d'issues d'une surveillance en cours à ce passage.
+	issuesFrom map[string]int64
+	// view : la vue du passage en cours (check, run) ; doing : ce que la mise à jour en cours a fait (vérification,
+	// nettoyage), pour sa ligne dans « Faites ».
+	view  *View
+	doing []string
 }
 
 func localMinutes() int {
@@ -122,7 +208,8 @@ func localMinutes() int {
 // New crée un Updater.
 func New(d Deps) *Updater {
 	u := &Updater{cfg: d.Cfg, run: d.Run, notifier: d.Notifier, state: d.State, now: d.Now, sleep: d.Sleep, log: d.Log,
-		http: d.HTTP, minutes: d.Minutes, persist: !d.NoSave, ghGet: d.GHGet, report: notify.NewReport()}
+		http: d.HTTP, port: d.Port, minutes: d.Minutes, persist: !d.NoSave, ghGet: d.GHGet, head: d.Head, registry: d.Registry, report: notify.NewReport(),
+		stacks: d.Stacks, skipped: d.Skipped, pageDir: d.PageDir, passage: d.Passage, dockerConfig: d.DockerConfig, tool: d.Tool}
 	if u.now == nil {
 		u.now = func() int64 { return time.Now().Unix() }
 	}
@@ -135,32 +222,26 @@ func New(d Deps) *Updater {
 	if u.http == nil {
 		u.http = smoke.Default
 	}
+	if u.port == nil {
+		u.port = smoke.DefaultPort
+	}
 	if u.minutes == nil {
 		u.minutes = localMinutes
 	}
 	if u.ghGet == nil {
 		u.ghGet = github.Get
 	}
+	if u.head == nil {
+		u.head = headStatus
+	}
+	if u.registry == nil {
+		u.registry = noFinder{}
+	}
 	return u
 }
 
 func (u *Updater) held(svc *config.Service) bool {
-	return u.state.HasHold(svc.Name) || (svc.Group != "" && u.state.HasHold(svc.Group))
-}
-
-func (u *Updater) smoke(svc *config.Service) bool {
-	if svc.SmokeURL == "" {
-		return true
-	}
-	for attempt := 0; attempt < 3; attempt++ {
-		if contains(svc.SmokeExpect, u.http(svc.SmokeURL)) {
-			return true
-		}
-		if attempt < 2 {
-			u.sleep(5 * time.Second)
-		}
-	}
-	return false
+	return u.state.HasHold(svc.Name) || (svc.Group != "" && u.state.HasHold(svc.Group)) || (svc.Stack != "" && u.state.HasHold(svc.Stack))
 }
 
 func (u *Updater) saveState() error {
@@ -180,10 +261,19 @@ func (u *Updater) mutate(timeout time.Duration, argv ...string) dockerx.Result {
 	return u.run.Run(argv, true, timeout)
 }
 
+// base : début de toute commande compose du service, avec ce que Compose a utilisé pour créer ses conteneurs (projet,
+// dossier, fichiers, fichiers d'environnement : étiquettes du conteneur).
 func base(svc *config.Service) []string {
-	argv := []string{"docker", "compose", "--project-directory", svc.ComposeDir}
+	argv := []string{"docker", "compose"}
+	if svc.Project != "" {
+		argv = append(argv, "-p", svc.Project)
+	}
+	argv = append(argv, "--project-directory", svc.ComposeDir)
 	for _, f := range svc.ComposeFiles {
 		argv = append(argv, "-f", f)
+	}
+	for _, f := range svc.EnvFiles {
+		argv = append(argv, "--env-file", f)
 	}
 	return argv
 }
@@ -203,14 +293,19 @@ func (u *Updater) containerID(svc *config.Service) (string, error) {
 	return "", nil
 }
 
-func (u *Updater) containerStatus(cid string) (string, error) {
-	r := u.sh("docker", "inspect", "--format", "{{.State.Status}}", cid)
-	first, _, _ := strings.Cut(r.Out, "|")
+// containerStatus : état du conteneur et son nom (sans le « / » de tête de docker).
+func (u *Updater) containerStatus(cid string) (string, string, error) {
+	r := u.sh("docker", "inspect", "--format", "{{.State.Status}}|{{.Name}}", cid)
+	first, name, _ := strings.Cut(r.Out, "|")
 	status := textutil.CleanText(first, 30)
 	if r.RC != 0 || status == "" {
-		return "", errf("docker inspect du conteneur a échoué")
+		return "", "", errf("docker inspect du conteneur a échoué")
 	}
-	return status, nil
+	return status, containerName(name), nil
+}
+
+func containerName(raw string) string {
+	return textutil.CleanText(strings.TrimPrefix(textutil.Strip(raw), "/"), 128)
 }
 
 func (u *Updater) imageRef(svc *config.Service) (string, error) {
@@ -303,7 +398,7 @@ func (u *Updater) evaluate(svc *config.Service) *Eval {
 	if err != nil {
 		var ue *Error
 		if errors.As(err, &ue) {
-			return &Eval{Svc: svc, Status: "error", Detail: ue.Msg}
+			return &Eval{Svc: svc, Status: "error", Kind: ue.Kind, Detail: ue.Msg}
 		}
 		return &Eval{Svc: svc, Status: "error", Detail: err.Error()}
 	}
@@ -312,22 +407,29 @@ func (u *Updater) evaluate(svc *config.Service) *Eval {
 
 func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	if u.held(svc) {
-		return &Eval{Svc: svc, Status: "skipped", Detail: "en pause (hold)"}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "hold", Detail: "en pause (hold)"}, nil
+	}
+	if svc.Problem != "" {
+		return nil, errf("%s", svc.Problem)
 	}
 	cid, err := u.containerID(svc)
 	if err != nil {
 		return nil, err
 	}
 	if cid == "" {
-		return &Eval{Svc: svc, Status: "skipped", Detail: "conteneur absent"}, nil
+		// Erreur et non simple « ignoré » : un `down` partiel ou une pile mal désignée ne doit pas passer inaperçu.
+		// Signalé une fois (comme toute erreur) ; `hold` le fait taire si le service est retiré exprès. La commande
+		// conseillée reprend tous les `-f` : un simple `docker compose up -d` recréerait une pile à plusieurs fichiers de travers.
+		return nil, &Error{Kind: kindGone, Msg: fmt.Sprintf("aucun conteneur, même arrêté (down partiel ?) ; "+
+			"« %s » le recrée, « dockbump hold %s » si c'est voulu", strings.Join(with(base(svc), "up", "-d", svc.Service), " "), svc.Name)}
 	}
-	status, err := u.containerStatus(cid)
+	status, name, err := u.containerStatus(cid)
 	if err != nil {
 		return nil, err
 	}
 	if !contains(runningStates, status) {
 		// un service arrêté (volontairement) n'est touché en rien : ni registre, ni mise à jour, ni veille, ni nettoyage
-		return &Eval{Svc: svc, Status: "skipped", Detail: fmt.Sprintf("conteneur arrêté (%s), non touché", status)}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "stopped", Detail: fmt.Sprintf("conteneur arrêté (%s), non touché", status)}, nil
 	}
 	ref, err := u.imageRef(svc)
 	if err != nil {
@@ -335,13 +437,21 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	}
 	_, tag, pinned := textutil.SplitRef(ref)
 	if pinned != "" {
-		return &Eval{Svc: svc, Status: "skipped", Detail: "image épinglée par digest dans le compose (gérée à la main)", Ref: ref}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "pinned", Detail: "image épinglée par digest dans le compose (gérée à la main)", Ref: ref}, nil
 	}
-	if contains(floatingTags, tag) && svc.Mode == "auto" {
+	if textutil.IsFloating(tag) && svc.Mode == "auto" {
 		u.log(fmt.Sprintf("  avertissement : %s suit l'étiquette flottante « %s » ; préférez une étiquette de version mineure", svc.Name, tag))
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "suit l'étiquette flottante « " + textutil.CleanText(tag, 40) + " » en mode auto : préférez une étiquette de version mineure"})
 	}
 	remote, err := u.remoteDigest(ref)
 	if err != nil {
+		if ok, aerr := u.registry.Available(ref); aerr == nil && !ok {
+			// Ni une panne ni une erreur à répéter : le registre ne connaît pas l'image (construite sur l'hôte, ou privée
+			// sans identifiants lisibles par l'outil). Rien à surveiller ; dit une fois et dans l'état des services.
+			why := "image introuvable sur son registre (construite sur l'hôte, ou privée sans identifiants lisibles) : rien à surveiller"
+			u.alert(quiet(svc), []string{"absent:" + svc.Name + ":" + ref}, "Service non surveillé : "+svc.Name, why, "info", "INFO registre", "info")
+			return &Eval{Svc: svc, Status: "skipped", Kind: "absent", Detail: why, Ref: ref}, nil
+		}
 		return nil, err
 	}
 	imageID, local, err := u.localState(cid)
@@ -349,10 +459,10 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		return nil, err
 	}
 	if len(local) == 0 {
-		return &Eval{Svc: svc, Status: "skipped", Detail: "image locale sans digest (construite ici ?)", Ref: ref}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "local", Detail: "image locale sans digest (construite ici ?)", Ref: ref}, nil
 	}
 	if contains(local, remote) {
-		return &Eval{Svc: svc, Status: "uptodate", Ref: ref, Remote: remote, OldImageID: imageID}, nil
+		return &Eval{Svc: svc, Status: "uptodate", Ref: ref, Remote: remote, OldImageID: imageID, OldDigest: local[0], OldName: name}, nil
 	}
 	now := u.now()
 	rec := u.state.Get(ref)
@@ -361,9 +471,13 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		u.state.Put(ref, rec)
 	}
 	first := rec.FirstSeen
-	return &Eval{Svc: svc, Status: "pending", Ref: ref, Remote: remote, OldImageID: imageID, FirstSeen: first,
-		Eligible: now-first >= svc.Cooldown, FailedBefore: rec.Failed}, nil
+	return &Eval{Svc: svc, Status: "pending", Ref: ref, Remote: remote, OldImageID: imageID, OldDigest: local[0], OldName: name,
+		FirstSeen: first, Eligible: !scheduled(svc) || now-first >= svc.Cooldown, FailedBefore: rec.Failed}, nil
 }
+
+// scheduled : l'outil installera lui-même la nouvelle version, une fois le délai passé (auto). Dans les autres modes rien
+// n'est programmé : elle est disponible dès qu'elle est vue, le délai ne joue pas.
+func scheduled(svc *config.Service) bool { return svc.Mode == "auto" }
 
 func short(digest string) string { return textutil.Slice(digest, 7, 19) }
 
@@ -386,6 +500,9 @@ func (u *Updater) describe(e *Eval) string {
 	sec := ""
 	if e.Fast {
 		sec = fmt.Sprintf(" [CORRECTIF DE SÉCURITÉ %s → %s]", strings.Join(e.SecIDs, ", "), e.SecVersion)
+	}
+	if !scheduled(e.Svc) {
+		return fmt.Sprintf("%s: nouvelle image %s disponible (vue depuis %s), mode %s%s", n, short(e.Remote), textutil.FmtDuration(age), e.Svc.Mode, sec)
 	}
 	if e.Eligible {
 		return fmt.Sprintf("%s: nouvelle image %s prête (vue depuis %s), mode %s%s", n, short(e.Remote), textutil.FmtDuration(age), e.Svc.Mode, sec)

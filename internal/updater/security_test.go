@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/fakeworld"
-	"github.com/Bloopps/docker-update/internal/notify"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/notify"
 )
 
 // ── TestSecurityProperties ──────────────────────────────────────────────────
@@ -183,6 +183,31 @@ func TestSecurity_CandidateStillVulnerableKeepsNormalDelay(t *testing.T) {
 	b.eq(len(b.world.Ups), 1, "le délai normal reste appliqué")
 }
 
+// Plage qui contredit son propre correctif (cas réel : « <= 1.19.0 » au lieu de « <= 0.19.0 », corrigé en 0.20.0) :
+// d'après les releases en cache, elle s'arrête au correctif, et la nouvelle image corrigée est accélérée. Sans
+// release lisible, la plage écrite fait foi : la nouvelle image passe pour touchée, délai normal.
+func TestSecurity_ARangeThatContradictsItsFixStopsAtTheFixOnlyWithCachedReleases(t *testing.T) {
+	b := newSec(t)
+	b.gh["traefik/traefik"] = ghReply{200, b.advs(advRange(">= 3.0.0, <= 13.6.3")), "e"} // corrigé en 3.6.3
+	b.releasesOf("traefik/traefik", "r", release(b.clock, "v3.6.3", ""), release(b.clock, "v3.6.2", ""))
+	u := b.mkSec(M{"release_notes": true})
+	b.cycle(u, true)
+	b.in("Correctif de sécurité détecté", b.posted())
+	b.clock.days(7.0 / 24)
+	b.cycle(u, true)
+	b.eq(b.containerImage("/stack/traefik", "traefik"), id(2), "correctif accéléré")
+
+	b = newSec(t)
+	b.gh["traefik/traefik"] = ghReply{200, b.advs(advRange(">= 3.0.0, <= 13.6.3")), "e"}
+	b.releasesOf("traefik/traefik", "r")
+	u = b.mkSec(M{"release_notes": true})
+	b.cycle(u, true)
+	b.clock.days(7.0 / 24)
+	b.cycle(u, true)
+	b.eq(len(b.world.Ups), 0, "aucune release lisible : pas d'accélération")
+	b.in("pas de correctif dans la nouvelle image", b.posted())
+}
+
 func TestSecurity_CandidateVersionUnreadableIsAlertOnly(t *testing.T) {
 	b := newSec(t)
 	delete(b.world.DigestVersions, dg(2))
@@ -192,7 +217,7 @@ func TestSecurity_CandidateVersionUnreadableIsAlertOnly(t *testing.T) {
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
 	b.in("pas lisible", b.posted())
-	b.in("docker-update now traefik --yes", b.posted())
+	b.in("dockbump now traefik --yes", b.posted())
 }
 
 func TestSecurity_AlertOnlyPolicy(t *testing.T) {
@@ -202,7 +227,7 @@ func TestSecurity_AlertOnlyPolicy(t *testing.T) {
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0, "politique alert : jamais d'accélération")
-	b.in("docker-update now traefik --yes", b.posted())
+	b.in("dockbump now traefik --yes", b.posted())
 }
 
 func TestSecurity_SeverityAndLookbackFilters(t *testing.T) {
@@ -399,7 +424,7 @@ func TestSecurity_UntrustedSummaryCannotInject(t *testing.T) {
 	b.notIn("\n**URGENT**", content, "le résumé ne peut pas ouvrir de nouvelle ligne ni de mise en forme")
 	for _, line := range strings.Split(content, "\n") {
 		ok := utf8.RuneCountInString(line) <= notify.ReportLine+10
-		for _, p := range []string{"🚨", "⚠️", "ℹ️", "docker-update"} {
+		for _, p := range []string{"🚨", "⚠️", "ℹ️", "dockbump"} {
 			ok = ok || strings.HasPrefix(line, p)
 		}
 		b.ok(ok, "chaque ligne du rapport est bornée : "+line)
@@ -477,21 +502,21 @@ func TestSecurity_NotifyModeServiceGetsAnAlertNotAnAcceleration(t *testing.T) {
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
 	b.in("mode non automatique", b.posted())
-	b.in("docker-update now traefik --yes", b.posted())
+	b.in("dockbump now traefik --yes", b.posted())
 	b.notIn("Mise à jour accélérée", b.posted())
 }
 
 func TestSecurity_GroupGetsOneAcceleratedUpdate(t *testing.T) {
 	b := newSec(t)
 	for _, s := range []string{"migrate", "web"} {
-		b.world.Add(s, "/stack/t", s, "ghcr.io/org/tirelire:1.2", 1, fakeworld.WithVersion("1.2.0"))
+		b.world.Add(s, "/stack/t", s, "ghcr.io/org/boutique:1.2", 1, fakeworld.WithVersion("1.2.0"))
 	}
-	b.world.Registry["ghcr.io/org/tirelire:1.2"] = manifest(7)
+	b.world.Registry["ghcr.io/org/boutique:1.2"] = manifest(7)
 	b.world.DigestVersions[dg(7)] = "1.2.1"
-	b.gh["org/tirelire"] = ghReply{200, b.advs(advRange("< 1.2.1")), "e"}
+	b.gh["org/boutique"] = ghReply{200, b.advs(advRange("< 1.2.1")), "e"}
 	var stack []M
 	for _, s := range []string{"migrate", "web"} {
-		stack = append(stack, svcN(s, "/stack/t", s, M{"group": "t", "advisories": []string{"org/tirelire"}}))
+		stack = append(stack, svcN(s, "/stack/t", s, M{"group": "t", "advisories": []string{"org/boutique"}}))
 	}
 	u := b.make(stack)
 	b.cycle(u, true)

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/paths"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Gravité d'un contrôle d'installation.
@@ -29,17 +30,38 @@ type check struct {
 	fix    string // commande qui corrige, si elle existe
 }
 
+// id : nature du contrôle (checkIDs), d'après son libellé ; init regroupe et trie l'affichage avec.
+func (k check) id() string {
+	if strings.HasPrefix(k.label, "Réseau ") {
+		return "net"
+	}
+	return checkIDs[k.label]
+}
+
+// checkIDs : nature de chaque contrôle, d'après son libellé (les réseaux : « net »).
+var checkIDs = map[string]string{
+	"Docker": "docker", "Docker Compose (plugin)": "compose", "Lecture des registres": "registry",
+	"Dossier de configuration": "cfgdir", "Compte": "account", "Binaire": "bin", "Fichier de configuration": "cfgfile",
+	"Dossier d'état": "statedir", "Identifiants du registre": "creds",
+	"Webhook de notification": "webhook", "Jeton GitHub": "token", "Unités systemd": "units", "Minuteur": "timer",
+}
+
 // checker regroupe ce que les contrôles lisent : tout peut être remplacé dans les tests.
 type checker struct {
-	run      dockerx.Runner
-	euid     int
-	cfgPath  string
-	settings config.Settings
-	unitDir  string
-	binary   string
-	getenv   func(string) string
-	dial     func(addr string) error
-	trusted  func(path string) error
+	run     dockerx.Runner
+	euid    int
+	cfgPath string
+	paths   paths.Paths
+	tool    string
+	unitDir string
+	binary  string
+	getenv  func(string) string
+	dial    func(addr string) error
+	trusted func(path string) error
+	// oldUnits : unités installées d'une version plus ancienne que celle fournie (outdatedUnits).
+	oldUnits []string
+	// pass : ce que lance le passage automatique (schedule).
+	pass string
 }
 
 func exists(path string) (os.FileInfo, bool) {
@@ -59,9 +81,18 @@ func writableDir(dir string) (writable, present bool) {
 	}
 }
 
-func shortErr(r dockerx.Result) string { return textutil.Truncate(textutil.Strip(r.Err), 120) }
+// shortErr : la première ligne d'une erreur ; l'aide entière de docker, qu'il imprime pour une commande qu'il n'a pas, se lit
+// « absent ».
+func shortErr(r dockerx.Result) string {
+	s, _, _ := strings.Cut(strings.TrimSpace(textutil.Strip(r.Err)), "\n")
+	s = textutil.CleanText(s, 120)
+	if strings.Contains(s, "unknown shorthand flag") || strings.Contains(s, "unknown command") || strings.Contains(s, "is not a docker command") {
+		return "absent"
+	}
+	return cmp.Or(s, "aucun détail")
+}
 
-var execLine = regexp.MustCompile(`(?m)^\s*ExecStart=\S*docker-update\b[^\n]*$`)
+var execLine = regexp.MustCompile(`(?m)^\s*ExecStart=\S*dockbump\b[^\n]*$`)
 
 func (c *checker) all(onlyBlocking bool) []check {
 	var out []check
@@ -79,18 +110,14 @@ func (c *checker) all(onlyBlocking bool) []check {
 		add(check{"Docker Compose (plugin)", blocking, true, "version " + textutil.CleanText(strings.TrimSpace(r.Out), 30), ""})
 	} else {
 		add(check{"Docker Compose (plugin)", blocking, false, "« docker compose » indisponible : " + shortErr(r),
-			"installer le plugin docker-compose-plugin"})
+			"sudo apt install docker-compose-plugin (dépôt de Docker) ou docker-compose-v2 (Ubuntu)"})
 	}
-	if c.settings.RegistryTool == "regctl" {
-		if r := rt("regctl", "version"); r.RC == 0 {
-			add(check{"regctl", blocking, true, "présent (registry_tool = regctl)", ""})
-		} else {
-			add(check{"regctl", blocking, false, "regctl introuvable alors que registry_tool = regctl", "installer regctl, ou choisir registry_tool = \"buildx\""})
-		}
+	if c.tool == "regctl" {
+		add(check{"Lecture des registres", blocking, true, "regctl (docker buildx absent)", ""})
 	} else if r := rt("docker", "buildx", "version"); r.RC == 0 {
-		add(check{"docker buildx", blocking, true, "présent (registry_tool = buildx)", ""})
+		add(check{"Lecture des registres", blocking, true, "docker buildx", ""})
 	} else {
-		add(check{"docker buildx", blocking, false, "« docker buildx » indisponible : " + shortErr(r), "installer docker-buildx-plugin, ou utiliser regctl"})
+		add(check{"Lecture des registres", blocking, false, "ni « docker buildx » ni regctl : " + shortErr(r), "sudo apt install docker-buildx-plugin (dépôt de Docker) ou docker-buildx (Ubuntu)"})
 	}
 	cfgDir := filepath.Dir(c.cfgPath)
 	if ok, there := writableDir(cfgDir); ok {
@@ -110,10 +137,10 @@ func (c *checker) all(onlyBlocking bool) []check {
 	if c.euid == 0 {
 		add(check{"Compte", advisory, true, "exécuté en root", ""})
 	} else {
-		add(check{"Compte", advisory, false, "pas root : l'outil pilote Docker et lit /etc, il doit tourner en root (comme l'unité systemd)", "sudo docker-update …"})
+		add(check{"Compte", advisory, false, "pas root : l'outil pilote Docker et lit /etc, il doit tourner en root (comme l'unité systemd)", "sudo dockbump …"})
 	}
 	if fi, ok := exists(c.binary); !ok || !fi.Mode().IsRegular() {
-		add(check{"Binaire", advisory, false, "introuvable : " + c.binary, "sudo install -m 755 -o root -g root docker-update /usr/local/sbin/docker-update"})
+		add(check{"Binaire", advisory, false, "introuvable : " + c.binary, "sudo install -m 755 -o root -g root dockbump /usr/local/sbin/dockbump"})
 	} else {
 		bad := fi.Mode().Perm()&0o022 != 0 || fi.Mode().Perm()&0o111 == 0
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 && os.Geteuid() == 0 {
@@ -133,7 +160,7 @@ func (c *checker) all(onlyBlocking bool) []check {
 		}
 	}
 	{
-		dir := filepath.Dir(c.settings.StateFile)
+		dir := c.paths.StateDir
 		if ok, there := writableDir(dir); ok {
 			d := dir
 			if !there {
@@ -144,16 +171,7 @@ func (c *checker) all(onlyBlocking bool) []check {
 			add(check{"Dossier d'état", advisory, false, dir + " n'est pas accessible en écriture", "sudo install -d -m 700 -o root -g root " + dir})
 		}
 	}
-	{
-		dir := filepath.Dir(c.settings.LockFile)
-		if fi, ok := exists(dir); ok && fi.IsDir() && syscall.Access(dir, 2) == nil {
-			add(check{"Dossier du verrou", advisory, true, dir, ""})
-		} else {
-			add(check{"Dossier du verrou", advisory, false, dir + " n'existe pas ou n'est pas accessible en écriture (créé par systemd avec RuntimeDirectory ; à la main : à créer)",
-				"sudo install -d -m 755 -o root -g root " + dir})
-		}
-	}
-	if dc := c.getenv("DOCKER_CONFIG"); dc != "" {
+	if dc := c.paths.DockerConfig; dc != "" {
 		f := filepath.Join(dc, "config.json")
 		switch fi, ok := exists(f); {
 		case !ok:
@@ -178,35 +196,41 @@ func (c *checker) all(onlyBlocking bool) []check {
 			add(check{label, advisory, true, path + " (droits 600)", ""})
 		}
 	}
-	if c.settings.NotifyURLFile == "" {
-		add(check{"Webhook de notification", advisory, false, "notify_url_file non défini : aucune notification", "ajouter notify_url_file puis docker-update set-webhook"})
+	secret("Webhook de notification", c.paths.Webhook, "sudo dockbump set-webhook")
+	if _, ok := exists(c.paths.GithubToken); ok {
+		secret("Jeton GitHub", c.paths.GithubToken, "")
 	} else {
-		secret("Webhook de notification", c.settings.NotifyURLFile, "docker-update --config "+c.cfgPath+" set-webhook")
+		add(check{"Jeton GitHub", advisory, true, "aucun (facultatif : " + c.paths.GithubToken + ", droits 600, relève la limite de 60 requêtes par heure)", ""})
 	}
-	secret("Jeton GitHub", c.settings.GithubTokenFile, "créer le fichier (jeton sans aucun droit), chmod 600")
 
-	svc, tim := filepath.Join(c.unitDir, "docker-update.service"), filepath.Join(c.unitDir, "docker-update.timer")
+	svc, tim := filepath.Join(c.unitDir, "dockbump.service"), filepath.Join(c.unitDir, "dockbump.timer")
 	_, hasSvc := exists(svc)
 	_, hasTim := exists(tim)
 	if !hasSvc || !hasTim {
-		add(check{"Unités systemd", advisory, false, "docker-update.service ou .timer absent de " + c.unitDir,
-			"sudo install -m 644 -o root -g root deploy/docker-update.service deploy/docker-update.timer " + c.unitDir + "/ && sudo systemctl daemon-reload"})
+		add(check{"Unités systemd", advisory, false, "dockbump.service ou .timer absent de " + c.unitDir,
+			"sudo install -m 644 -o root -g root deploy/dockbump.service deploy/dockbump.timer " + c.unitDir + "/ && sudo systemctl daemon-reload"})
+	} else if len(c.oldUnits) > 0 {
+		add(check{"Unités systemd", advisory, false, strings.Join(c.oldUnits, ", ") + " d'une version plus ancienne que celle de cet outil",
+			"sudo dockbump migrate"})
 	} else {
-		mode := "inconnu"
-		if b, err := os.ReadFile(svc); err == nil {
-			if line := execLine.FindString(string(b)); line != "" {
-				fields := strings.Fields(line)
-				mode = fields[len(fields)-1]
-			}
+		detail := "service et minuteur installés ; passage automatique : "
+		switch c.pass {
+		case passRun:
+			detail += "run (prévient, et installe ce qui est en auto)"
+		case passCheck:
+			detail += "check (observe seulement ; pour qu'il suive vos choix : " + runModeCmd + ")"
+		default:
+			detail += "commande non reconnue"
 		}
-		add(check{"Unités systemd", advisory, true, "service et minuteur installés ; le service lance : " + textutil.CleanText(mode, 30) +
-			" (check n'applique rien ; run applique le mode auto)", ""})
-		en := rt("systemctl", "is-enabled", "docker-update.timer")
-		ac := rt("systemctl", "is-active", "docker-update.timer")
+		add(check{"Unités systemd", advisory, true, detail, ""})
+	}
+	if hasSvc && hasTim {
+		en := rt("systemctl", "is-enabled", "dockbump.timer")
+		ac := rt("systemctl", "is-active", "dockbump.timer")
 		if en.RC == 0 && ac.RC == 0 {
 			add(check{"Minuteur", advisory, true, "activé et en marche", ""})
 		} else {
-			add(check{"Minuteur", advisory, false, "docker-update.timer n'est pas activé ou pas démarré", "sudo systemctl enable --now docker-update.timer"})
+			add(check{"Minuteur", advisory, false, "dockbump.timer n'est pas activé ou pas démarré", "sudo systemctl enable --now dockbump.timer"})
 		}
 	}
 	for _, host := range []string{"api.github.com:443", "registry-1.docker.io:443"} {

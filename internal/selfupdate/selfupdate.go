@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -27,6 +28,9 @@ const (
 	maxBinary = 128 << 20
 	maxSmall  = 1 << 20
 )
+
+// Repo est le dépôt GitHub des releases de l'outil.
+const Repo = "Bloopps/dockbump"
 
 // Fetch lit une URL https et renvoie le corps (au plus limit octets ; au-delà, c'est une erreur).
 type Fetch func(url string, limit int64) ([]byte, error)
@@ -44,7 +48,20 @@ type Deps struct {
 	Current string
 	// Target est le binaire à remplacer.
 	Target string
+	// Check lance le binaire téléchargé, avant qu'il ne remplace l'ancien (nil : non lancé).
+	Check func(path, tag string) error
 }
+
+// DownloadError : le réseau a manqué ; rien n'est remplacé et un nouvel essai peut réussir.
+type DownloadError struct {
+	What string
+	Err  error
+}
+
+func (e *DownloadError) Error() string {
+	return "téléchargement de " + e.What + " : " + e.Err.Error()
+}
+func (e *DownloadError) Unwrap() error { return e.Err }
 
 // Result décrit ce qui s'est passé.
 type Result struct {
@@ -76,6 +93,21 @@ func newer(a, b [3]int) bool { // a strictement plus récent que b
 		}
 	}
 	return false
+}
+
+// Newer dit si l'étiquette tag est strictement plus récente que current. Une étiquette illisible ne l'est jamais.
+func Newer(tag, current string) bool {
+	a, okA := ParseTag(tag)
+	b, okB := ParseTag(current)
+	return okA && okB && newer(a, b)
+}
+
+// SameLine dit si tag peut remplacer current sans intervention : même version majeure et, avant la 1.0 (où une version mineure peut
+// changer la configuration), même version mineure.
+func SameLine(tag, current string) bool {
+	a, okA := ParseTag(tag)
+	b, okB := ParseTag(current)
+	return okA && okB && a[0] == b[0] && (a[0] > 0 || a[1] == b[1])
 }
 
 // Latest renvoie l'étiquette de la dernière release publiée.
@@ -120,35 +152,51 @@ func Run(d Deps, check bool, log func(string)) (Result, error) {
 		return res, nil
 	}
 
-	asset := "docker-update-linux-" + d.GOARCH
-	base := fmt.Sprintf("%s/%s/releases/download/%s/", d.DownloadBase, d.Repo, tag)
-	sums, err := d.Fetch(base+"SHA256SUMS", maxSmall)
-	if err != nil {
-		return res, fmt.Errorf("téléchargement de SHA256SUMS : %w", err)
-	}
-	want256, err := findSum(sums, asset)
-	if err != nil {
-		return res, err
-	}
-	bin, err := d.Fetch(base+asset, maxBinary)
-	if err != nil {
-		return res, fmt.Errorf("téléchargement de %s : %w", asset, err)
-	}
-	got := sha256.Sum256(bin)
-	if hex.EncodeToString(got[:]) != want256 {
-		return res, errors.New("somme SHA256 différente de SHA256SUMS : binaire refusé, rien n'est remplacé")
-	}
-	if err := checkELF(bin, d.GOARCH); err != nil {
-		return res, err
-	}
-	if err := replace(d.Target, bin); err != nil {
+	if err := Install(d, tag); err != nil {
 		return res, err
 	}
 	res.Updated = true
 	log(fmt.Sprintf("mis à jour : %s -> %s (%s)", d.Current, tag, d.Target))
 	log("la configuration et les conteneurs n'ont pas été touchés ; le prochain passage utilisera la nouvelle version")
-	log("conseil : `docker-update validate` ; s'il signale un ancien format (configuration, unités systemd), `docker-update migrate`")
+	log("conseil : `sudo dockbump validate` dit si quelque chose est à refaire (configuration, unités systemd)")
 	return res, nil
+}
+
+// Install remplace le binaire par celui de la release tag, après tous les contrôles. En cas d'erreur, l'ancien reste en place.
+func Install(d Deps, tag string) error {
+	if _, ok := ParseTag(tag); !ok {
+		return errors.New("étiquette de release inattendue (attendu : vX.Y.Z)")
+	}
+	if _, ok := ParseTag(d.Current); ok && !Newer(tag, d.Current) {
+		return fmt.Errorf("%s n'est pas plus récente que %s : refusée", tag, d.Current)
+	}
+	asset := "dockbump-linux-" + d.GOARCH
+	base := fmt.Sprintf("%s/%s/releases/download/%s/", d.DownloadBase, d.Repo, tag)
+	sums, err := d.Fetch(base+"SHA256SUMS", maxSmall)
+	if err != nil {
+		return &DownloadError{"SHA256SUMS", err}
+	}
+	want256, err := findSum(sums, asset)
+	if err != nil {
+		return err
+	}
+	bin, err := d.Fetch(base+asset, maxBinary)
+	if err != nil {
+		return &DownloadError{asset, err}
+	}
+	got := sha256.Sum256(bin)
+	if hex.EncodeToString(got[:]) != want256 {
+		return errors.New("somme SHA256 différente de SHA256SUMS : binaire refusé, rien n'est remplacé")
+	}
+	if err := checkELF(bin, d.GOARCH); err != nil {
+		return err
+	}
+	return replace(d.Target, bin, func(path string) error {
+		if d.Check == nil {
+			return nil
+		}
+		return d.Check(path, tag)
+	})
 }
 
 // findSum cherche la somme du fichier dans un SHA256SUMS (format sha256sum : « somme  nom » ou « somme *nom »).
@@ -182,9 +230,9 @@ func checkELF(b []byte, arch string) error {
 	return nil
 }
 
-// replace écrit le nouveau binaire à côté de la cible (même dossier, donc même système de fichiers), puis le renomme dessus.
+// replace écrit le nouveau binaire à côté de la cible (même dossier, donc même système de fichiers), le contrôle, puis le renomme dessus.
 // Un binaire en cours d'exécution peut être remplacé ainsi sous Linux ; en cas d'échec, l'ancien reste intact.
-func replace(target string, bin []byte) error {
+func replace(target string, bin []byte, check func(path string) error) error {
 	if p, err := filepath.EvalSymlinks(target); err == nil {
 		target = p
 	}
@@ -192,9 +240,9 @@ func replace(target string, bin []byte) error {
 	if fi, err := os.Stat(target); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	f, err := os.CreateTemp(filepath.Dir(target), ".docker-update-*.new")
+	f, err := os.CreateTemp(filepath.Dir(target), ".dockbump-*.new")
 	if err != nil {
-		return fmt.Errorf("écriture à côté de %s impossible (droits ? relancer en root) : %w", target, err)
+		return writeError(target, err)
 	}
 	tmp := f.Name()
 	ok := false
@@ -218,11 +266,23 @@ func replace(target string, bin []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
+	if err := check(tmp); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, target); err != nil {
 		return err
 	}
 	ok = true
 	return nil
+}
+
+// writeError dit quoi faire quand le dossier du binaire ne s'écrit pas. En lecture seule : une unité systemd d'avant la mise à jour
+// automatique ferme ce dossier au passage.
+func writeError(target string, err error) error {
+	if errors.Is(err, syscall.EROFS) {
+		return fmt.Errorf("%s est en lecture seule pour ce passage : lancer « sudo dockbump migrate », qui met l'unité systemd à jour", filepath.Dir(target))
+	}
+	return fmt.Errorf("écriture à côté de %s impossible (droits ? relancer en root) : %w", target, err)
 }
 
 var client = &http.Client{
@@ -244,7 +304,7 @@ func HTTPFetch(url string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "docker-update-selfupdate")
+	req.Header.Set("User-Agent", "dockbump-selfupdate")
 	req.Header.Set("Accept", "application/octet-stream, application/vnd.github+json")
 	resp, err := client.Do(req)
 	if err != nil {

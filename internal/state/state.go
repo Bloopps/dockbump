@@ -1,8 +1,7 @@
 // Package state gère l'état mémorisé entre deux passages (digests vus, pauses, erreurs, caches GitHub, alertes).
 //
-// Le format est celui de la version Python : un objet JSON indenté d'un espace, clés triées, écriture atomique. Les
-// structures déclarent leurs champs dans l'ordre alphabétique de leurs clés JSON pour que le fichier écrit par Go
-// soit identique, octet pour octet, à celui du Python (hors clés vides omises, voir Feed).
+// Le fichier est un objet JSON indenté d'un espace, clés triées, écrit de façon atomique. Les structures déclarent leurs
+// champs dans l'ordre alphabétique de leurs clés JSON : deux états égaux donnent le même fichier, octet pour octet.
 package state
 
 import (
@@ -13,13 +12,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Error est une erreur d'état (état illisible ou invalide) : code de sortie 1.
-type Error struct{ Msg string }
+type Error struct {
+	Msg string
+	// Kind : cause que la page explique à part ("" : le message suffit).
+	Kind string
+}
 
 func (e *Error) Error() string { return e.Msg }
 
@@ -28,7 +33,9 @@ type Image struct {
 	Digest    string `json:"digest"`
 	Failed    bool   `json:"failed"`
 	FirstSeen int64  `json:"first_seen"`
-	Notified  bool   `json:"notified"`
+	// Fixes : failles de la version en cours que cette image corrige, comptées au dernier passage (pour le journal).
+	Fixes    int  `json:"fixes,omitempty"`
+	Notified bool `json:"notified"`
 }
 
 // Feed est le cache d'une liste GitHub (avis ou releases) pour un dépôt. Les champs vides (err, etag, full, ok)
@@ -40,6 +47,124 @@ type Feed[T any] struct {
 	Full    int64  `json:"full,omitempty"` // releases : dernière synchronisation complète
 	Items   []T    `json:"items"`
 	Ok      bool   `json:"ok,omitempty"`
+	// More : issues : la dernière page lue était pleine, il peut en manquer.
+	More bool `json:"more,omitempty"`
+	// Since : issues : début de la période demandée (paramètre « since ») ; une autre période se relit en entier.
+	Since int64 `json:"since,omitempty"`
+}
+
+// Version est une version retrouvée d'après l'empreinte d'une image (étiquette versionnée de même empreinte sur le
+// registre). V vide : aucune étiquette ne correspondait à cette date.
+type Version struct {
+	At int64  `json:"at"`
+	V  string `json:"v,omitempty"`
+}
+
+// Repo est le dépôt GitHub détecté pour un service (avis, notes de release), et pour quelle image.
+type Repo struct {
+	At     int64    `json:"at"`
+	Digest string   `json:"digest"` // empreinte de l'image en cours lors de la détection
+	Level  string   `json:"level"`
+	Others []string `json:"others,omitempty"`
+	Repo   string   `json:"repo,omitempty"`
+	Source string   `json:"source,omitempty"`
+}
+
+// Types des entrées du journal.
+const (
+	JournalDone    = "faite"      // mise à jour appliquée et vérifiée par l'outil
+	JournalFailed  = "echec"      // mise à jour tentée sans succès
+	JournalBack    = "retour"     // retour à la version précédente (revert)
+	JournalOutside = "hors-outil" // l'image a changé sans que l'outil y soit pour quelque chose
+)
+
+// Limites du journal : 30 jours, 200 entrées.
+const (
+	JournalKeep = 30 * 86400
+	JournalMax  = 200
+)
+
+// JournalEntry est un événement de mise à jour d'un service. Les champs sont dans l'ordre alphabétique de leurs clés.
+// From et To : versions avant et après, dans le sens du temps (pour un retour : la version quittée, puis celle
+// retrouvée). Les identifiants (…_id) sont ceux des images sur l'hôte, les empreintes (…_digest) celles du registre :
+// l'identifiant sert à reconnaître l'image en cours, l'empreinte à la retirer du registre quand l'image locale a été
+// supprimée par le nettoyage.
+type JournalEntry struct {
+	At        int64  `json:"at"`
+	Container string `json:"container,omitempty"`
+	// Failed : un retour (revert) qui a échoué.
+	Failed bool `json:"failed,omitempty"`
+	// Fixed : failles que la mise à jour a corrigées (0 : aucune, ou pas comptées).
+	Fixed      int    `json:"fixed,omitempty"`
+	From       string `json:"from,omitempty"`
+	FromDigest string `json:"from_digest,omitempty"`
+	FromID     string `json:"from_id,omitempty"`
+	// Intact : l'échec n'a rien modifié (tirage ou étiquetage impossible) : le conteneur n'a pas bougé.
+	Intact bool `json:"intact,omitempty"`
+	// Name : « pile/service ».
+	Name string `json:"name"`
+	// Ref : référence d'image du compose au moment de l'événement.
+	Ref   string `json:"ref,omitempty"`
+	Stack string `json:"stack,omitempty"`
+	// Text : ce qui a été vérifié, ou la raison de l'échec (nettoyé et borné).
+	Text     string `json:"text,omitempty"`
+	To       string `json:"to,omitempty"`
+	ToDigest string `json:"to_digest,omitempty"`
+	ToID     string `json:"to_id,omitempty"`
+	Type     string `json:"type"`
+}
+
+// PluginEvent est une installation de plugin Traefik faite par l'outil, réussie ou non, ou un retour (clé
+// « plugin_journal », mêmes limites que le journal des images). Les champs sont dans l'ordre alphabétique de leurs clés.
+// Journal à part : celui des images sert au retour d'une image et à la page, qu'une entrée de plugin fausserait.
+type PluginEvent struct {
+	At int64 `json:"at"`
+	// Back : échec, ce que la remise de la configuration d'avant a donné (Text : la raison de l'échec).
+	Back string `json:"back,omitempty"`
+	// Backup, Hash : copie de la configuration statique d'avant et son empreinte sha256.
+	Backup string `json:"backup,omitempty"`
+	// Failed : un retour (revert --plugin) qui a échoué.
+	Failed bool   `json:"failed,omitempty"`
+	From   string `json:"from"`
+	Hash   string `json:"hash,omitempty"`
+	// Name : service Traefik (« pile/service ») ; Plugin : nom du plugin dans la configuration.
+	Name   string `json:"name"`
+	Plugin string `json:"plugin"`
+	Repo   string `json:"repo,omitempty"`
+	// Restored : échec dont la configuration d'avant a été remise, Traefik vérifié ensuite.
+	Restored bool   `json:"restored,omitempty"`
+	Text     string `json:"text,omitempty"`
+	To       string `json:"to"`
+	Type     string `json:"type"` // JournalDone, JournalFailed, JournalBack
+}
+
+// PluginFail est une version de plugin dont l'installation automatique a échoué : jamais réessayée (clé
+// « plugin_failed », sans limite de durée ; oubliée quand la version déclarée l'atteint).
+type PluginFail struct {
+	At      int64  `json:"at"`
+	Name    string `json:"name"`
+	Plugin  string `json:"plugin"`
+	Version string `json:"version"`
+}
+
+// PluginFailMax : au plus autant de versions en échec gardées (les plus anciennes oubliées).
+const PluginFailMax = 100
+
+// Stack : ce qu'on retient d'une pile suivie : ses services suivis (pour annoncer les nouveaux une seule fois) et son
+// dernier emplacement connu (pour la retrouver quand plus aucun conteneur n'en donne l'adresse).
+type Stack struct {
+	EnvFiles []string `json:"env_files,omitempty"`
+	Files    []string `json:"files,omitempty"`
+	Services []string `json:"services"`
+	WorkDir  string   `json:"work_dir,omitempty"`
+}
+
+// ToolRelease est la dernière release publiée de l'outil. Ready : l'heure depuis laquelle ses fichiers n'ont plus bougé.
+type ToolRelease struct {
+	Etag    string `json:"etag,omitempty"`
+	Fetched int64  `json:"fetched"`
+	Ready   int64  `json:"ready"`
+	Tag     string `json:"tag"`
 }
 
 // State est l'état complet. Les champs sont dans l'ordre alphabétique de leurs clés JSON.
@@ -47,10 +172,35 @@ type State struct {
 	Advisories map[string]*Feed[textutil.Advisory] `json:"advisories"`
 	Alerts     map[string]int64                    `json:"alerts"`
 	Errors     map[string]string                   `json:"errors"`
-	Holds      []string                            `json:"holds"`
-	Images     map[string]*Image                   `json:"images"`
-	Releases   map[string]*Feed[textutil.Release]  `json:"releases"`
-	Schema     int                                 `json:"schema"`
+	// GlobalAdvisories : avis de la base globale de GitHub cités par des notes de release, par GHSA (omis quand vide).
+	// Entrée trouvée : Items à un avis ; Err 404 : avis non publié, redemandé après un jour.
+	GlobalAdvisories map[string]*Feed[textutil.Advisory] `json:"global_advisories,omitempty"`
+	Holds            []string                            `json:"holds"`
+	// IgnoredIssues : issues de dépôts de plugins Traefik que le propriétaire a écartées (« propriétaire/dépôt#N », dépôt
+	// en minuscules) : elles ne bloquent plus et ne sont plus signalées (omis quand vide).
+	IgnoredIssues []string          `json:"ignored_issues,omitempty"`
+	Images        map[string]*Image `json:"images"`
+	// Issues : issues GitHub des dépôts de plugins Traefik dont une version est examinée, par dépôt (omis quand vide).
+	Issues map[string]*Feed[textutil.Issue] `json:"issues,omitempty"`
+	// Journal : les mises à jour faites, échouées ou annulées, et les changements hors outil (omis quand vide).
+	Journal []JournalEntry `json:"journal,omitempty"`
+	// PluginFailed : versions de plugins Traefik jamais réessayées (omis quand vide).
+	PluginFailed []PluginFail `json:"plugin_failed,omitempty"`
+	// PluginJournal : installations de plugins Traefik (omis quand vide).
+	PluginJournal []PluginEvent                      `json:"plugin_journal,omitempty"`
+	Releases      map[string]*Feed[textutil.Release] `json:"releases"`
+	// Repos : service -> dépôt GitHub détecté (omis quand vide).
+	Repos  map[string]*Repo `json:"repos,omitempty"`
+	Schema int              `json:"schema"`
+	// Seen : service -> identifiant de l'image en cours au dernier passage, pour reconnaître un changement fait hors de
+	// l'outil (omis quand vide).
+	Seen map[string]string `json:"seen_images,omitempty"`
+	// Stacks : pile suivie -> services connus et dernier emplacement (omis quand vide).
+	Stacks map[string]*Stack `json:"stacks,omitempty"`
+	// Tool : dernière version publiée de l'outil lui-même (omis quand elle n'a pas été lue).
+	Tool *ToolRelease `json:"tool,omitempty"`
+	// Versions : image@empreinte -> version retrouvée (omis quand vide : un état sans ce cache reste identique).
+	Versions map[string]*Version `json:"versions,omitempty"`
 
 	path string
 	// migratedFrom : version lue dans le fichier quand elle était plus ancienne (-1 : rien à migrer).
@@ -59,11 +209,43 @@ type State struct {
 
 // CurrentSchema est la version du format d'état que cette version de l'outil écrit (clé « schema » ; absente = 0).
 // Un changement de format non lisible tel quel ajoute une entrée à migrations et incrémente CurrentSchema.
-const CurrentSchema = 1
+const CurrentSchema = 5
 
 // migrations[i] fait passer l'état de la version i à i+1. 0 -> 1 : la clé « schema » apparaît, rien d'autre ne change.
+// 1 -> 2 : les services s'appellent désormais « pile/service » ; ce qui était rangé par nom de service (pauses,
+// erreurs connues, alertes, dépôts détectés) est oublié. Ce qui est rangé par image ou par dépôt (première observation
+// des images, avis, releases, versions) reste valable et est gardé. L'ancien fichier est copié (state.json.v1.bak).
+// 2 -> 3 : les avis gardent la version qui les corrige (champ « patched »). Les listes d'avis déjà en cache ne l'ont
+// pas, et une réponse « inchangée » (ETag) ne la leur apporterait jamais : leur ETag et leur date de lecture sont
+// oubliés, la liste est relue en entier au prochain passage.
+// 3 -> 4 : même chose, car la lecture de « patched_versions » a changé (la forme « >= 0.20.0 » des avis d'un dépôt
+// n'était pas lue) : les listes mémorisées avec la lecture précédente sont relues en entier.
+// 4 -> 5 : les releases gardent la ligne qui annonce une rupture (champ « breaking ») ; celles déjà en cache ne l'ont
+// pas : leur ETag et leurs dates de lecture sont oubliés, la liste est relue en entier (30 releases).
 var migrations = []func(s *State) error{
 	func(s *State) error { return nil },
+	func(s *State) error {
+		s.Holds, s.Errors, s.Alerts, s.Repos = []string{}, map[string]string{}, map[string]int64{}, map[string]*Repo{}
+		return nil
+	},
+	func(s *State) error {
+		for _, f := range s.Advisories {
+			f.Etag, f.Fetched = "", 0
+		}
+		return nil
+	},
+	func(s *State) error {
+		for _, f := range s.Advisories {
+			f.Etag, f.Fetched = "", 0
+		}
+		return nil
+	},
+	func(s *State) error {
+		for _, f := range s.Releases {
+			f.Etag, f.Fetched, f.Full = "", 0, 0
+		}
+		return nil
+	},
 }
 
 func (s *State) init() {
@@ -76,14 +258,32 @@ func (s *State) init() {
 	if s.Errors == nil {
 		s.Errors = map[string]string{}
 	}
+	if s.GlobalAdvisories == nil {
+		s.GlobalAdvisories = map[string]*Feed[textutil.Advisory]{}
+	}
 	if s.Holds == nil {
 		s.Holds = []string{}
 	}
 	if s.Images == nil {
 		s.Images = map[string]*Image{}
 	}
+	if s.Issues == nil {
+		s.Issues = map[string]*Feed[textutil.Issue]{}
+	}
 	if s.Releases == nil {
 		s.Releases = map[string]*Feed[textutil.Release]{}
+	}
+	if s.Versions == nil {
+		s.Versions = map[string]*Version{}
+	}
+	if s.Repos == nil {
+		s.Repos = map[string]*Repo{}
+	}
+	if s.Stacks == nil {
+		s.Stacks = map[string]*Stack{}
+	}
+	if s.Seen == nil {
+		s.Seen = map[string]string{}
 	}
 }
 
@@ -95,7 +295,10 @@ func Load(path string) (*State, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
 	}
-	unreadable := &Error{fmt.Sprintf("état illisible : %s (le déplacer pour repartir de zéro)", path)}
+	unreadable := &Error{Msg: fmt.Sprintf("état illisible : %s (le déplacer pour repartir de zéro)", path)}
+	if errors.Is(err, fs.ErrPermission) { // le fichier va bien : rien à déplacer
+		return nil, &Error{Msg: fmt.Sprintf("état illisible : %s : droits insuffisants, relancer avec sudo", path)}
+	}
 	if err != nil {
 		return nil, unreadable
 	}
@@ -103,42 +306,65 @@ func Load(path string) (*State, error) {
 	if err := json.Unmarshal(data, &top); err != nil {
 		var generic any
 		if json.Unmarshal(data, &generic) == nil {
-			return nil, &Error{fmt.Sprintf("état invalide : %s", path)} // JSON valide, mais pas un objet
+			return nil, &Error{Msg: fmt.Sprintf("état invalide : %s", path)} // JSON valide, mais pas un objet
 		}
 		return nil, unreadable
 	}
 	version := 0
 	if raw, ok := top["schema"]; ok {
 		if json.Unmarshal(raw, &version) != nil || version < 0 {
-			return nil, &Error{fmt.Sprintf("état invalide (schema) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (schema) : %s", path)}
 		}
 		if version > CurrentSchema {
-			return nil, &Error{fmt.Sprintf("l'état %s est au format %d, plus récent que celui de cette version de l'outil (%d) : lancer `docker-update update`", path, version, CurrentSchema)}
+			return nil, &Error{Msg: fmt.Sprintf("l'état %s est au format %d, plus récent que celui de cette version de l'outil (%d) : lancer `sudo dockbump update`", path, version, CurrentSchema)}
 		}
 	}
 	for _, f := range []struct {
 		key string
 		dst any
-	}{{"images", &s.Images}, {"holds", &s.Holds}, {"errors", &s.Errors}, {"advisories", &s.Advisories}, {"alerts", &s.Alerts}, {"releases", &s.Releases}} {
+	}{{"images", &s.Images}, {"issues", &s.Issues}, {"holds", &s.Holds}, {"errors", &s.Errors}, {"advisories", &s.Advisories}, {"global_advisories", &s.GlobalAdvisories}, {"alerts", &s.Alerts}, {"releases", &s.Releases}, {"versions", &s.Versions}, {"repos", &s.Repos}, {"stacks", &s.Stacks}, {"journal", &s.Journal}, {"ignored_issues", &s.IgnoredIssues}, {"plugin_failed", &s.PluginFailed}, {"plugin_journal", &s.PluginJournal}, {"seen_images", &s.Seen}, {"tool", &s.Tool}} {
 		raw, ok := top[f.key]
 		if !ok {
 			continue
 		}
 		// « null » n'est ni un objet ni une liste : refusé comme tout mauvais type (comme en Python).
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, f.dst) != nil {
-			return nil, &Error{fmt.Sprintf("état invalide (%s) : %s", f.key, path)}
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (%s) : %s", f.key, path)}
 		}
 	}
 	s.init()
 	// Un élément « null » dans une table (images, caches) est un état invalide.
 	for _, v := range s.Images {
 		if v == nil {
-			return nil, &Error{fmt.Sprintf("état invalide (images) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (images) : %s", path)}
+		}
+	}
+	for _, v := range s.Versions {
+		if v == nil {
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (versions) : %s", path)}
+		}
+	}
+	for _, v := range s.Repos {
+		if v == nil {
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (repos) : %s", path)}
+		}
+	}
+	for _, v := range s.Stacks {
+		if v == nil {
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (stacks) : %s", path)}
 		}
 	}
 	for _, v := range s.Advisories {
 		if v == nil {
-			return nil, &Error{fmt.Sprintf("état invalide (advisories) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (advisories) : %s", path)}
+		}
+		if v.Items == nil {
+			v.Items = []textutil.Advisory{}
+		}
+	}
+	for _, v := range s.GlobalAdvisories {
+		if v == nil {
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (global_advisories) : %s", path)}
 		}
 		if v.Items == nil {
 			v.Items = []textutil.Advisory{}
@@ -146,17 +372,25 @@ func Load(path string) (*State, error) {
 	}
 	for _, v := range s.Releases {
 		if v == nil {
-			return nil, &Error{fmt.Sprintf("état invalide (releases) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (releases) : %s", path)}
 		}
 		if v.Items == nil {
 			v.Items = []textutil.Release{}
+		}
+	}
+	for _, v := range s.Issues {
+		if v == nil {
+			return nil, &Error{Msg: fmt.Sprintf("état invalide (issues) : %s", path)}
+		}
+		if v.Items == nil {
+			v.Items = []textutil.Issue{}
 		}
 	}
 	// Format plus ancien : migré en mémoire ; l'ancien fichier est copié (path.vN.bak) à la première écriture.
 	if version < CurrentSchema {
 		for v := version; v < CurrentSchema; v++ {
 			if err := migrations[v](s); err != nil {
-				return nil, &Error{fmt.Sprintf("migration de l'état %d -> %d impossible : %v", v, v+1, err)}
+				return nil, &Error{Msg: fmt.Sprintf("migration de l'état %d -> %d impossible : %v", v, v+1, err)}
 			}
 		}
 		s.migratedFrom = version
@@ -186,9 +420,19 @@ func (s *State) Marshal() ([]byte, error) {
 			f.Items = []textutil.Advisory{}
 		}
 	}
+	for _, f := range s.GlobalAdvisories {
+		if f.Items == nil {
+			f.Items = []textutil.Advisory{}
+		}
+	}
 	for _, f := range s.Releases {
 		if f.Items == nil {
 			f.Items = []textutil.Release{}
+		}
+	}
+	for _, f := range s.Issues {
+		if f.Items == nil {
+			f.Items = []textutil.Issue{}
 		}
 	}
 	var buf bytes.Buffer
@@ -266,6 +510,107 @@ func (s *State) Save() error {
 	}
 	ok = true
 	return nil
+}
+
+// AddJournal ajoute un événement, puis oublie les plus anciens (30 jours, 200 au plus).
+func (s *State) AddJournal(e JournalEntry, now int64) {
+	s.Journal = append(s.Journal, e)
+	s.PruneJournal(now)
+}
+
+// PruneJournal oublie les entrées de plus de 30 jours, puis les plus anciennes au-delà de 200.
+func (s *State) PruneJournal(now int64) {
+	kept := s.Journal[:0:0]
+	for _, e := range s.Journal {
+		if now-e.At <= JournalKeep {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) > JournalMax {
+		kept = kept[len(kept)-JournalMax:]
+	}
+	s.Journal = kept
+}
+
+// JournalOf donne les entrées d'un service (« pile/service »), de la plus ancienne à la plus récente.
+func (s *State) JournalOf(name string) []JournalEntry {
+	var out []JournalEntry
+	for _, e := range s.Journal {
+		if e.Name == name {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// AddPluginEvent ajoute une installation de plugin, puis oublie les plus anciennes (30 jours, 200 au plus).
+func (s *State) AddPluginEvent(e PluginEvent, now int64) {
+	kept := s.PluginJournal[:0:0]
+	for _, old := range append(s.PluginJournal, e) {
+		if now-old.At <= JournalKeep {
+			kept = append(kept, old)
+		}
+	}
+	if len(kept) > JournalMax {
+		kept = kept[len(kept)-JournalMax:]
+	}
+	s.PluginJournal = kept
+}
+
+// PluginFailedAt dit si l'installation automatique de cette version du plugin a déjà échoué (0 : jamais), et quand.
+func (s *State) PluginFailedAt(name, plugin, version string) int64 {
+	for _, f := range s.PluginFailed {
+		if f.Name == name && f.Plugin == plugin && f.Version == version {
+			return f.At
+		}
+	}
+	return 0
+}
+
+// AddPluginFail retient une version en échec (une fois), au plus PluginFailMax.
+func (s *State) AddPluginFail(f PluginFail) {
+	if s.PluginFailedAt(f.Name, f.Plugin, f.Version) != 0 {
+		return
+	}
+	s.PluginFailed = append(s.PluginFailed, f)
+	if len(s.PluginFailed) > PluginFailMax {
+		s.PluginFailed = s.PluginFailed[len(s.PluginFailed)-PluginFailMax:]
+	}
+}
+
+// DropPluginFails oublie les versions en échec d'un plugin pour lesquelles reached dit vrai (version déclarée atteinte).
+func (s *State) DropPluginFails(name, plugin string, reached func(version string) bool) {
+	kept := s.PluginFailed[:0:0]
+	for _, f := range s.PluginFailed {
+		if f.Name == name && f.Plugin == plugin && reached(f.Version) {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	s.PluginFailed = kept
+}
+
+// IssueKey : clé d'une issue dans IgnoredIssues (dépôt en minuscules : GitHub ne distingue pas la casse).
+func IssueKey(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
+
+// IssueIgnored dit si le propriétaire a écarté cette issue.
+func (s *State) IssueIgnored(repo string, n int) bool {
+	return slices.Contains(s.IgnoredIssues, IssueKey(repo, n))
+}
+
+// IgnoreIssue écarte une issue (on) ou la remet (off) ; vrai si la liste a changé.
+func (s *State) IgnoreIssue(repo string, n int, on bool) bool {
+	k := IssueKey(repo, n)
+	i := slices.Index(s.IgnoredIssues, k)
+	switch {
+	case on && i < 0:
+		s.IgnoredIssues = append(s.IgnoredIssues, k)
+		return true
+	case !on && i >= 0:
+		s.IgnoredIssues = slices.Delete(s.IgnoredIssues, i, i+1)
+		return true
+	}
+	return false
 }
 
 // HasHold dit si un nom (service ou groupe) est en pause.

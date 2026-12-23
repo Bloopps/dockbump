@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/fakeworld"
-	"github.com/Bloopps/docker-update/internal/notify"
+	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/notify"
 )
 
 type relOpts struct {
@@ -148,13 +148,16 @@ func TestReleaseNotes_OlderOrEqualReleasesAreIgnored(t *testing.T) {
 	b.eq(len(b.posts), 0)
 }
 
-func TestReleaseNotes_OneAlertPerServiceAndTagAndPersisted(t *testing.T) {
+func TestReleaseNotes_OneAlertPerServiceAndPersisted(t *testing.T) {
 	b := newRel(t)
 	b.releases("e1", release(b.clock, "v3.7.14", "CVE-2026-1111"), release(b.clock, "v3.7.15", "CVE-2026-2222"))
 	u := b.mkRel(rel{})
 	b.cycle(u, true)
 	b.eq(len(b.posts), 1, "un seul rapport")
-	b.eq(strings.Count(b.posted(), "Notes de release à lire"), 2, "une entrée par release")
+	b.eq(strings.Count(b.posted(), "Notes de release à lire"), 1, "une entrée pour toutes les releases du service")
+	b.in("(2 releases)", b.posted())
+	b.in("CVE-2026-1111", b.posted())
+	b.in("CVE-2026-2222", b.posted())
 	b.cycle(u, true)
 	b.eq(len(b.posts), 1, "pas de répétition")
 	b.clock.days(1)
@@ -521,13 +524,16 @@ func TestReleaseNotes_NotifyModeAndUnknownStatusServices(t *testing.T) {
 	b.eq(len(b.ghCalls), 0)
 }
 
-func TestReleaseNotes_AbsentContainerIsSkipped(t *testing.T) {
+// Sans conteneur, aucune veille (aucune requête GitHub) ; seule l'absence elle-même est signalée.
+func TestReleaseNotes_AbsentContainerIsNotWatched(t *testing.T) {
 	b := newRel(t)
 	b.releases("e1", release(b.clock, "v3.7.14", "CVE-2026-1111"))
 	u := b.make([]M{svcN("ghost", "/stack/ghost", "", M{"release_notes": true, "release_notes_repos": []string{"traefik/traefik"}})})
-	b.eq(b.cycle(u, true), 0)
+	b.eq(b.cycle(u, true), 1)
 	b.eq(len(b.ghCalls), 0)
-	b.eq(len(b.posts), 0)
+	b.eq(len(b.posts), 1)
+	b.in("aucun conteneur", b.allPosts())
+	b.notIn("v3.7.14", b.allPosts())
 }
 
 func TestReleaseNotes_SimulationChangesNothing(t *testing.T) {

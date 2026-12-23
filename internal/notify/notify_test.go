@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/config"
+	"github.com/Bloopps/dockbump/internal/config"
 )
 
 // ── TestReport ──────────────────────────────────────────────────────────────
@@ -22,10 +23,10 @@ func full() *Report {
 	r := NewReport()
 	r.Add("maj", "homepage → a1b2c3d4e5f6", "", "ok")
 	r.Add("notes", "Notes de release à lire : portainer 2.44.0 → 2.45.1", "Motifs : CVE-2026-1111\nLien : https://x", "warn")
-	r.Add("echec", "tirelire (web)", "web ne repart pas\nPas touchés : admin", "error")
+	r.Add("echec", "boutique (web)", "web ne repart pas\nPas touchés : admin", "error")
 	r.Add("secu", "Correctif de sécurité détecté : traefik", "GHSA-2222-3333-4444 corrigé dans 3.7.14", "warn")
-	r.AddReady("immich", "3f9a2b1c0d4e", "2 j")
-	r.AddReady("wg-easy", "0123456789ab", "1 j")
+	r.AddReady("immich", "3.4.3 → 3.4.4")
+	r.AddReady("wg-easy", "15.5.0 → 15.6.0")
 	return r
 }
 
@@ -34,28 +35,28 @@ func TestReportEmpty(t *testing.T) {
 	if !r.Empty() || len(r.Counts()) != 0 || r.Level() != "info" {
 		t.Errorf("rapport vide : %v %v %v", r.Empty(), r.Counts(), r.Level())
 	}
-	r.AddReady("a", "b", "c")
+	r.AddReady("a", "b")
 	if r.Empty() {
 		t.Error("une ligne de tableau n'est pas « vide »")
 	}
 }
 
 func TestReportTitleCountsWithPlurals(t *testing.T) {
-	want := "docker-update : 1 échec · 1 alerte de sécurité · 1 note de release · 1 mise à jour · 2 versions prêtes"
+	want := "dockbump : 1 échec · 1 alerte de sécurité · 2 versions disponibles · 1 note de release · 1 mise à jour"
 	if got := full().Title(); got != want {
 		t.Errorf("titre : %q", got)
 	}
 	r := NewReport()
 	r.Add("echec", "x", "", "error")
 	r.Add("echec", "y", "", "error")
-	if got := r.Title(); got != "docker-update : 2 échecs" {
+	if got := r.Title(); got != "dockbump : 2 échecs" {
 		t.Errorf("titre : %q", got)
 	}
 }
 
 func TestReportLevelIsTheWorstOne(t *testing.T) {
 	r := NewReport()
-	r.AddReady("a", "b", "c")
+	r.AddReady("a", "b")
 	for _, step := range []struct{ kind, level, want string }{{"", "", "info"}, {"maj", "ok", "ok"}, {"notes", "warn", "warn"}, {"echec", "error", "error"}} {
 		if step.kind != "" {
 			r.Add(step.kind, "x", "", step.level)
@@ -69,7 +70,7 @@ func TestReportLevelIsTheWorstOne(t *testing.T) {
 func TestReportSectionsComeInOrderOfImportance(t *testing.T) {
 	text := full().Render(true, ReportBudget)
 	last := -1
-	for _, h := range []string{"Échecs de mise à jour", "Sécurité (avis)", "Notes de release (alertes seulement", "Mises à jour réussies", "Nouvelles versions prêtes"} {
+	for _, h := range []string{"Échecs de mise à jour", "Sécurité (avis)", "Nouvelles versions disponibles", "Notes de release (alertes seulement", "Mises à jour réussies"} {
 		i := strings.Index(text, h)
 		if i < 0 || i < last {
 			t.Fatalf("%q mal placé (%d après %d) :\n%s", h, i, last, text)
@@ -80,11 +81,11 @@ func TestReportSectionsComeInOrderOfImportance(t *testing.T) {
 
 func TestReportReadyVersionsAreATable(t *testing.T) {
 	text := full().Render(true, ReportBudget)
-	if want := "```\nservice  image         vue depuis\nimmich   3f9a2b1c0d4e  2 j\nwg-easy  0123456789ab  1 j\n```"; !strings.Contains(text, want) {
+	if want := "```\nservice  version\nimmich   3.4.3 → 3.4.4\nwg-easy  15.5.0 → 15.6.0\n```"; !strings.Contains(text, want) {
 		t.Errorf("tableau absent :\n%s", text)
 	}
 	plain := full().Render(false, ReportBudget)
-	if strings.Contains(plain, "```") || strings.Contains(plain, "**") || !strings.Contains(plain, "immich   3f9a2b1c0d4e  2 j") {
+	if strings.Contains(plain, "```") || strings.Contains(plain, "**") || !strings.Contains(plain, "immich   3.4.3 → 3.4.4") {
 		t.Errorf("texte brut :\n%s", plain)
 	}
 }
@@ -127,10 +128,10 @@ const zeroWidth = "\xe2\x80\x8b"
 
 func TestReportBudgetIsRespectedAndTheImportantPartSurvives(t *testing.T) {
 	r := NewReport()
-	r.Add("echec", "tirelire", "ne repart pas", "error")
+	r.Add("echec", "boutique", "ne repart pas", "error")
 	for i := 0; i < 80; i++ {
 		r.Add("info", fmt.Sprintf("info %d", i), strings.Repeat("détail ", 20), "info")
-		r.AddReady(fmt.Sprintf("app-%02d", i), "0123456789ab", "1 j")
+		r.AddReady(fmt.Sprintf("app-%02d", i), "1.0 → 1.1")
 	}
 	text := r.Render(true, ReportBudget)
 	if n := utf8.RuneCountInString(text); n > ReportBudget+120 {
@@ -150,7 +151,7 @@ func TestReportBudgetIsRespectedAndTheImportantPartSurvives(t *testing.T) {
 func TestReportAHugeTableIsCutByRowsNotByCharacters(t *testing.T) {
 	r := NewReport()
 	for i := 0; i < 300; i++ {
-		r.AddReady(fmt.Sprintf("application-numero-%d", i), "0123456789ab", "12 j")
+		r.AddReady(fmt.Sprintf("application-numero-%d", i), "1.0 → 12.1")
 	}
 	text := r.Render(true, ReportBudget)
 	if n := utf8.RuneCountInString(text); n > ReportBudget+120 {
@@ -164,7 +165,7 @@ func TestReportAHugeTableIsCutByRowsNotByCharacters(t *testing.T) {
 		if !(strings.HasPrefix(l, "application") || strings.TrimSpace(l) == "" || strings.ContainsRune("`📦s…", []rune(l)[0])) {
 			t.Errorf("ligne de tableau coupée : %q", l)
 		}
-		if strings.HasPrefix(l, "application") && !strings.HasSuffix(l, "12 j") {
+		if strings.HasPrefix(l, "application") && !strings.HasSuffix(l, "→ 12.1") {
 			t.Errorf("ligne de tableau coupée : %q", l)
 		}
 	}
@@ -172,9 +173,9 @@ func TestReportAHugeTableIsCutByRowsNotByCharacters(t *testing.T) {
 
 func TestReportColumnsAreMeasuredInCharacters(t *testing.T) {
 	r := NewReport()
-	r.AddReady("éééé", "1", "x")
-	r.AddReady("a", "2", "y")
-	want := "```\nservice  image  vue depuis\néééé     1      x\na        2      y\n```"
+	r.AddReady("éééé", "x")
+	r.AddReady("a", "y")
+	want := "```\nservice  version\néééé     x\na        y\n```"
 	if got := r.Render(true, ReportBudget); !strings.Contains(got, want) {
 		t.Errorf("colonnes :\n%s", got)
 	}
@@ -236,7 +237,7 @@ func TestNotifierDiscordPayloadAndSecretNeverLogged(t *testing.T) {
 	if got[0].url != "https://discord.test/api/webhooks/1/TOP-SECRET" {
 		t.Errorf("url : %q", got[0].url)
 	}
-	if got[0].headers["Content-Type"] != "application/json" || !strings.HasPrefix(got[0].headers["User-Agent"], "docker-update") {
+	if got[0].headers["Content-Type"] != "application/json" || !strings.HasPrefix(got[0].headers["User-Agent"], "dockbump") {
 		t.Errorf("en-têtes : %v", got[0].headers)
 	}
 	boom := func(u string, b []byte, h map[string]string) error {
@@ -280,7 +281,7 @@ func TestNotifierWithoutURLAndOtherFormats(t *testing.T) {
 	(&Notifier{URLFile: uf, Format: FormatNtfy, Log: func(string) {}, Post: recorder(&got)}).Send("Titre é", "corps", "error")
 	(&Notifier{URLFile: uf, Format: FormatNtfy, Log: func(string) {}, Post: recorder(&got)}).Send("t", "corps", "ok")
 	(&Notifier{URLFile: uf, Format: FormatJSON, Log: func(string) {}, Post: recorder(&got)}).Send("t", "m", "info")
-	if string(got[0].body) != "corps" || got[0].headers["Priority"] != "high" || got[0].headers["Title"] != "Titre ?" {
+	if string(got[0].body) != "corps" || got[0].headers["Priority"] != "high" || decodeHeader(t, got[0].headers["Title"]) != "Titre é" || got[1].headers["Title"] != "t" {
 		t.Errorf("ntfy : %s %v", got[0].body, got[0].headers)
 	}
 	if got[1].headers["Priority"] != "default" {
@@ -292,6 +293,53 @@ func TestNotifierWithoutURLAndOtherFormats(t *testing.T) {
 	}
 	if string(got[2].body) != `{"title":"t","text":"m","level":"info"}` {
 		t.Errorf("ordre des clés : %s", got[2].body)
+	}
+}
+
+// decodeHeader relit un titre comme ntfy le fait (RFC 2047).
+func decodeHeader(t *testing.T, s string) string {
+	t.Helper()
+	got, err := new(mime.WordDecoder).DecodeHeader(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// Un titre plein d'accents, coupé en plusieurs mots encodés, se relit à l'identique et ne casse pas l'en-tête.
+func TestNtfyTitleKeepsItsAccents(t *testing.T) {
+	title := "dockbump : 1 échec · 2 versions disponibles · 1 mise à jour, " + strings.Repeat("déjà prévue · ", 12) + "🚨"
+	var got []sent
+	(&Notifier{URLFile: writeURLFile(t, "https://x.test/t"), Format: FormatNtfy, Log: func(string) {}, Post: recorder(&got)}).Send(title, "m", "info")
+	raw := got[0].headers["Title"]
+	if decodeHeader(t, raw) != title || strings.ContainsAny(raw, "\r\n") {
+		t.Errorf("titre : %q", raw)
+	}
+	for _, r := range raw {
+		if r > 126 {
+			t.Fatalf("en-tête non ASCII : %q", raw)
+		}
+	}
+}
+
+// Une section dont aucun élément ne tient n'a pas de titre : un titre seul fait croire qu'il manque quelque chose.
+func TestReportNeverShowsAnEmptySection(t *testing.T) {
+	r := NewReport()
+	for i := range 40 {
+		r.Add("secu", fmt.Sprintf("alerte %d %s", i, strings.Repeat("x", 80)), "détail", "warn")
+	}
+	r.Add("maj", "web", "", "ok")
+	for budget := 200; budget < 4200; budget += 50 {
+		text := r.Render(true, budget)
+		if i := strings.Index(text, "Mises à jour réussies"); i >= 0 && !strings.Contains(text[i:], "• **web**") {
+			t.Fatalf("budget %d : section vide\n%s", budget, text)
+		}
+	}
+}
+
+func TestBudgetIsLargerOutsideDiscord(t *testing.T) {
+	if Budget(FormatDiscord) != ReportBudget || Budget(FormatNtfy) != LongBudget || Budget(FormatJSON) != LongBudget || LongBudget <= ReportBudget {
+		t.Errorf("budgets : %d %d %d", Budget(FormatDiscord), Budget(FormatNtfy), Budget(FormatJSON))
 	}
 }
 
@@ -318,16 +366,23 @@ func TestNotifierHTMLIsNotEscaped(t *testing.T) {
 
 const goodURL = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcDEF"
 
-func setWebhook(t *testing.T, target, format, input string, dry bool) (string, error) {
+func setWebhookP(t *testing.T, target, input string, dry bool, probe func(string) int) (string, string, error) {
 	t.Helper()
 	var logs []string
-	err := SetWebhook(target, format, dry, func() (string, error) { return strings.SplitAfter(input, "\n")[0], nil }, func(s string) { logs = append(logs, s) })
-	return strings.Join(logs, "\n"), err
+	format, err := SetWebhook(target, target+".format", dry, func() (string, error) { return strings.SplitAfter(input, "\n")[0], nil },
+		probe, func(s string) { logs = append(logs, s) })
+	return strings.Join(logs, "\n"), format, err
+}
+
+func setWebhook(t *testing.T, target, input string, dry bool) (string, error) {
+	t.Helper()
+	out, _, err := setWebhookP(t, target, input, dry, nil)
+	return out, err
 }
 
 func TestSetWebhookURLIsWrittenWith600AndNeverPrinted(t *testing.T) {
-	target := filepath.Join(t.TempDir(), "etc", "discord_webhook")
-	out, err := setWebhook(t, target, "discord", goodURL+"\n", false)
+	target := filepath.Join(t.TempDir(), "etc", "webhook")
+	out, err := setWebhook(t, target, goodURL+"\n", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,14 +390,17 @@ func TestSetWebhookURLIsWrittenWith600AndNeverPrinted(t *testing.T) {
 	if string(b) != goodURL+"\n" {
 		t.Errorf("contenu : %q", b)
 	}
+	if f, _ := os.ReadFile(target + ".format"); string(f) != "discord\n" {
+		t.Errorf("format : %q", f)
+	}
 	if info, _ := os.Stat(target); info.Mode().Perm() != 0o600 {
 		t.Errorf("droits %o", info.Mode().Perm())
 	}
-	if strings.Contains(out, "AbCdEfGh") || strings.Contains(out, "123456789012345678") || !strings.Contains(out, "notify-test") {
+	if strings.Contains(out, "AbCdEfGh") || strings.Contains(out, "123456789012345678") || !strings.Contains(out, "format détecté : discord") {
 		t.Errorf("sortie : %q", out)
 	}
 	entries, _ := os.ReadDir(filepath.Dir(target))
-	if len(entries) != 1 || entries[0].Name() != "discord_webhook" {
+	if len(entries) != 2 {
 		t.Errorf("aucun fichier temporaire : %v", entries)
 	}
 	n := &Notifier{URLFile: target, Format: FormatDiscord, Log: func(string) {}}
@@ -355,11 +413,11 @@ func TestSetWebhookURLIsWrittenWith600AndNeverPrinted(t *testing.T) {
 }
 
 func TestSetWebhookAnExistingFileIsReplacedAndItsRightsFixed(t *testing.T) {
-	target := filepath.Join(t.TempDir(), "etc", "discord_webhook")
+	target := filepath.Join(t.TempDir(), "etc", "webhook")
 	os.MkdirAll(filepath.Dir(target), 0o755)
 	os.WriteFile(target, []byte("https://discord.com/api/webhooks/1/ancienne\n"), 0o644)
 	os.Chmod(target, 0o644)
-	if _, err := setWebhook(t, target, "discord", goodURL, false); err != nil {
+	if _, err := setWebhook(t, target, goodURL, false); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(target)
@@ -371,15 +429,14 @@ func TestSetWebhookAnExistingFileIsReplacedAndItsRightsFixed(t *testing.T) {
 
 func TestSetWebhookInvalidURLsAreRefusedWithoutEchoingThem(t *testing.T) {
 	bad := []string{"", "\n", "pas une url", "http://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUv",
-		"https://evil.example/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz",
 		"https://discord.com/api/webhooks/abc/AbCdEfGhIjKlMnOpQrStUvWxYz",
 		"https://discord.com/api/webhooks/123456789012345678/court",
 		"https://discord.com.evil.example/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz",
 		"https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz espace",
-		"https://discord.com/api/webhooks/123456789012345678/" + strings.Repeat("A", 400)}
+		"https://discord.com/api/webhooks/123456789012345678/" + strings.Repeat("A", 400), "ftp://x/y"}
 	for _, u := range bad {
 		target := filepath.Join(t.TempDir(), "w")
-		out, err := setWebhook(t, target, "discord", u+"\n", false)
+		out, err := setWebhook(t, target, u+"\n", false)
 		var ce *config.Error
 		if err == nil || !errors.As(err, &ce) {
 			t.Errorf("%.40q devrait être refusé en erreur de configuration : %v", u, err)
@@ -397,15 +454,15 @@ func TestSetWebhookInvalidURLsAreRefusedWithoutEchoingThem(t *testing.T) {
 func TestSetWebhookDiscordVariantsAreAccepted(t *testing.T) {
 	for _, host := range []string{"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"} {
 		u := "https://" + host + "/api/v10/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123"
-		if _, err := setWebhook(t, filepath.Join(t.TempDir(), "w"), "discord", u, false); err != nil {
-			t.Errorf("%s : %v", host, err)
+		if _, f, err := setWebhookP(t, filepath.Join(t.TempDir(), "w"), u, false, nil); err != nil || f != "discord" {
+			t.Errorf("%s : %v %s", host, err, f)
 		}
 	}
 }
 
 func TestSetWebhookOnlyTheFirstLineIsRead(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "w")
-	if _, err := setWebhook(t, target, "discord", goodURL+"\nautre chose\n", false); err != nil {
+	if _, err := setWebhook(t, target, goodURL+"\nautre chose\n", false); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(target); string(b) != goodURL+"\n" {
@@ -413,28 +470,33 @@ func TestSetWebhookOnlyTheFirstLineIsRead(t *testing.T) {
 	}
 }
 
-func TestSetWebhookOtherFormatsAcceptAnyHTTPURL(t *testing.T) {
-	if _, err := setWebhook(t, filepath.Join(t.TempDir(), "w"), "ntfy", "https://ntfy.example/mon-sujet", false); err != nil {
-		t.Error(err)
+// Autre adresse : ntfy si le serveur répond à /v1/health, sinon JSON.
+func TestSetWebhookFormatIsDetected(t *testing.T) {
+	var probed []string
+	probe := func(u string) int {
+		probed = append(probed, u)
+		if strings.HasPrefix(u, "https://ntfy.example") {
+			return 200
+		}
+		return 404
 	}
-	if _, err := setWebhook(t, filepath.Join(t.TempDir(), "w"), "json", "not a url", false); err == nil {
-		t.Error("« not a url » devrait être refusé")
+	if _, f, err := setWebhookP(t, filepath.Join(t.TempDir(), "w"), "https://ntfy.example/mon-sujet", false, probe); err != nil || f != "ntfy" {
+		t.Errorf("ntfy : %v %s", err, f)
 	}
-	if _, err := setWebhook(t, filepath.Join(t.TempDir(), "w"), "json", "ftp://x/y", false); err == nil {
-		t.Error("seul http(s) est accepté")
+	if probed[0] != "https://ntfy.example/v1/health" {
+		t.Errorf("sonde : %v", probed)
 	}
-}
-
-func TestSetWebhookATargetFileIsRequired(t *testing.T) {
-	_, err := setWebhook(t, "", "discord", goodURL, false)
-	if err == nil || !strings.Contains(err.Error(), "notify_url_file") {
-		t.Errorf("%v", err)
+	if _, f, err := setWebhookP(t, filepath.Join(t.TempDir(), "w"), "http://127.0.0.1:9/hook", false, probe); err != nil || f != "json" {
+		t.Errorf("json : %v %s", err, f)
+	}
+	if _, f, _ := setWebhookP(t, filepath.Join(t.TempDir(), "w"), goodURL, false, func(string) int { t.Error("Discord : aucune sonde"); return 0 }); f != "discord" {
+		t.Error(f)
 	}
 }
 
 func TestSetWebhookDryRunWritesNothing(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "etc", "w")
-	out, err := setWebhook(t, target, "discord", goodURL, true)
+	out, err := setWebhook(t, target, goodURL, true)
 	if err != nil {
 		t.Fatal(err)
 	}

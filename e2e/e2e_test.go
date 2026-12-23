@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-var binDir string // contient `docker-update` et `docker` (le faux)
+var binDir string // contient `dockbump`, `docker` et `systemctl` (les faux)
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "du-e2e-")
@@ -30,7 +30,7 @@ func TestMain(m *testing.M) {
 	code := 1
 	func() {
 		defer os.RemoveAll(dir)
-		for _, b := range []struct{ out, pkg string }{{"docker-update", "../cmd/docker-update"}, {"docker", "../testdata/fakedocker"}} {
+		for _, b := range []struct{ out, pkg string }{{"dockbump", "../cmd/dockbump"}, {"docker", "../testdata/fakedocker"}, {"systemctl", "../testdata/fakedocker"}} {
 			cmd := exec.Command("go", "build", "-o", filepath.Join(dir, b.out), b.pkg)
 			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -54,6 +54,7 @@ type container struct {
 	ID      string `json:"id"`
 	ImageID string `json:"image_id"`
 	Status  string `json:"status"`
+	Name    string `json:"name,omitempty"`
 }
 
 type world struct {
@@ -63,6 +64,8 @@ type world struct {
 	By             map[string]string            `json:"by"`
 	Containers     map[string]*container        `json:"containers"`
 	Compose        map[string]map[string]string `json:"compose"`
+	Files          map[string][]string          `json:"files,omitempty"`
+	LabelFiles     map[string][]string          `json:"label_files,omitempty"`
 	FailUp         []string                     `json:"fail_up"`
 	Labels         map[string]map[string]string `json:"labels"`
 	DigestVersions map[string]string            `json:"digest_versions"`
@@ -70,26 +73,36 @@ type world struct {
 	Removed        []string                     `json:"removed,omitempty"`
 }
 
+// rig : une pile « traefik » (dossier <tmp>/traefik, un service traefik) ; les dossiers de l'outil sont donnés comme
+// systemd les donne ($CONFIGURATION_DIRECTORY, $STATE_DIRECTORY).
 type rig struct {
 	t         *testing.T
 	tmp, dir  string
 	shimState string
+	cfgDir    string
 	state     string
 	cfg       string
+	api       string // API GitHub de remplacement ("" : port fermé)
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	tmp := t.TempDir()
 	r := &rig{t: t, tmp: tmp, dir: filepath.Join(tmp, "traefik"), shimState: filepath.Join(tmp, "world.json"),
-		state: filepath.Join(tmp, "state.json"), cfg: filepath.Join(tmp, "updates.toml")}
-	if err := os.Mkdir(r.dir, 0o755); err != nil {
-		t.Fatal(err)
+		cfgDir: filepath.Join(tmp, "etc"), state: filepath.Join(tmp, "var", "state.json")}
+	r.cfg = filepath.Join(r.cfgDir, "config.toml")
+	for _, d := range []string{r.dir, r.cfgDir, filepath.Join(tmp, "var"), filepath.Join(tmp, "run")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r.writeWorld(2, nil, "", "")
 	r.writeCfg("0", "")
 	return r
 }
+
+// name : nom du service suivi (pile/service).
+const name = "traefik/traefik"
 
 func (r *rig) writeFile(path, content string) {
 	r.t.Helper()
@@ -98,19 +111,9 @@ func (r *rig) writeFile(path, content string) {
 	}
 }
 
+// writeCfg : le fichier de choix (la pile traefik en auto, avec ce délai, plus extra).
 func (r *rig) writeCfg(cooldown, extra string) {
-	r.writeFile(r.cfg, fmt.Sprintf(`[settings]
-state_file = %q
-lock_file = %q
-settle_seconds = 0
-[[service]]
-name = "traefik"
-compose_dir = %q
-service = "traefik"
-mode = "auto"
-cooldown = %q
-%s
-`, r.state, r.tmp+"/lock", r.dir, cooldown, extra))
+	r.writeFile(r.cfg, fmt.Sprintf("[traefik]\nmode = \"auto\"\ndelai = %q\n%s\n", cooldown, extra))
 }
 
 // writeWorld remet le monde dans l'état de départ : traefik tourne sur id-old, le registre est à la révision `remote`.
@@ -162,8 +165,16 @@ func (r *rig) du(args ...string) (int, string) { return r.duIn("", args...) }
 
 func (r *rig) duIn(stdin string, args ...string) (int, string) {
 	r.t.Helper()
-	cmd := exec.Command(filepath.Join(binDir, "docker-update"), append([]string{"--config", r.cfg, "--allow-untrusted-config"}, args...)...)
-	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"), "SHIM_STATE="+r.shimState)
+	cmd := exec.Command(filepath.Join(binDir, "dockbump"), append([]string{"--allow-untrusted-config"}, args...)...)
+	api := r.api
+	if api == "" {
+		api = "http://127.0.0.1:1"
+	}
+	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"), "SHIM_STATE="+r.shimState,
+		"CONFIGURATION_DIRECTORY="+r.cfgDir, "STATE_DIRECTORY="+filepath.Join(r.tmp, "var"),
+		"DOCKER_CONFIG="+filepath.Join(r.tmp, "var", "docker"), "DOCKBUMP_SETTLE_SECONDS=0", "DOCKBUMP_VERIFY_SECONDS=0",
+		// jamais de vrai registre, de Docker Hub ni de GitHub : port fermé de la machine, ou serveur local du test
+		"DOCKBUMP_REGISTRY_URL=http://127.0.0.1:1", "DOCKBUMP_HUB_API=http://127.0.0.1:1", "DOCKBUMP_GITHUB_API="+api)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -252,7 +263,7 @@ func TestFullLife(t *testing.T) {
 	}
 
 	r.writeCfg("1d", "")
-	mustContain(t, r.ok("check"), "différée") // observe seulement
+	mustContain(t, r.ok("check"), "nouvelle version : "+name, "(délai 1 j)", "(observation : rien n'est installé)") // observe seulement
 	r.wantImage("id-old", "check")
 	if _, ok := readState(t, r.state)["images"].(map[string]any)["traefik:v3.6"]; !ok {
 		t.Fatal("check n'a pas mémorisé l'image")
@@ -265,8 +276,9 @@ func TestFullLife(t *testing.T) {
 	r.wantImage("id-old", "now sans --yes")
 	mustContain(t, out, "--yes")
 
-	r.ok("now", "traefik", "--yes") // voie rapide
+	out = r.ok("now", "traefik", "--yes") // voie rapide
 	r.wantImage(idOf(2), "now --yes")
+	mustContain(t, out, "vérifié (en marche (l'image n'expose aucun port TCP))")
 	if got := r.pulls(); len(got) != 1 || !slices.Equal(got[0], []string{"pull", "traefik@" + dig(2)}) {
 		t.Fatalf("pulls = %v", got)
 	}
@@ -282,7 +294,7 @@ func TestOldImageIsRemovedAfterASuccessfulUpdateOnly(t *testing.T) {
 	if got := r.world().Removed; !slices.Equal(got, []string{"id-old"}) {
 		t.Fatalf("supprimées = %v", got)
 	}
-	mustContain(t, out, "nettoyage : image précédente")
+	mustContain(t, out, "fait : "+name, "image précédente supprimée")
 	r.writeWorld(3, []string{idOf(3)}, "", "")
 	if code, _ := r.du("run"); code != 1 {
 		t.Fatalf("code = %d", code)
@@ -294,7 +306,7 @@ func TestOldImageIsRemovedAfterASuccessfulUpdateOnly(t *testing.T) {
 
 func TestCleanupCanBeTurnedOff(t *testing.T) {
 	r := newRig(t)
-	r.writeCfg("0", "cleanup = false")
+	r.writeCfg("0", "garder_ancienne_image = true")
 	r.ok("run")
 	r.wantImage(idOf(2), "mise à jour")
 	if got := r.world().Removed; len(got) != 0 {
@@ -304,15 +316,15 @@ func TestCleanupCanBeTurnedOff(t *testing.T) {
 
 func TestCheckAndRunAcceptNames(t *testing.T) {
 	r := newRig(t)
-	mustContain(t, r.ok("check", "traefik"), "scan limité à : traefik")
+	mustContain(t, r.ok("check", name), "limité à "+name)
 	code, out := r.du("check", "inconnu")
 	if code != 1 {
 		t.Fatalf("code = %d", code)
 	}
 	mustContain(t, out, "inconnu : inconnu")
 	r.wantImage("id-old", "check n'applique rien")
-	r.ok("run", "traefik")
-	r.wantImage(idOf(2), "run NOM")
+	r.ok("run", "traefik") // le nom de la pile vaut pour tous ses services
+	r.wantImage(idOf(2), "run PILE")
 }
 
 func TestStoppedContainerIsLeftAlone(t *testing.T) {
@@ -320,7 +332,7 @@ func TestStoppedContainerIsLeftAlone(t *testing.T) {
 	w := r.world()
 	w.Containers[r.dir+"|traefik"].Status = "exited"
 	r.saveWorld(w)
-	for _, args := range [][]string{{"run"}, {"check"}, {"now", "traefik", "--yes"}} {
+	for _, args := range [][]string{{"run"}, {"check"}, {"now", name, "--yes"}} {
 		r.ok(args...)
 	}
 	mustContain(t, r.ok("run"), "conteneur arrêté (exited), non touché")
@@ -335,8 +347,72 @@ func TestStoppedContainerIsLeftAlone(t *testing.T) {
 	if len(touched) != 0 {
 		t.Fatalf("commandes qui modifient : %v", touched)
 	}
-	if reg := r.logWhere(func(c []string) bool { return c[0] == "buildx" }); len(reg) != 0 {
+	if reg := r.logWhere(func(c []string) bool { return len(c) > 1 && c[0] == "buildx" && c[1] == "imagetools" }); len(reg) != 0 {
 		t.Fatalf("le registre n'est même pas interrogé : %v", reg)
+	}
+}
+
+// ── Piles à plusieurs fichiers compose (notes du 14/11/2026) ──
+
+// multiFile : la pile a été lancée avec compose.yml et compose.traefik.yml, dont le container_name donne « traefik » ;
+// l'étiquette Compose du conteneur annonce les fichiers `listed` (tous, sauf étiquette trompeuse).
+func (r *rig) multiFile(listed ...string) []string {
+	r.t.Helper()
+	all := []string{filepath.Join(r.dir, "compose.yml"), filepath.Join(r.dir, "compose.traefik.yml")}
+	for _, f := range all {
+		r.writeFile(f, "services: {}\n")
+	}
+	w := r.world()
+	w.Files = map[string][]string{r.dir: all}
+	labels := make([]string, len(listed))
+	for i, f := range listed {
+		labels[i] = filepath.Join(r.dir, f)
+	}
+	w.LabelFiles = map[string][]string{r.dir: labels}
+	w.Containers[r.dir+"|traefik"].Name = "traefik"
+	r.saveWorld(w)
+	return all
+}
+
+func TestMultiFileStackGetsEveryFileOnEveryComposeCall(t *testing.T) {
+	r := newRig(t)
+	want := r.multiFile("compose.yml", "compose.traefik.yml")
+	out := r.ok("run")
+	r.wantImage(idOf(2), "mise à jour")
+	mustContain(t, out, "fait : "+name)
+	calls := r.logWhere(func(c []string) bool { return c[0] == "compose" })
+	sawUp := false
+	for _, c := range calls {
+		var got []string
+		for i, a := range c {
+			if a == "-f" && i+1 < len(c) {
+				got = append(got, c[i+1])
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("fichiers %v au lieu de %v dans %q", got, want, c)
+		}
+		sawUp = sawUp || slices.Contains(c, "up")
+	}
+	if !sawUp {
+		t.Fatalf("aucun up parmi %v", calls)
+	}
+	if n := r.world().Containers[r.dir+"|traefik"].Name; n != "traefik" {
+		t.Fatalf("nom après up = %s", n)
+	}
+}
+
+func TestContainerRenamedByUpIsAFailureNotASuccess(t *testing.T) {
+	r := newRig(t)
+	r.multiFile("compose.yml") // l'étiquette oublie l'override : le conteneur est recréé sous un autre nom
+	code, out := r.du("run")
+	if code != 1 {
+		t.Fatalf("code = %d\n%s", code, out)
+	}
+	mustContain(t, out, "s'appelle maintenant traefik-traefik-1 (avant : traefik)", "aucun retour arrière")
+	mustNotContain(t, out, "mise à jour réussie")
+	if got := r.world().Removed; len(got) != 0 {
+		t.Fatalf("l'image précédente doit rester : supprimées = %v", got)
 	}
 }
 
@@ -347,7 +423,7 @@ func TestFailureAlertsWithoutRollbackAndExitsWith1(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("code = %d\n%s", code, out)
 	}
-	mustContain(t, out, "Aucun retour arrière automatique")
+	mustContain(t, out, "aucun retour arrière automatique")
 	ups := r.logWhere(func(c []string) bool { return c[0] == "compose" && slices.Contains(c, "up") })
 	if len(ups) != 1 {
 		t.Fatalf("un seul `up` : pas de second pour revenir en arrière, obtenu %d", len(ups))
@@ -362,12 +438,12 @@ func TestFailureAlertsWithoutRollbackAndExitsWith1(t *testing.T) {
 	}
 }
 
-func TestHoldThenStatus(t *testing.T) {
+func TestHoldThenList(t *testing.T) {
 	r := newRig(t)
 	r.ok("hold", "traefik")
 	mustContain(t, r.ok("run"), "en pause")
 	r.wantImage("id-old", "pause")
-	mustContain(t, r.ok("status"), "traefik")
+	mustContain(t, r.ok("list"), "traefik : auto", "EN PAUSE")
 	r.ok("unhold", "traefik")
 	r.ok("run")
 	r.wantImage(idOf(2), "après unhold")
@@ -457,20 +533,8 @@ func advisoryServer(t *testing.T) *server {
 }
 
 func (r *rig) cfgAdvisories(api string) {
-	r.writeFile(r.cfg, fmt.Sprintf(`[settings]
-state_file = %q
-lock_file = %q
-settle_seconds = 0
-github_api = %q
-[[service]]
-name = "traefik"
-compose_dir = %q
-service = "traefik"
-mode = "auto"
-cooldown = "3d"
-advisories = ["acme/proxy"]
-security_cooldown = "0"
-`, r.state, r.tmp+"/lock", api, r.dir))
+	r.api = api
+	r.writeCfg("3d", "depot = \"acme/proxy\"\nnotes = false\ndelai_securite = \"0\"")
 }
 
 func TestAdvisoryConfirmedFixIsAppliedDespiteTheLongCooldown(t *testing.T) {
@@ -478,7 +542,7 @@ func TestAdvisoryConfirmedFixIsAppliedDespiteTheLongCooldown(t *testing.T) {
 	srv := advisoryServer(t)
 	r.writeWorld(2, nil, "3.6.2", "3.6.3")
 	r.cfgAdvisories(srv.URL)
-	mustContain(t, r.ok("run"), "CORRECTIF DE SÉCURITÉ")
+	mustContain(t, r.ok("run"), "corrigé dans 3.6.3 (en cours : 3.6.2) : délai ramené", "fait : "+name, "correctif de sécurité appliqué")
 	r.wantImage(idOf(2), "appliqué alors que le délai normal est de 3 jours")
 	if got := srv.Gets(); !slices.Equal(got, []string{"/repos/acme/proxy/security-advisories?per_page=50"}) {
 		t.Fatalf("requêtes = %v", got)
@@ -490,7 +554,7 @@ func TestAdvisoryCandidateStillVulnerableWaitsTheNormalDelay(t *testing.T) {
 	srv := advisoryServer(t)
 	r.writeWorld(2, nil, "3.6.2", "3.6.2")
 	r.cfgAdvisories(srv.URL)
-	mustContain(t, r.ok("run"), "pas de correctif dans la nouvelle image")
+	mustContain(t, r.ok("run"), "la nouvelle image (3.6.2) n'est pas corrigée : délai normal")
 	r.wantImage("id-old", "candidate encore touchée")
 }
 
@@ -503,7 +567,7 @@ func TestAdvisoryCheckDoesNotPullEvenWithAnAdvisory(t *testing.T) {
 	if got := r.pulls(); len(got) != 0 {
 		t.Fatalf("pulls = %v", got)
 	}
-	mustContain(t, out, "prochain passage")
+	mustContain(t, out, "la nouvelle image sera évaluée par run")
 }
 
 func TestAdvisoryUnreachableAPIIsNotFatal(t *testing.T) {
@@ -521,24 +585,20 @@ func rel(tag, body string, pre bool) map[string]any {
 }
 
 func (r *rig) cfgReleases(api, cooldown, extra string) {
-	hook := filepath.Join(r.tmp, "webhook")
-	r.writeFile(hook, api+"/hook/SECRET-TOKEN\n")
-	r.writeFile(r.cfg, fmt.Sprintf(`[settings]
-state_file = %q
-lock_file = %q
-settle_seconds = 0
-github_api = %q
-notify_url_file = %q
-[[service]]
-name = "traefik"
-compose_dir = %q
-service = "traefik"
-mode = "auto"
-cooldown = %q
-release_notes = true
-release_notes_repos = ["acme/proxy"]
-%s
-`, r.state, r.tmp+"/lock", api, hook, r.dir, cooldown, extra))
+	r.api = api
+	r.writeFile(filepath.Join(r.cfgDir, "webhook"), api+"/hook/SECRET-TOKEN\n")
+	r.writeCfg(cooldown, "depot = \"acme/proxy\"\n"+extra)
+}
+
+// releaseGets : requêtes de notes de release (`depot` sert aussi aux avis de sécurité, lus à côté).
+func releaseGets(s *server) []string {
+	var out []string
+	for _, g := range s.Gets() {
+		if strings.Contains(g, "/releases") {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func content(t *testing.T, p map[string]any) string {
@@ -560,7 +620,7 @@ func TestReleaseAlertIsSentOnceAndNothingIsApplied(t *testing.T) {
 	r.writeWorld(2, nil, "3.6.2", "3.6.3")
 	r.cfgReleases(srv.URL, "3d", "")
 	out := r.ok("run")
-	if got := srv.Gets(); !slices.Equal(got, []string{"/repos/acme/proxy/releases?per_page=30"}) {
+	if got := releaseGets(srv); !slices.Equal(got, []string{"/repos/acme/proxy/releases?per_page=30"}) {
 		t.Fatalf("requêtes = %v", got)
 	}
 	posts := srv.Posts()
@@ -583,7 +643,7 @@ func TestReleaseAlertIsSentOnceAndNothingIsApplied(t *testing.T) {
 		t.Fatalf("%d messages après le second passage", n)
 	}
 	st := readState(t, r.state)
-	if _, ok := st["alerts"].(map[string]any)["release:traefik:v3.6.3"]; !ok {
+	if _, ok := st["alerts"].(map[string]any)["release:"+name+":v3.6.3"]; !ok {
 		t.Fatalf("alertes = %v", st["alerts"])
 	}
 	if n := len(st["releases"].(map[string]any)["acme/proxy"].(map[string]any)["items"].([]any)); n != 3 {
@@ -596,7 +656,7 @@ func TestReleaseCheckReportsButSendsNothing(t *testing.T) {
 	srv := serve(t, "/releases", []any{rel("v3.6.3", "Fixes CVE-2026-12345", false)}, 200)
 	r.writeWorld(2, nil, "3.6.2", "")
 	r.cfgReleases(srv.URL, "3d", "")
-	mustContain(t, r.ok("check"), "notes de release traefik: version détectée 3.6.2", "ALERTE notes de release")
+	mustContain(t, r.ok("check"), "à lire : "+name+" 3.6.3 corrige des failles (en cours : 3.6.2)", "CVE-2026-12345")
 	if n := len(srv.Posts()); n != 0 {
 		t.Fatalf("%d messages", n)
 	}
@@ -634,20 +694,18 @@ func TestReleaseUnreadableVersionGivesOneAlertAndNoRequest(t *testing.T) {
 		t.Fatalf("%d messages, attendu 1", len(posts))
 	}
 	mustContain(t, content(t, posts[0]), "Impossible de comparer")
-	if got := srv.Gets(); len(got) != 0 {
+	if got := releaseGets(srv); len(got) != 0 {
 		t.Fatalf("requêtes = %v", got)
 	}
 }
 
-func TestReleaseValidateRefusesUnknownAndIncompleteKeys(t *testing.T) {
+func TestReleaseValidateRefusesUnknownKeys(t *testing.T) {
 	r := newRig(t)
-	r.writeCfg("0", "release_notes = true") // aucun dépôt à lire
-	code, out := r.du("validate")
-	if code != 2 {
+	r.writeCfg("0", "notes = true") // aucun dépôt écrit : accepté, il est détecté à chaque passage
+	if code, out := r.du("validate"); code != 0 {
 		t.Fatalf("code = %d\n%s", code, out)
 	}
-	mustContain(t, out, "release_notes")
-	r.writeCfg("0", "release_note = true") // faute de frappe
+	r.writeCfg("0", "note = true") // faute de frappe
 	if code, _ := r.du("validate"); code != 2 {
 		t.Fatalf("code = %d", code)
 	}
@@ -675,14 +733,18 @@ func TestOneReportUpdateAndReleaseAlertArriveInASinglePost(t *testing.T) {
 
 func TestSetWebhookThroughStdin(t *testing.T) {
 	r := newRig(t)
-	const url = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
-	target := filepath.Join(r.tmp, "conf", "discord_webhook")
-	r.writeCfg("0", "")
-	b, _ := os.ReadFile(r.cfg)
-	r.writeFile(r.cfg, strings.Replace(string(b), "settle_seconds = 0", fmt.Sprintf("settle_seconds = 0\nnotify_url_file = %q", target), 1))
+	srv := serve(t, "/nothing", nil, 200)
+	url := srv.URL + "/hook/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+	target := filepath.Join(r.cfgDir, "webhook")
 	code, out := r.duIn(url+"\n", "set-webhook")
 	if code != 0 {
 		t.Fatalf("code = %d\n%s", code, out)
+	}
+	if posts := srv.Posts(); len(posts) != 1 || posts[0]["title"] != "dockbump : test" {
+		t.Fatalf("message de test (format json détecté) : %v", posts)
+	}
+	if f, _ := os.ReadFile(filepath.Join(r.cfgDir, "webhook.format")); strings.TrimSpace(string(f)) != "json" {
+		t.Fatalf("format = %q", f)
 	}
 	got, err := os.ReadFile(target)
 	if err != nil || string(got) != url+"\n" {
@@ -695,4 +757,111 @@ func TestSetWebhookThroughStdin(t *testing.T) {
 	if log := r.world().Log; len(log) != 0 {
 		t.Fatalf("aucune commande docker lancée, obtenu %v", log)
 	}
+}
+
+// ── Piles détectées ──
+
+// addService ajoute à la pile un service qui tourne (image à jour sur le registre).
+func (r *rig) addService(svc string) {
+	r.t.Helper()
+	w := r.world()
+	w.Compose[r.dir][svc] = "acme/" + svc + ":1"
+	w.Registry["acme/"+svc+":1"] = man(7)
+	w.Images[idOf(7)] = []string{"acme/" + svc + "@" + dig(7)}
+	w.Tags["acme/"+svc+":1"] = idOf(7)
+	w.Containers[r.dir+"|"+svc] = &container{ID: "cid-" + svc, ImageID: idOf(7), Status: "running"}
+	r.saveWorld(w)
+}
+
+func TestANewServiceInAFollowedStackIsFollowedAndAnnouncedOnce(t *testing.T) {
+	r := newRig(t)
+	srv := serve(t, "/nothing", nil, 200)
+	r.api = srv.URL
+	r.writeFile(filepath.Join(r.cfgDir, "webhook"), srv.URL+"/hook/SECRET-TOKEN\n")
+	r.ok("check") // première observation de la pile : rien d'annoncé
+	if n := len(srv.Posts()); n != 0 {
+		t.Fatalf("première observation : %d message(s)", n)
+	}
+	r.addService("whoami")
+	mustContain(t, r.ok("list"), "whoami : auto")
+	r.ok("check") // observation : rien n'est envoyé, et l'annonce n'est pas perdue pour autant
+	if n := len(srv.Posts()); n != 0 {
+		t.Fatalf("check n'envoie rien : %d message(s)", n)
+	}
+	r.ok("run")
+	posts := srv.Posts()
+	if len(posts) != 1 {
+		t.Fatalf("%d message(s), attendu 1", len(posts))
+	}
+	mustContain(t, fmt.Sprint(posts[0]), "Nouveau service suivi : traefik/whoami", `ignorer = ["whoami"] dans [traefik]`)
+	r.ok("run")
+	if n := len(srv.Posts()); n != 1 {
+		t.Fatalf("annoncé une seule fois, obtenu %d messages", n)
+	}
+	// ignoré : plus suivi, et dit comme tel
+	r.writeCfg("0", `ignorer = ["whoami"]`)
+	mustContain(t, r.ok("list"), "whoami : non suivi — listé dans « ignorer »")
+}
+
+func TestAStackThatDisappearedIsReportedNotSilentlyDropped(t *testing.T) {
+	r := newRig(t)
+	r.ok("check") // l'emplacement de la pile est retenu
+	w := r.world()
+	delete(w.Containers, r.dir+"|traefik")
+	r.saveWorld(w)
+	code, out := r.du("run")
+	if code != 1 {
+		t.Fatalf("code = %d\n%s", code, out)
+	}
+	mustContain(t, out, "pile suivie introuvable", "dernier emplacement connu : "+r.dir, "docker compose -p traefik --project-directory "+r.dir+" up -d")
+	if st := readState(t, r.state); st["stacks"].(map[string]any)["traefik"] == nil {
+		t.Fatal("la pile reste connue dans l'état")
+	}
+}
+
+func TestAddFollowsAnotherDetectedStack(t *testing.T) {
+	r := newRig(t)
+	other := filepath.Join(r.tmp, "whoami")
+	w := r.world()
+	w.Compose[other] = map[string]string{"web": "traefik/whoami:1"}
+	w.Containers[other+"|web"] = &container{ID: "cid-w", ImageID: "id-old", Status: "running"}
+	r.saveWorld(w)
+	mustContain(t, r.ok("list", "--all"), "piles non suivies : whoami (1 service(s))")
+	code, out := r.du("add", "nulle", "--yes")
+	if code != 1 {
+		t.Fatalf("code = %d", code)
+	}
+	mustContain(t, out, "aucun projet Compose « nulle »")
+	r.ok("add", "whoami", "--yes")
+	b, _ := os.ReadFile(r.cfg)
+	if !strings.HasSuffix(string(b), "\n[whoami]\n") {
+		t.Fatalf("fichier :\n%s", b)
+	}
+	mustContain(t, r.ok("list"), "whoami — "+other, "web : prévenir")
+}
+
+// ── Instantané de la page ──
+
+func TestPageSnapshotIsWrittenByAFullCheckOrRunOnly(t *testing.T) {
+	r := newRig(t)
+	pageFile := filepath.Join(r.tmp, "var", "page", "page.json")
+	r.ok("--dry-run", "check")
+	if exists(pageFile) {
+		t.Fatal("la simulation a écrit l'instantané")
+	}
+	r.ok("check")
+	b, err := os.ReadFile(pageFile)
+	if err != nil {
+		t.Fatalf("check n'a pas écrit l'instantané : %v", err)
+	}
+	mustContain(t, string(b), `"schema": 2`, `"cmd": "check"`, `"name": "traefik",`)
+	mustContain(t, string(b), `"timer": {`, `"active": "active"`, `"next": 1893456000`) // lu par l'outil, avec le faux systemctl
+	mustNotContain(t, string(b), "hunter2", "discord", "webhook")
+	st, _ := os.Stat(filepath.Join(r.tmp, "var", "page"))
+	if st.Mode().Perm() != 0o755 {
+		t.Fatalf("dossier de la page en %v", st.Mode().Perm())
+	}
+	r.ok("run")
+	b, _ = os.ReadFile(pageFile)
+	mustContain(t, string(b), `"cmd": "run"`, `"Mise à jour faite"`, `sudo dockbump revert traefik/traefik`) // la mise à jour faite par ce passage
 }

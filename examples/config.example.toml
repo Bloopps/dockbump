@@ -1,0 +1,33 @@
+# dockbump : ce fichier ne contient que des CHOIX. Tout le reste est détecté à chaque passage : dossiers et
+# fichiers compose (étiquettes Docker), services de chaque pile, ordre de mise à jour, groupes (même image), dépôts
+# GitHub, versions, configuration Traefik. « dockbump init » écrit ce fichier à partir des piles détectées ;
+# « dockbump add PILE », « delete PILE » et « edit » le modifient (aperçu, confirmation, sauvegarde).
+#
+# Emplacement : $CONFIGURATION_DIRECTORY/config.toml (systemd), sinon /etc/dockbump/config.toml.
+# Aucune pile n'est en « auto » dans cet exemple : passer en « auto » est un choix explicite.
+
+# Réglages communs (facultatifs ; valeurs par défaut : delai 3d, toute heure, ancienne image supprimée, notes lues).
+delai   = "3d"
+fenetre = "02:00-05:00"
+
+# Nouvelles versions de dockbump lui-même : "notify" prévient (par défaut), "auto" installe seul les corrections, "manual" ne regarde pas.
+maj_dockbump = "notify"
+
+# Une table par pile suivie (nom du projet Compose). Tous ses services sont suivis, y compris ceux ajoutés plus tard
+# (annoncés une fois). Les bases de données, Watchtower et les proxys du socket Docker sont écartés d'office.
+[traefik]
+
+[boutique]
+delai = "1d"
+garder_ancienne_image = true   # base migrée par l'application : l'image précédente reste pour revenir à la main
+ignorer = ["sauvegarde"]       # service de la pile à ne pas suivre
+
+# Une table [pile.service] règle un seul service. Les services d'un même groupe (même image) gardent les mêmes
+# mode, delai, fenetre, depot, garder_ancienne_image et réglages de sécurité : les écrire dans [pile].
+[boutique.web]
+verifier_url   = "https://boutique.example/health"   # test d'une URL après mise à jour
+codes_attendus = [200]
+
+[pocket-id]
+depot = "pocket-id/pocket-id"   # seulement si la détection ne trouve pas le dépôt (validate le dit)
+notes_ignorer = ["^chore"]      # lignes des notes de release à ne pas signaler

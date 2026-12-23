@@ -5,32 +5,46 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/github"
-	"github.com/Bloopps/docker-update/internal/notify"
-	"github.com/Bloopps/docker-update/internal/selfupdate"
-	"github.com/Bloopps/docker-update/internal/state"
-	"github.com/Bloopps/docker-update/internal/updater"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/github"
+	"github.com/Bloopps/dockbump/internal/notify"
+	"github.com/Bloopps/dockbump/internal/page"
+	"github.com/Bloopps/dockbump/internal/paths"
+	"github.com/Bloopps/dockbump/internal/registry"
+	"github.com/Bloopps/dockbump/internal/selfupdate"
+	"github.com/Bloopps/dockbump/internal/smoke"
+	"github.com/Bloopps/dockbump/internal/stacks"
+	"github.com/Bloopps/dockbump/internal/state"
+	"github.com/Bloopps/dockbump/internal/updater"
 )
 
 // Engine est ce que la ligne de commande demande au cœur (l'Updater, ou un double dans les tests).
 type Engine interface {
 	Cycle(apply bool, names []string, notify bool) (int, error)
 	NowCmd(names []string, yes bool) (int, error)
+	// RevertCmd remet la version d'avant la dernière mise à jour ; ask pose la question de confirmation (nil : --yes).
+	RevertCmd(names []string, ask func(question string) bool) (int, error)
+	// RevertPluginCmd remet la version d'avant la dernière installation automatique d'un plugin Traefik.
+	RevertPluginCmd(service, plugin string, ask func(question string) bool) (int, error)
 	Hold(names []string, on bool) (int, error)
-	Status()
+	// IgnoreIssue écarte (on) ou remet une issue d'un dépôt de plugin Traefik (« propriétaire/dépôt#N »).
+	IgnoreIssue(ref string, on bool) (int, error)
+	// View : ce que le dernier passage (Cycle) a trouvé, pour l'affichage ; nil s'il n'y en a pas.
+	View() *updater.View
 }
 
 // Env regroupe ce qui touche au monde extérieur : les tests le remplacent.
@@ -40,16 +54,34 @@ type Env struct {
 	Stderr io.Writer
 	// Version est la version affichée par `version`.
 	Version string
+	// LoadChoices lit le fichier de choix (défaut : config.LoadChoices).
+	LoadChoices func(path string) (*config.Choices, error)
 	// CheckTrusted vérifie le fichier de configuration (défaut : config.CheckTrustedFile).
 	CheckTrusted func(path string) error
 	// IsTerminal dit si l'entrée standard est un terminal (défaut : ioctl TCGETS).
 	IsTerminal func(io.Reader) bool
+	// PickStacks fait choisir les piles dans une liste à cocher (défaut : au terminal si l'entrée et la sortie en sont
+	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte.
+	PickStacks func(p palette, l *pickList) error
+	// PickDelay fait choisir le délai commun avant la liste (défaut : au terminal, comme PickStacks ; nil : 3 jours).
+	PickDelay func(p palette, def string) (string, error)
+	// EditMenu fait vivre le menu de `edit` jusqu'à l'enregistrement (nil) ou l'abandon (errQuit). Défaut : au terminal,
+	// comme PickStacks ; nil hors terminal : edit ouvre le fichier dans l'éditeur.
+	EditMenu func(p palette, m *menu) error
+	// DropTypeAhead oublie ce qui a été tapé au terminal avant une question ; vrai s'il l'a fait (défaut : tcflush si
+	// l'entrée standard est un terminal, rien sinon).
+	DropTypeAhead func() bool
 	// ReadHidden lit une ligne sans l'afficher (défaut : terminal sans écho).
 	ReadHidden func(prompt string) (string, error)
-	// NewRunner construit l'exécuteur de commandes de `init` (défaut : dockerx.Exec ; lecture seule pour la découverte).
+	// NewRunner construit l'exécuteur de commandes (défaut : dockerx.Exec).
 	NewRunner func(dry bool, log func(string)) dockerx.Runner
-	// Defaults : réglages écrits par `init` dans [settings] (défaut : chemins de l'unité systemd fournie).
-	Defaults func() config.Settings
+	// Detect relève les piles Compose (défaut : stacks.Detect) ; Traefik lit un conteneur Traefik (défaut : stacks.Traefik).
+	Detect  func(run dockerx.Runner, only map[string]bool) ([]*stacks.Stack, error)
+	Traefik func(run dockerx.Runner, containerID string) stacks.TraefikInfo
+	// RegistryTool choisit l'outil de lecture des manifestes distants (défaut : buildx s'il répond, sinon regctl).
+	RegistryTool func(run dockerx.Runner) string
+	// Probe : code HTTP d'une adresse (détection du format du webhook ; défaut : smoke.Default).
+	Probe func(url string) int
 	// Euid, UnitDir, Binary, Getenv, Dial : ce que les contrôles d'installation lisent (remplacés dans les tests).
 	Euid    func() int
 	UnitDir string
@@ -58,9 +90,7 @@ type Env struct {
 	InstallBin string
 	Getenv     func(string) string
 	Dial       func(addr string) error
-	// Load relit la configuration écrite par add / delete (défaut : config.Load).
-	Load func(path string) (*config.Config, error)
-	// Edit ouvre un fichier dans l'éditeur de l'utilisateur pour `edit` (défaut : $VISUAL, $EDITOR, vi).
+	// Edit ouvre un fichier dans l'éditeur de l'utilisateur pour `edit` (défaut : $VISUAL, $EDITOR, nano).
 	Edit func(path string) error
 	// GHGet lit l'API GitHub pour `validate --online` (défaut : github.Get).
 	GHGet github.GetFunc
@@ -68,12 +98,14 @@ type Env struct {
 	Now func() time.Time
 	// UpdateDeps donne ce que `update` utilise (défaut : releases GitHub réelles, binaire en cours).
 	UpdateDeps func() selfupdate.Deps
+	// PageContext arrête `page` à son annulation (défaut : SIGINT ou SIGTERM).
+	PageContext context.Context
 	// Tag est l'étiquette de release compilée dans le binaire (« v1.2.3 », ou « dev »).
 	Tag string
-	// NewEngine construit le cœur (défaut : updater.New).
+	// NewEngine construit le cœur (défaut : updater.New, avec le client de registre).
+	NewEngine func(d updater.Deps) Engine
 	in        *bufio.Reader
 	inSrc     io.Reader
-	NewEngine func(cfg *config.Config, run dockerx.Runner, n *notify.Notifier, st *state.State, log func(string), noSave bool) Engine
 }
 
 // reader renvoie le lecteur partagé de l'entrée standard : plusieurs invites se suivent sur le même tube sans rien perdre.
@@ -101,11 +133,53 @@ func (e *Env) fill() {
 	if e.Stderr == nil {
 		e.Stderr = io.Discard
 	}
+	if e.LoadChoices == nil {
+		e.LoadChoices = config.LoadChoices
+	}
 	if e.CheckTrusted == nil {
 		e.CheckTrusted = config.CheckTrustedFile
 	}
 	if e.IsTerminal == nil {
 		e.IsTerminal = isTerminal
+	}
+	if e.PickStacks == nil {
+		in, okIn := e.Stdin.(*os.File)
+		out, okOut := e.Stdout.(*os.File)
+		if okIn && okOut && e.IsTerminal(in) && e.IsTerminal(out) {
+			e.PickStacks = func(p palette, l *pickList) error {
+				flushInput(in)
+				_, _ = e.reader().Discard(e.reader().Buffered())
+				return runChecklist(in, out, p, l)
+			}
+			if e.PickDelay == nil {
+				e.PickDelay = func(p palette, def string) (string, error) {
+					flushInput(in)
+					_, _ = e.reader().Discard(e.reader().Buffered())
+					d := newDelayPick(def)
+					if err := runDelayPick(in, out, p, d); err != nil {
+						return "", err
+					}
+					return d.value(), nil
+				}
+			}
+		}
+	}
+	if e.EditMenu == nil {
+		in, okIn := e.Stdin.(*os.File)
+		out, okOut := e.Stdout.(*os.File)
+		if okIn && okOut && e.IsTerminal(in) && e.IsTerminal(out) {
+			e.EditMenu = func(p palette, m *menu) error {
+				flushInput(in)
+				_, _ = e.reader().Discard(e.reader().Buffered())
+				return runScreen(in, out, func(w int) []string { m.height = termHeight(in); return m.lines(p, w) }, m.key)
+			}
+		}
+	}
+	if e.DropTypeAhead == nil {
+		e.DropTypeAhead = func() bool {
+			f, ok := e.Stdin.(*os.File)
+			return ok && e.IsTerminal(e.Stdin) && flushInput(f)
+		}
 	}
 	if e.ReadHidden == nil {
 		e.ReadHidden = func(prompt string) (string, error) {
@@ -117,10 +191,22 @@ func (e *Env) fill() {
 		}
 	}
 	if e.NewRunner == nil {
-		e.NewRunner = func(dry bool, log func(string)) dockerx.Runner { return &dockerx.Exec{Dry: dry, Log: log} }
+		e.NewRunner = func(dry bool, log func(string)) dockerx.Runner {
+			// les commandes docker lisent les identifiants de registre de l'outil, comme le client de registre
+			return &dockerx.Exec{Dry: dry, Log: log, Env: []string{"DOCKER_CONFIG=" + paths.Detect(e.Getenv, "").DockerConfig}}
+		}
 	}
-	if e.Defaults == nil {
-		e.Defaults = initDefaults
+	if e.Detect == nil {
+		e.Detect = stacks.Detect
+	}
+	if e.Traefik == nil {
+		e.Traefik = func(run dockerx.Runner, id string) stacks.TraefikInfo { return stacks.Traefik(run, id, "") }
+	}
+	if e.RegistryTool == nil {
+		e.RegistryTool = registryTool
+	}
+	if e.Probe == nil {
+		e.Probe = smoke.Default
 	}
 	if e.Euid == nil {
 		e.Euid = os.Geteuid
@@ -129,7 +215,7 @@ func (e *Env) fill() {
 		e.UnitDir = "/etc/systemd/system"
 	}
 	if e.InstallBin == "" {
-		e.InstallBin = "/usr/local/sbin/docker-update"
+		e.InstallBin = "/usr/local/sbin/dockbump"
 	}
 	if e.Binary == "" {
 		e.Binary, _ = os.Executable()
@@ -146,9 +232,6 @@ func (e *Env) fill() {
 			return err
 		}
 	}
-	if e.Load == nil {
-		e.Load = config.Load
-	}
 	if e.Edit == nil {
 		e.Edit = e.runEditor
 	}
@@ -160,15 +243,30 @@ func (e *Env) fill() {
 	}
 	if e.UpdateDeps == nil {
 		e.UpdateDeps = func() selfupdate.Deps {
-			return selfupdate.Deps{Fetch: selfupdate.HTTPFetch, Repo: "Bloopps/docker-update", APIBase: "https://api.github.com",
+			return selfupdate.Deps{Fetch: selfupdate.HTTPFetch, Check: e.runsAs, Repo: selfupdate.Repo, APIBase: "https://api.github.com",
 				DownloadBase: "https://github.com", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Current: e.Tag, Target: e.Binary}
 		}
 	}
 	if e.NewEngine == nil {
-		e.NewEngine = func(cfg *config.Config, run dockerx.Runner, n *notify.Notifier, st *state.State, log func(string), noSave bool) Engine {
-			return updater.New(updater.Deps{Cfg: cfg, Run: run, Notifier: n, State: st, Log: log, NoSave: noSave})
+		e.NewEngine = func(d updater.Deps) Engine {
+			d.Registry = registry.New(registry.Options{
+				BaseURL: testEndpoint(e.Getenv("DOCKBUMP_REGISTRY_URL")),
+				HubAPI:  testEndpoint(e.Getenv("DOCKBUMP_HUB_API")),
+				Creds:   registry.DockerConfigCreds(paths.Detect(e.Getenv, "").DockerConfig),
+			})
+			return updater.New(d)
 		}
 	}
+}
+
+// testEndpoint : adresse de remplacement d'un service extérieur, réservée aux tests : acceptée seulement vers
+// 127.0.0.1 ou localhost (une variable d'environnement ne peut pas envoyer les requêtes ailleurs). "" sinon.
+func testEndpoint(v string) string {
+	u, err := url.Parse(v)
+	if v == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
+		return ""
+	}
+	return strings.TrimRight(v, "/")
 }
 
 // Main exécute une commande et renvoie le code de sortie.
@@ -177,6 +275,9 @@ func Main(args []string, env *Env) int {
 	log := func(msg string) { fmt.Fprintln(env.Stdout, msg) }
 
 	g, cmd, rest, err := parseGlobals(args)
+	if err == nil && (cmd == "help" || wantsHelp(rest)) {
+		g.help = true
+	}
 	if err == nil && !g.help && !g.version && cmd == "" {
 		err = usagef("une commande est requise")
 	}
@@ -190,7 +291,7 @@ func Main(args []string, env *Env) int {
 		sub, err = parseSub(cmd, rest)
 	}
 	if err != nil {
-		fmt.Fprintf(env.Stderr, "docker-update : %v\n(docker-update -h pour l'aide)\n", err)
+		fmt.Fprintf(env.Stderr, "dockbump : %v\n(dockbump -h pour l'aide)\n", err)
 		return 2
 	}
 	if g.help {
@@ -198,10 +299,14 @@ func Main(args []string, env *Env) int {
 		return 0
 	}
 	if g.version || cmd == "version" {
-		fmt.Fprintf(env.Stdout, "docker-update %s\n", env.Version)
+		fmt.Fprintf(env.Stdout, "dockbump %s\n", env.Version)
 		return 0
 	}
 
+	if again := needsRoot(env, g, cmd, sub); again != "" {
+		fmt.Fprintf(env.Stderr, "dockbump : droits insuffisants, à relancer avec sudo :\n    %s\n", again)
+		return 1
+	}
 	code, err := execute(g, cmd, sub, env, log)
 	var (
 		ue *usageError
@@ -212,10 +317,11 @@ func Main(args []string, env *Env) int {
 	case err == nil:
 		return code
 	case errors.As(err, &ue):
-		fmt.Fprintf(env.Stderr, "docker-update : %v\n(docker-update -h pour l'aide)\n", ue)
+		fmt.Fprintf(env.Stderr, "dockbump : %v\n(dockbump -h pour l'aide)\n", ue)
 		return 2
 	case errors.As(err, &ce):
 		log("configuration : " + ce.Msg)
+		brokenConfig(env, g, cmd, ce, log)
 		return 2
 	case errors.As(err, &se):
 		log("erreur : " + se.Msg)
@@ -227,47 +333,39 @@ func Main(args []string, env *Env) int {
 }
 
 func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (int, error) {
-	if cmd == "update" { // ne lit pas la configuration : elle peut être absente ou cassée
+	switch cmd {
+	case "update": // ne lit pas la configuration : elle peut être absente ou cassée
 		return updateCmd(env, g, sub, log)
-	}
-	if cmd == "init" { // la configuration n'existe pas encore : init la crée
+	case "page": // ne lit que page/page.json : ni configuration, ni état, ni verrou
+		return pageCmd(env, g, sub, log)
+	case "init": // la configuration n'existe pas encore : init la crée
 		return initCmd(env, g, sub, log)
+	case "migrate":
+		return migrateCmd(env, g, sub, log)
+	case "uninstall": // ne lit pas la configuration : elle peut être absente ou cassée
+		return uninstallCmd(env, g, sub, log)
+	case "set-webhook":
+		return setWebhook(env, g, log)
+	case "edit":
+		return editCmd(env, g, sub, log)
+	case "add":
+		return addCmd(env, g, sub, log)
+	case "delete":
+		return deleteCmd(env, g, sub, log)
 	}
-	if !g.allowUntrusted {
-		if err := env.CheckTrusted(g.config); err != nil {
-			return 0, err
-		}
+	runner := env.NewRunner(g.dryRun, log)
+	switch cmd {
+	case "validate":
+		return validate(env, g, runner, sub.flags["--online"], log)
+	case "list":
+		return listCmd(env, g, runner, sub.flags["--json"], sub.flags["--all"], log)
 	}
-	cfg, err := config.Load(g.config)
+	l, err := load(env, g, runner, false)
 	if err != nil {
 		return 0, err
 	}
-	switch cmd {
-	case "validate":
-		return validate(cfg, g.config, sub.flags["--online"], env, log), nil
-	case "set-webhook":
-		return 0, setWebhook(cfg, g.dryRun, env, log)
-	case "list":
-		st, err := state.Load(cfg.Settings.StateFile)
-		if err != nil {
-			return 0, err
-		}
-		list(cfg, st, log)
-		return 0, nil
-	case "add":
-		return addCmd(env, g, sub, cfg, log)
-	case "migrate":
-		return migrateCmd(env, g, sub, cfg, log)
-	case "edit":
-		return editCmd(env, g, sub, cfg, log)
-	case "export":
-		return exportCmd(env, cfg, log)
-	case "rename":
-		return renameCmd(env, g, sub, cfg, log)
-	case "delete":
-		return deleteCmd(env, g, sub, cfg, log)
-	}
-	unlock, err := lock(cfg.Settings.LockFile)
+	configOK(env, l.paths, cmd)
+	unlock, err := lock(l.paths.Lock)
 	if err != nil {
 		if errors.Is(err, errBusy) {
 			log("un autre passage est en cours, rien à faire")
@@ -276,40 +374,72 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 		return 0, err
 	}
 	defer unlock()
-
-	runner := &dockerx.Exec{Dry: g.dryRun, Log: log}
-	notifier := notify.New(cfg.Settings.NotifyURLFile, cfg.Settings.NotifyFormat, log, g.dryRun)
-	st, err := state.Load(cfg.Settings.StateFile)
+	notifier := notify.New(l.cfg.Settings.NotifyURLFile, l.cfg.Settings.NotifyFormat, log, g.dryRun)
+	if cmd == "notify-test" {
+		if notifier.URL() == "" {
+			log("aucune URL de notification lisible : sudo dockbump set-webhook")
+			return 1, nil
+		}
+		notifier.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info")
+		log("message de test envoyé (ou signalé ci-dessus en cas d'échec)")
+		return 0, nil
+	}
+	st, err := state.Load(l.cfg.Settings.StateFile)
 	if err != nil {
 		return 0, err
 	}
-	engine := env.NewEngine(cfg, runner, notifier, st, log, g.dryRun)
+	engineLog := log
+	if cmd == "check" || cmd == "run" {
+		engineLog = func(string) {} // le passage se lit dans sa vue (renderView), pas dans le journal détaillé du cœur
+	}
+	passage, _ := schedule(env)
+	engine := env.NewEngine(updater.Deps{Cfg: l.cfg, Run: runner, Notifier: notifier, State: st, Log: engineLog, NoSave: g.dryRun,
+		Stacks: l.stacks, Skipped: l.skipped, PageDir: filepath.Join(l.paths.StateDir, page.Dir), DockerConfig: l.paths.DockerConfig, Passage: passage,
+		Tool: toolOf(env, l.choices)})
+	cycle := func(apply bool, notify bool) (int, error) {
+		code, err := engine.Cycle(apply, sub.names, notify)
+		if v := engine.View(); v != nil {
+			pal := newPalette(env)
+			width := 0
+			if f, ok := env.Stdout.(*os.File); ok && pal.on {
+				width = termWidth(f)
+			}
+			renderView(pal, v, cmd, env.Now(), l.paths.DockerConfig, width, log)
+		}
+		return code, err
+	}
 	switch cmd {
 	case "check":
-		return engine.Cycle(false, sub.names, sub.flags["--notify"])
+		return cycle(false, sub.flags["--notify"])
 	case "run":
-		return engine.Cycle(true, sub.names, false)
+		return cycle(true, false)
 	case "now":
 		return engine.NowCmd(sub.names, sub.flags["--yes"])
-	case "notify-test":
-		if notifier.URL() == "" {
-			log("aucune URL de notification lisible (notify_url_file)")
-			return 1, nil
+	case "revert":
+		var ask func(string) bool
+		if !sub.flags["--yes"] {
+			ask = newPrompter(env).yes
 		}
-		notifier.Send("docker-update : test", "Si vous lisez ceci, les notifications fonctionnent.", "info")
-		log("message de test envoyé (ou signalé ci-dessus en cas d'échec)")
-		return 0, nil
-	case "hold", "unhold":
-		return engine.Hold(sub.names, cmd == "hold")
+		if plugins := sub.values["--plugin"]; len(plugins) > 0 {
+			if len(plugins) != 1 || len(sub.names) != 1 {
+				return 0, usagef("revert --plugin : un seul service Traefik et un seul plugin")
+			}
+			return engine.RevertPluginCmd(sub.names[0], plugins[0], ask)
+		}
+		return engine.RevertCmd(sub.names, ask)
+	case "ignore-issue", "unignore-issue":
+		return engine.IgnoreIssue(sub.names[0], cmd == "ignore-issue")
 	}
-	engine.Status()
-	return 0, nil
+	return engine.Hold(sub.names, cmd == "hold")
 }
 
 var errBusy = errors.New("verrou pris")
 
 // lock prend le verrou exclusif (non bloquant) : un seul passage à la fois. Le verrou est relâché à la fin du processus.
 func lock(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("verrou illisible : %w", err)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
 	if err != nil {
 		return nil, fmt.Errorf("verrou illisible : %w", err)
@@ -321,67 +451,13 @@ func lock(path string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
-// validate vérifie la configuration et les outils, sans rien toucher (--online : et que les dépôts GitHub existent).
-func validate(cfg *config.Config, cfgPath string, online bool, env *Env, log func(string)) int {
-	problems := 0
-	if len(cfg.Migrations) > 0 {
-		log("AVERTISSEMENT : la configuration est dans un ancien format (lue telle quelle) ; `docker-update migrate` la met à jour")
-	}
-	tools := []string{"docker"}
-	if cfg.Settings.RegistryTool == "regctl" {
-		tools = append(tools, "regctl")
-	}
-	for _, t := range tools {
-		if _, err := exec.LookPath(t); err != nil {
-			log(fmt.Sprintf("ERREUR : %s introuvable", t))
-			problems++
-		}
-	}
-	if old := outdatedUnits(env, cfgPath); len(old) > 0 {
-		log("AVERTISSEMENT : unité(s) systemd d'une version plus ancienne que celle de cet outil ; `docker-update migrate` les met à jour (aperçu et confirmation)")
-	}
-	units := map[string]bool{}
-	for _, s := range cfg.Services {
-		units[s.Unit()] = true
-		if info, err := os.Stat(s.ComposeDir); err != nil || !info.IsDir() {
-			log(fmt.Sprintf("ERREUR : %s: dossier compose introuvable : %s", s.Name, s.ComposeDir))
-			problems++
-		}
-		for _, f := range s.ComposeFiles {
-			if info, err := os.Stat(f); err != nil || !info.Mode().IsRegular() {
-				log(fmt.Sprintf("ERREUR : %s: fichier compose introuvable : %s", s.Name, f))
-				problems++
-			}
-		}
-	}
-	if nu := cfg.Settings.NotifyURLFile; nu != "" {
-		info, err := os.Stat(nu)
-		switch {
-		case err != nil || !info.Mode().IsRegular():
-			log(fmt.Sprintf("AVERTISSEMENT : fichier d'URL de notification absent : %s (aucune notification)", nu))
-		case info.Mode().Perm()&0o077 != 0:
-			log(fmt.Sprintf("AVERTISSEMENT : %s est lisible par d'autres comptes (chmod 600)", nu))
-		}
-	}
-	if online {
-		problems += checkRepos(cfg, env, log)
-	}
-	verdict := "OK"
-	if problems > 0 {
-		verdict = fmt.Sprintf("%d problème(s)", problems)
-	}
-	log(fmt.Sprintf("%d service(s), %d unité(s) : %s", len(cfg.Services), len(units), verdict))
-	if problems > 0 {
-		return 1
-	}
-	return 0
-}
-
-// setWebhook enregistre l'URL du webhook : saisie masquée au clavier, ou première ligne de l'entrée standard.
-func setWebhook(cfg *config.Config, dryRun bool, env *Env, log func(string)) error {
+// setWebhook enregistre l'URL de notification (saisie masquée au clavier, ou première ligne de l'entrée standard),
+// détecte son format, puis envoie un message de test.
+func setWebhook(env *Env, g globals, log func(string)) (int, error) {
+	p := toolPaths(env, g)
 	read := func() (string, error) {
 		if env.IsTerminal(env.Stdin) {
-			return env.ReadHidden("URL du webhook (la saisie reste invisible) : ")
+			return env.ReadHidden("URL de notification (la saisie reste invisible) : ")
 		}
 		line, err := env.reader().ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -389,5 +465,18 @@ func setWebhook(cfg *config.Config, dryRun bool, env *Env, log func(string)) err
 		}
 		return line, nil
 	}
-	return notify.SetWebhook(cfg.Settings.NotifyURLFile, cfg.Settings.NotifyFormat, dryRun, read, log)
+	format, err := notify.SetWebhook(p.Webhook, p.WebhookFmt, g.dryRun, read, env.Probe, log)
+	if err != nil {
+		return 0, err
+	}
+	if g.dryRun {
+		return 0, nil
+	}
+	n := notify.New(p.Webhook, format, log, false)
+	if !n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info") {
+		log("le message de test n'est pas parti (voir ci-dessus) ; l'URL est enregistrée, « sudo dockbump notify-test » le retente")
+		return 1, nil
+	}
+	log("message de test envoyé")
+	return 0, nil
 }

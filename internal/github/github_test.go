@@ -62,7 +62,7 @@ func TestGetOKHeadersAndEtag(t *testing.T) {
 		t.Errorf("corps : %v", body)
 	}
 	h := seen()[0].headers
-	if !strings.HasPrefix(h.Get("User-Agent"), "docker-update") || !strings.Contains(h.Get("Accept"), "github") ||
+	if !strings.HasPrefix(h.Get("User-Agent"), "dockbump") || !strings.Contains(h.Get("Accept"), "github") ||
 		h.Get("X-GitHub-Api-Version") != "2022-11-28" {
 		t.Errorf("en-têtes : %v", h)
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -35,6 +36,8 @@ type Runner interface {
 type Exec struct {
 	Dry bool
 	Log func(string)
+	// Env : variables ajoutées à l'environnement des commandes (« NOM=valeur »), par exemple DOCKER_CONFIG.
+	Env []string
 }
 
 // DefaultRunTimeout et DefaultBytesTimeout sont les délais habituels de Run et RunBytes.
@@ -52,13 +55,13 @@ func (e *Exec) Run(argv []string, mutating bool, timeout time.Duration) Result {
 		e.Log("[simulation] " + JoinArgs(argv))
 		return Result{}
 	}
-	rc, out, errText := execute(argv, timeout)
+	rc, out, errText := execute(argv, e.Env, timeout)
 	return Result{RC: rc, Out: text(out), Err: text(errText)}
 }
 
 // RunBytes lance la commande sans shell et garde la sortie standard en octets.
 func (e *Exec) RunBytes(argv []string, timeout time.Duration) (int, []byte, string) {
-	rc, out, errText := execute(argv, timeout)
+	rc, out, errText := execute(argv, e.Env, timeout)
 	return rc, out, errText
 }
 
@@ -74,10 +77,13 @@ func universalNewlines(s string) string {
 }
 
 // execute lance argv ; l'entrée standard est vide (jamais celle de l'outil : elle peut porter un secret).
-func execute(argv []string, timeout time.Duration) (int, []byte, string) {
+func execute(argv, env []string, timeout time.Duration) (int, []byte, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = 2 * time.Second // un petit-enfant qui garde les tubes ouverts ne bloque pas

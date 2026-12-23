@@ -149,7 +149,7 @@ func TestUnsupportedIsRefusedClearly(t *testing.T) {
 		"a = '''x'''":              "multiligne",
 		"a = {b = 1}":              "table en ligne",
 		"a.b = 1":                  "clé pointée",
-		"[a.b]":                    "clé pointée",
+		"[a.b.c]":                  "plus de deux niveaux",
 		"[[a.b]]":                  "clé pointée",
 		"a = [[1], [2]]":           "imbriqué",
 		"a = [{b = 1}]":            "table en ligne",
@@ -203,7 +203,7 @@ func TestPythonViews(t *testing.T) {
 
 func TestExamplesAreRead(t *testing.T) {
 	files, err := filepath.Glob("../../examples/*.toml")
-	if err != nil || len(files) < 2 {
+	if err != nil || len(files) < 1 {
 		t.Fatalf("exemples introuvables : %v %v", files, err)
 	}
 	for _, f := range files {
@@ -216,8 +216,8 @@ func TestExamplesAreRead(t *testing.T) {
 			t.Errorf("%s : %v", f, err)
 			continue
 		}
-		if len(doc.Arrays["service"]) < 10 || doc.Tables["settings"] == nil {
-			t.Errorf("%s : %d services", f, len(doc.Arrays["service"]))
+		if len(doc.Order) < 3 || len(doc.Sub) == 0 {
+			t.Errorf("%s : %d tables, %d avec sous-tables", f, len(doc.Order), len(doc.Sub))
 		}
 	}
 }
@@ -251,4 +251,44 @@ func FuzzParse(f *testing.F) {
 			t.Fatal("document vide")
 		}
 	})
+}
+
+func TestDottedTableHeaders(t *testing.T) {
+	doc, err := Parse([]byte("delai = \"3d\"\n[boutique]\nmode = \"auto\"\n[boutique.web]\ndelai = \"1d\"\n[ \"pocket-id\" . \"x\" ]\nmode = \"notify\"\n[immich]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := doc.Sub["boutique"]["web"].Get("delai"); v.Str != "1d" {
+		t.Errorf("boutique.web.delai = %#v", v)
+	}
+	if doc.Sub["pocket-id"]["x"] == nil || doc.Sub["pocket-id"]["x"].Parent != "pocket-id" || doc.Tables["pocket-id"] != nil {
+		t.Errorf("sous-table sans parent explicite : %#v", doc.Sub)
+	}
+	var order []string
+	for _, tb := range doc.Order {
+		order = append(order, tb.Parent+"."+tb.Name)
+	}
+	if strings.Join(order, " ") != ".boutique boutique.web pocket-id.x .immich" {
+		t.Errorf("ordre %v", order)
+	}
+	for src, want := range map[string]string{
+		"[a]\nb = 1\n[a.b]\n":   "déjà défini comme clé",
+		"[a.b]\n[a]\nb = 1\n":   "déjà défini comme table",
+		"[a.b]\n[a.b]\n":        "définie deux fois",
+		"a = 1\n[a.b]\n":        "déjà défini comme clé",
+		"[a.b]\n[[a]]\n":        "sous-tables",
+		"[[a]]\n[a.b]\n":        "tableau de tables",
+		"[a.b]\nc = 1\na = 2\n": "",
+	} {
+		_, err := Parse([]byte(src))
+		if want == "" {
+			if err != nil {
+				t.Errorf("%q : %v", src, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q : %v, attendu %q", src, err, want)
+		}
+	}
 }

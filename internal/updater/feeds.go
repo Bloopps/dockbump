@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Bloopps/docker-update/internal/state"
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/state"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // pollFeed lit la liste GitHub d'un dépôt, en cache (ETag) : au plus une requête par `advisory_poll`.
@@ -32,7 +32,7 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 		if meta != nil {
 			meta(rec)
 		}
-		rec.Fetched = now
+		rec.Fetched, rec.Err = now, 0
 	case code == 200 && isList:
 		items := make([]T, 0, len(list))
 		for _, a := range list {
@@ -54,6 +54,7 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 		if rec.Err == 0 {
 			u.log(fmt.Sprintf("  %s : %s injoignable (HTTP %d) ; réessai plus tard", label, repo, code))
 		}
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: repo, Text: fmt.Sprintf("GitHub injoignable (%s, HTTP %d) : réessai au prochain passage", label, code)})
 		cp := *rec
 		cp.Fetched, cp.Err = now, code
 		if !cp.Ok || cp.Items == nil {
@@ -65,10 +66,40 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 	return rec.Items
 }
 
-// advisories : avis publiés par le dépôt.
+// advisories : avis publiés par le dépôt. Une plage qui se contredit s'arrête à sa version corrigée
+// (TrimContradictions), d'après la dernière release déjà en cache : aucune requête de plus.
 func (u *Updater) advisories(repo string) []textutil.Advisory {
-	return pollFeed(u, u.state.Advisories, repo, "security-advisories?per_page=50", textutil.CompactAdvisory,
+	list := pollFeed(u, u.state.Advisories, repo, "security-advisories?per_page=50", textutil.CompactAdvisory,
 		"veille de sécurité", nil, nil, nil)
+	latest := u.latestCachedRelease(repo)
+	if latest == "" {
+		return list
+	}
+	out := make([]textutil.Advisory, len(list))
+	for i, a := range list {
+		out[i] = a.TrimContradictions(latest)
+	}
+	return out
+}
+
+// latestCachedRelease : plus haute version stable (X.Y.Z) parmi les releases du dépôt déjà en cache ; "" sans
+// release lisible. Ne lit jamais GitHub.
+func (u *Updater) latestCachedRelease(repo string) string {
+	var best textutil.Version
+	found := false
+	for _, r := range u.cachedReleases(repo) {
+		v, ok := textutil.ParseVersion(r.Tag)
+		if r.Draft || r.Pre || !ok || v[3] == 0 {
+			continue
+		}
+		if !found || v.Compare(best) > 0 {
+			best, found = v, true
+		}
+	}
+	if !found {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d", best[0], best[1], best[2])
 }
 
 // releases : dernières releases du dépôt (compactées) : 30 à la première lecture (historique), puis 10 seulement, car
@@ -120,13 +151,17 @@ func (u *Updater) versionOf(target string) string {
 	return ""
 }
 
-func (u *Updater) releaseVersionOf(target string) string {
+// labelReleaseVersions : versions lues dans les étiquettes, telles qu'écrites : la première complète (X.Y.Z) et la
+// première partielle (X.Y).
+func (u *Updater) labelReleaseVersions(target string) (full, partial string) {
 	labels := u.labels(target)
 	for _, key := range []string{u.cfg.Settings.VersionLabel, "org.label-schema.version"} {
 		v := textutil.PyStr(labels[key])
-		if _, ok := textutil.ParseReleaseVersion(v); ok {
-			return v
+		if _, ok := textutil.ParseVersion(v); ok && full == "" {
+			full = v
+		} else if _, ok := textutil.ParseReleaseVersion(v); ok && partial == "" {
+			partial = v
 		}
 	}
-	return ""
+	return full, partial
 }

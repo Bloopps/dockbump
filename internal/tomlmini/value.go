@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Kind est le type d'une valeur TOML.
@@ -74,14 +74,31 @@ func (v Value) Truthy() bool {
 
 // Table est une table TOML : ses clés dans l'ordre du fichier.
 type Table struct {
-	Name string
-	Line int // ligne de l'en-tête (0 pour la racine)
-	keys []string
-	vals map[string]Value
+	Name   string
+	Parent string // [parent.nom] : nom de la table parente ("" sinon)
+	Line   int    // ligne de l'en-tête (0 pour la racine)
+	// HeadEnd : position (octets) juste après la ligne de l'en-tête (0 pour la racine).
+	HeadEnd int
+	keys    []string
+	vals    map[string]Value
+	spans   map[string]Span
+}
+
+// Span : où une clé est écrite dans le texte (octets), pour changer sa valeur sans toucher au reste du fichier.
+type Span struct {
+	Key      int // début de la clé
+	Val, End int // la valeur : text[Val:End]
+	Next     int // juste après la fin de sa ligne (commentaire compris)
+}
+
+// Span renvoie la place d'une clé écrite.
+func (t *Table) Span(key string) (Span, bool) {
+	s, ok := t.spans[key]
+	return s, ok
 }
 
 func newTable(name string, line int) *Table {
-	return &Table{Name: name, Line: line, vals: map[string]Value{}}
+	return &Table{Name: name, Line: line, vals: map[string]Value{}, spans: map[string]Span{}}
 }
 
 // Keys renvoie les clés dans l'ordre du fichier.
@@ -95,7 +112,9 @@ func (t *Table) Get(key string) (Value, bool) {
 
 // Document est le résultat de la lecture d'un fichier.
 type Document struct {
-	Root   *Table              // clés placées avant le premier en-tête
-	Tables map[string]*Table   // [nom]
-	Arrays map[string][]*Table // [[nom]], dans l'ordre du fichier
+	Root   *Table                       // clés placées avant le premier en-tête
+	Tables map[string]*Table            // [nom]
+	Sub    map[string]map[string]*Table // [parent.nom] : Sub[parent][nom]
+	Arrays map[string][]*Table          // [[nom]], dans l'ordre du fichier
+	Order  []*Table                     // toutes les tables à en-tête, dans l'ordre du fichier
 }

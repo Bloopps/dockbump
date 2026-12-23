@@ -1,215 +1,60 @@
 package cli
 
 import (
+	"bufio"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/dockerx"
+	"github.com/Bloopps/dockbump/deploy"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/stacks"
 )
 
-// fakeDocker répond aux commandes de lecture par leur ligne exacte ; toute commande inconnue, ou qui modifie, fait échouer le test.
-type fakeDocker struct {
-	t         *testing.T
-	reply     map[string]dockerx.Result
-	seen      []string
-	systemctl []string
-}
-
-func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.Result {
-	line := strings.Join(argv, " ")
-	f.seen = append(f.seen, line)
-	if mutating && argv[0] != "systemctl" { // seul systemctl (unités, minuteur) est modifié par init
-		f.t.Fatalf("init ne modifie rien côté docker : %s", line)
-	}
-	if mutating {
-		f.systemctl = append(f.systemctl, line)
-		return dockerx.Result{}
-	}
-	if r, ok := f.reply[line]; ok {
-		return r
-	}
-	if argv[0] == "systemctl" {
-		return dockerx.Result{RC: 1}
-	}
-	f.t.Fatalf("commande inattendue : %s", line)
-	return dockerx.Result{}
-}
-func (f *fakeDocker) RunBytes([]string, time.Duration) (int, []byte, string) {
-	f.t.Fatal("RunBytes")
-	return 0, nil, ""
-}
-func (f *fakeDocker) DryRun() bool { return false }
-
-func (f *fakeDocker) ran(prefix string) bool {
-	for _, l := range f.seen {
-		if strings.HasPrefix(l, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-const us = "\x1f"
-
-func inspectRow(id, name, image, project, service, dir, files string) string {
-	return strings.Join([]string{id, "/" + name, image, project, service, dir, files}, us)
-}
-
-const secretConfig = `{"name":"%s","services":{"x":{"environment":{"TOKEN":"hunter2"}}}}`
-
-// world : une pile « stack » (web, deux services de même image, une base), Watchtower, et un conteneur dont le projet ne se retrouve pas.
-func newWorld(t *testing.T) *fakeDocker {
-	f := &fakeDocker{t: t, reply: map[string]dockerx.Result{
-		"docker version --format {{.Server.Version}}": {Out: "27.0.1\n"},
-		"docker compose version --short":              {Out: "2.29.0\n"},
-		"docker buildx version":                       {Out: "github.com/docker/buildx v0.16\n"},
-		"docker ps -q":                                {Out: "c1\nc2\nc3\nc4\nc5\nc6\n"},
-	}}
-	rows := []string{
-		inspectRow("c1web000000", "stack-web-1", "traefik:v3.6", "stack", "web", "/srv/stack", "/srv/stack/compose.yml"),
-		inspectRow("c2api000000", "stack-api-1", "ghcr.io/acme/api:1", "stack", "api", "/srv/stack", "/srv/stack/compose.yml"),
-		inspectRow("c3wrk000000", "stack-worker-1", "ghcr.io/acme/api:1", "stack", "worker", "/srv/stack", "/srv/stack/compose.yml"),
-		inspectRow("c4db0000000", "stack-db-1", "postgres:17", "stack", "db", "/srv/stack", "/srv/stack/compose.yml"),
-		inspectRow("c5wt0000000", "watchtower", "containrrr/watchtower", "wt", "watchtower", "/srv/wt", "/srv/wt/compose.yml"),
-		inspectRow("c6ghost0000", "ghost-1", "nginx", "ghost", "web", "/srv/ghost", "/srv/ghost/compose.yml"),
-	}
-	inspectOut := strings.Join(rows, "\n") + "\n"
-	f.reply["INSPECT"] = dockerx.Result{Out: inspectOut}
-	for dir, name := range map[string]string{"/srv/stack": "stack", "/srv/wt": "wt", "/srv/ghost": "autre-nom"} {
-		f.reply["docker compose --project-directory "+dir+" config --format json"] = dockerx.Result{Out: strings.Replace(secretConfig, "%s", name, 1)}
-	}
-	for svc, id := range map[string]string{"web": "c1web000000", "api": "c2api000000", "worker": "c3wrk000000", "db": "c4db0000000"} {
-		f.reply["docker compose --project-directory /srv/stack ps -q --all "+svc] = dockerx.Result{Out: id + "\n"}
-	}
-	f.reply["docker compose --project-directory /srv/wt ps -q --all watchtower"] = dockerx.Result{Out: "c5wt0000000\n"}
-	f.reply["docker compose --project-directory /srv/ghost ps -q --all web"] = dockerx.Result{Out: "c6ghost0000\n"}
-	for image, v := range map[string]string{"traefik:v3.6": "3.6.2", "ghcr.io/acme/api:1": "1.4.0", "postgres:17": "", "containrrr/watchtower": "", "nginx": ""} {
-		out := "null\n"
-		if v != "" {
-			out = `{"org.opencontainers.image.version":"` + v + `"}` + "\n"
-		}
-		f.reply["docker image inspect --format {{json .Config.Labels}} "+image] = dockerx.Result{Out: out}
-	}
-	return f
-}
-
-// Run complète : l'appel `docker inspect --format … ids` a un gabarit long ; on le reconnaît par son préfixe.
-func (f *fakeDocker) withInspect() *fakeDocker {
-	inner := f.reply["INSPECT"]
-	f.reply["docker inspect --format "+inspectFormatForTests()+" c1 c2 c3 c4 c5 c6"] = inner
-	return f
-}
-
-func inspectFormatForTests() string {
-	return "{{.ID}}" + us + "{{.Name}}" + us + "{{.Config.Image}}" + us + `{{index .Config.Labels "com.docker.compose.project"}}` + us +
-		`{{index .Config.Labels "com.docker.compose.service"}}` + us + `{{index .Config.Labels "com.docker.compose.project.working_dir"}}` + us +
-		`{{index .Config.Labels "com.docker.compose.project.config_files"}}`
-}
-
-type initRig struct {
-	*rig
-	docker *fakeDocker
-	paths  config.Settings
-}
-
-func newInitRig(t *testing.T) *initRig {
+// newInitRig : installation déjà en place (dossiers, unités, binaire), sans fichier de choix ni webhook.
+func newInitRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t, "")
-	os.Remove(r.cfg) // init part d'un dossier sans configuration
-	cfgDir := filepath.Join(r.dir, "etc")
-	r.cfg = filepath.Join(cfgDir, "updates.toml")
-	d := newWorld(t).withInspect()
-	st := config.DefaultSettings()
-	st.StateFile = filepath.Join(r.dir, "var", "state.json")
-	st.LockFile = filepath.Join(r.dir, "run", "lock")
-	st.NotifyURLFile = filepath.Join(cfgDir, "discord_webhook")
-	st.SettleSeconds = 20
-	bin := filepath.Join(r.dir, "bin-docker-update")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	r.env.NewRunner = func(bool, func(string)) dockerx.Runner { return d }
-	r.env.Defaults = func() config.Settings { return st }
-	r.env.Euid = func() int { return 0 }
-	r.env.UnitDir = filepath.Join(r.dir, "systemd")
-	r.env.Binary = bin
-	r.env.InstallBin = bin
-	r.env.Getenv = func(string) string { return "" }
-	r.env.Dial = func(string) error { return nil }
-	r.env.Now = func() time.Time { return time.Date(2026, 10, 19, 15, 4, 5, 0, time.Local) }
-	ir := &initRig{rig: r, docker: d, paths: st}
-	ir.preinstall()
-	return ir
-}
-
-// preinstall : dossiers et unités déjà en place (le cas courant) ; l'installation par init a ses propres tests.
-func (r *initRig) preinstall() {
-	r.t.Helper()
-	for _, d := range []string{r.env.UnitDir, filepath.Dir(r.paths.LockFile), filepath.Dir(r.paths.NotifyURLFile), filepath.Dir(r.paths.StateFile),
-		filepath.Join(filepath.Dir(r.paths.StateFile), "docker")} {
+	for _, d := range []string{r.env.UnitDir, filepath.Join(r.stateDir, "docker"), filepath.Join(r.stateDir, "page")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			r.t.Fatal(err)
+			t.Fatal(err)
 		}
 	}
-	svc := "[Service]\nExecStart=/usr/local/sbin/docker-update --config /etc/docker-update/updates.toml check\n"
-	for f, body := range map[string]string{"docker-update.service": svc, "docker-update.timer": "[Timer]\n"} {
+	for f, body := range map[string]string{"dockbump.service": renderUnit(r.env, deploy.Service), "dockbump.timer": renderUnit(r.env, deploy.Timer),
+		"dockbump-page.service": renderUnit(r.env, deploy.PageService)} {
 		if err := os.WriteFile(filepath.Join(r.env.UnitDir, f), []byte(body), 0o644); err != nil {
-			r.t.Fatal(err)
+			t.Fatal(err)
 		}
 	}
+	return r
 }
 
-func (r *initRig) installEverything() {
+// installEverything : en plus, webhook, identifiants et minuteur actif : init --check n'a rien à redire.
+func installEverything(r *rig) {
 	r.t.Helper()
-	for _, d := range []string{r.env.UnitDir, filepath.Dir(r.paths.LockFile), filepath.Dir(r.paths.NotifyURLFile)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			r.t.Fatal(err)
-		}
-	}
-	svc := "[Service]\nExecStart=/usr/local/sbin/docker-update --config /etc/docker-update/updates.toml check\n"
-	for f, body := range map[string]string{"docker-update.service": svc, "docker-update.timer": "[Timer]\n"} {
-		if err := os.WriteFile(filepath.Join(r.env.UnitDir, f), []byte(body), 0o644); err != nil {
-			r.t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(r.paths.NotifyURLFile, []byte("https://discord.com/api/webhooks/1/x\n"), 0o600); err != nil {
-		r.t.Fatal(err)
-	}
-	r.docker.reply["systemctl is-enabled docker-update.timer"] = dockerx.Result{Out: "enabled\n"}
-	r.docker.reply["systemctl is-active docker-update.timer"] = dockerx.Result{Out: "active\n"}
+	os.WriteFile(filepath.Join(r.cfgDir, "webhook"), []byte("https://discord.com/api/webhooks/1/x\n"), 0o600)
+	os.WriteFile(filepath.Join(r.stateDir, "docker", "config.json"), []byte("{}"), 0o600)
+	r.docker.reply["systemctl is-enabled dockbump.timer"] = dockerx.Result{Out: "enabled\n"}
+	r.docker.reply["systemctl is-active dockbump.timer"] = dockerx.Result{Out: "active\n"}
 }
 
-func (r *initRig) cfgText() string {
-	r.t.Helper()
-	b, err := os.ReadFile(r.cfg)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return string(b)
-}
+func lines(l ...string) *strings.Reader { return strings.NewReader(strings.Join(l, "\n") + "\n") }
 
 func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 	r := newInitRig(t)
-	r.installEverything()
+	installEverything(r)
 	if code := r.run("init", "--check"); code != 0 {
 		t.Fatalf("installation complète : code %d\n%s", code, r.out)
 	}
 	r.must("tout est en ordre")
-	if r.docker.ran("docker ps") || r.docker.ran("docker inspect") {
-		t.Fatal("init --check ne regarde pas les conteneurs")
+	if len(r.detected) != 0 {
+		t.Fatal("init --check ne regarde pas les piles")
 	}
 	if _, there := exists(r.cfg); there {
 		t.Fatal("init --check n'écrit rien")
-	}
-	mark := func(sub string) { // chaque défaut, un par un, est vu et sa correction est donnée
-		t.Helper()
-		if !strings.Contains(r.out.String(), sub) {
-			t.Fatalf("%q absent :\n%s", sub, r.out)
-		}
 	}
 	reply := func(k string, v dockerx.Result) func() {
 		old, had := r.docker.reply[k]
@@ -222,6 +67,13 @@ func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 			}
 		}
 	}
+	rename := func(from string) func() func() {
+		return func() func() {
+			os.Rename(from, from+".x")
+			return func() { os.Rename(from+".x", from) }
+		}
+	}
+	hook := filepath.Join(r.cfgDir, "webhook")
 	for _, tc := range []struct {
 		label  string
 		want   []string
@@ -231,51 +83,37 @@ func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 			return reply("docker version --format {{.Server.Version}}", dockerx.Result{RC: 1, Err: "Cannot connect"})
 		}},
 		{"compose", []string{"✗ Docker Compose", "docker-compose-plugin"}, func() func() { return reply("docker compose version --short", dockerx.Result{RC: 1}) }},
-		{"buildx", []string{"✗ docker buildx", "docker-buildx-plugin"}, func() func() { return reply("docker buildx version", dockerx.Result{RC: 1}) }},
-		{"minuteur", []string{"⚠ Minuteur", "systemctl enable --now docker-update.timer"}, func() func() { return reply("systemctl is-active docker-update.timer", dockerx.Result{RC: 3}) }},
+		{"buildx", []string{"✗ Lecture des registres", "docker-buildx-plugin"}, func() func() { return reply("docker buildx version", dockerx.Result{RC: 1}) }},
+		{"minuteur", []string{"⚠ Minuteur", "systemctl enable --now dockbump.timer"}, func() func() {
+			return reply("systemctl is-active dockbump.timer", dockerx.Result{RC: 3})
+		}},
 		{"non root", []string{"⚠ Compte"}, func() func() {
-			old := r.env.Euid
 			r.env.Euid = func() int { return 1000 }
-			return func() { r.env.Euid = old }
+			return func() { r.env.Euid = func() int { return 0 } }
 		}},
 		{"réseau", []string{"⚠ Réseau api.github.com:443", "injoignable"}, func() func() {
-			old := r.env.Dial
 			r.env.Dial = func(string) error { return os.ErrDeadlineExceeded }
-			return func() { r.env.Dial = old }
+			return func() { r.env.Dial = func(string) error { return nil } }
 		}},
 		{"binaire absent", []string{"⚠ Binaire", "introuvable"}, func() func() {
 			old := r.env.InstallBin
 			r.env.InstallBin = filepath.Join(r.dir, "nope")
 			return func() { r.env.InstallBin = old }
 		}},
-		{"webhook absent", []string{"⚠ Webhook", "set-webhook"}, func() func() {
-			os.Rename(r.paths.NotifyURLFile, r.paths.NotifyURLFile+".x")
-			return func() { os.Rename(r.paths.NotifyURLFile+".x", r.paths.NotifyURLFile) }
-		}},
+		{"webhook absent", []string{"⚠ Webhook", "set-webhook"}, rename(hook)},
 		{"webhook lisible", []string{"⚠ Webhook", "chmod 600"}, func() func() {
-			os.Chmod(r.paths.NotifyURLFile, 0o644)
-			return func() { os.Chmod(r.paths.NotifyURLFile, 0o600) }
+			os.Chmod(hook, 0o644)
+			return func() { os.Chmod(hook, 0o600) }
 		}},
-		{"dossier du verrou", []string{"⚠ Dossier du verrou", "install -d -m 755"}, func() func() {
-			os.Rename(filepath.Dir(r.paths.LockFile), filepath.Dir(r.paths.LockFile)+".x")
-			return func() { os.Rename(filepath.Dir(r.paths.LockFile)+".x", filepath.Dir(r.paths.LockFile)) }
+		{"unités", []string{"⚠ Unités systemd", "daemon-reload"}, rename(filepath.Join(r.env.UnitDir, "dockbump.timer"))},
+		{"identifiants lisibles", []string{"⚠ Identifiants du registre", "chmod 600"}, func() func() {
+			f := filepath.Join(r.stateDir, "docker", "config.json")
+			os.Chmod(f, 0o644)
+			return func() { os.Chmod(f, 0o600) }
 		}},
-		{"unités", []string{"⚠ Unités systemd", "daemon-reload"}, func() func() {
-			os.Rename(filepath.Join(r.env.UnitDir, "docker-update.timer"), filepath.Join(r.dir, "t.x"))
-			return func() { os.Rename(filepath.Join(r.dir, "t.x"), filepath.Join(r.env.UnitDir, "docker-update.timer")) }
-		}},
-		{"DOCKER_CONFIG illisible", []string{"⚠ Identifiants du registre", "chmod 600"}, func() func() {
-			dc := filepath.Join(r.dir, "dockercfg")
-			os.MkdirAll(dc, 0o755)
-			os.WriteFile(filepath.Join(dc, "config.json"), []byte("{}"), 0o644)
-			old := r.env.Getenv
-			r.env.Getenv = func(k string) string {
-				if k == "DOCKER_CONFIG" {
-					return dc
-				}
-				return ""
-			}
-			return func() { r.env.Getenv = old }
+		{"DOCKER_CONFIG donné", []string{"⚠ Identifiants du registre", filepath.Join(r.dir, "ailleurs", "config.json") + " absent"}, func() func() {
+			r.vars["DOCKER_CONFIG"] = filepath.Join(r.dir, "ailleurs")
+			return func() { delete(r.vars, "DOCKER_CONFIG") }
 		}},
 	} {
 		undo := tc.break_()
@@ -284,7 +122,7 @@ func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 			t.Fatalf("%s : code %d\n%s", tc.label, code, r.out)
 		}
 		for _, w := range tc.want {
-			mark(w)
+			r.must(w)
 		}
 		undo()
 	}
@@ -294,7 +132,7 @@ func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 	}
 }
 
-func TestInitStopsOnABlockingFailureBeforeLookingAtContainers(t *testing.T) {
+func TestInitStopsOnABlockingFailureBeforeLookingAtStacks(t *testing.T) {
 	r := newInitRig(t)
 	r.docker.reply["docker version --format {{.Server.Version}}"] = dockerx.Result{RC: 1, Err: "Cannot connect to the Docker daemon"}
 	if code := r.run("init", "--yes"); code != 1 {
@@ -302,376 +140,195 @@ func TestInitStopsOnABlockingFailureBeforeLookingAtContainers(t *testing.T) {
 	}
 	r.must("✗ Docker")
 	r.must("init s'arrête")
-	if r.docker.ran("docker ps") {
-		t.Fatal("aucune découverte tant qu'un point bloquant échoue")
+	r.mustNot("Ce que je vais faire")
+	if len(r.detected) != 0 {
+		t.Fatal("aucune détection tant qu'un point bloquant échoue")
 	}
 	if _, there := exists(r.cfg); there {
 		t.Fatal("rien n'est écrit")
 	}
 }
 
-func TestInitNonInteractiveWritesANotifyOnlyFile(t *testing.T) {
-	r := newInitRig(t)
-	if code := r.run("init", "--yes", "--skip-checks"); code != 0 {
-		t.Fatalf("code %d\n%s", code, r.out)
-	}
-	got := r.cfgText()
-	want := `# Configuration de docker-update, écrite par ` + "`docker-update init`" + ` le 2026-10-19.
-# Propriétaire root:root, mode 644 : l'outil refuse un fichier modifiable par d'autres comptes.
-# À éditer à la main, ou avec ` + "`docker-update add` / `delete` / `list`" + `.
-
-[settings]
-state_file        = "` + r.paths.StateFile + `"
-lock_file         = "` + r.paths.LockFile + `"
-registry_tool     = "buildx"
-notify_url_file   = "` + r.paths.NotifyURLFile + `"   # à remplir avec ` + "`docker-update set-webhook`" + ` (saisie masquée)
-notify_format     = "discord"
-default_cooldown  = "3d"          # une image doit rester identique ce temps avant d'être appliquée
-window            = "02:00-05:00"  # on n'applique que la nuit ; "" = à toute heure
-cleanup           = true
-settle_seconds    = 20
-health_timeout    = 180
-
-# image : ghcr.io/acme/api:1
-[[service]]
-name                = "api"
-compose_dir         = "/srv/stack"
-service             = "api"
-mode                = "notify"
-
-# image : traefik:v3.6
-[[service]]
-name                = "web"
-compose_dir         = "/srv/stack"
-service             = "web"
-mode                = "notify"
-advisories          = ["traefik/traefik"]
-
-# image : ghcr.io/acme/api:1
-[[service]]
-name                = "worker"
-compose_dir         = "/srv/stack"
-service             = "worker"
-mode                = "notify"
-`
-	if got != want {
-		t.Fatalf("fichier obtenu :\n%s\nattendu :\n%s", got, want)
-	}
-	if fi, _ := os.Stat(r.cfg); fi.Mode().Perm() != 0o644 {
-		t.Fatalf("droits = %v", fi.Mode().Perm())
-	}
-	if _, err := config.Load(r.cfg); err != nil {
-		t.Fatalf("validate : %v", err)
-	}
-	r.must("écarté : db (base de données")
-	r.must("écarté : watchtower")
-	r.must("AVERTISSEMENT : ghost/web écarté")
-	if strings.Contains(r.out.String(), "hunter2") || strings.Contains(r.errOut.String(), "hunter2") {
-		t.Fatal("la sortie de `docker compose config` ne doit jamais apparaître")
-	}
-	if strings.Contains(got, "auto") && strings.Contains(got, `mode                = "auto"`) {
-		t.Fatal("jamais auto sans l'accord explicite")
-	}
-	r.must("aucune mise à jour")
-	for _, l := range r.docker.seen {
-		if strings.HasPrefix(l, "docker pull") || strings.Contains(l, " up ") || strings.Contains(l, "image rm") {
-			t.Fatalf("init ne doit rien lancer : %s", l)
-		}
-	}
-}
-
-func TestInitIncludeExcludeAndModeFlags(t *testing.T) {
-	r := newInitRig(t)
-	if code := r.run("init", "--yes", "--skip-checks", "--mode", "manual", "--include", "web,db", "--exclude", "worker"); code != 0 {
-		t.Fatalf("code %d\n%s", code, r.out)
-	}
-	cfg, err := config.Load(r.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, s := range cfg.Services {
-		names = append(names, s.Name+":"+s.Mode)
-	}
-	if strings.Join(names, " ") != "db:manual web:manual" {
-		t.Fatalf("services = %v (--include nomme explicitement la base, donc elle est suivie)", names)
-	}
-	r2 := newInitRig(t)
-	if code := r2.run("init", "--yes", "--skip-checks", "--mode", "auto", "--include", "web"); code != 0 {
-		t.Fatalf("code %d", code)
-	}
-	r2.must("--mode auto fait appliquer")
-	if !strings.Contains(r2.cfgText(), `mode                = "auto"`) {
-		t.Fatal("auto demandé explicitement : auto écrit")
-	}
-	if code := r2.run("init", "--yes", "--mode", "oups"); code != 2 {
-		t.Fatalf("mode inconnu : code %d", code)
-	}
-}
-
-func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
-	r := newInitRig(t)
-	if err := os.MkdirAll(filepath.Dir(r.cfg), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// les chemins sont dans le dossier du test : un « init » ne doit jamais toucher /var/lib ni /run pendant les tests
-	old := "[settings]\n# à garder en sauvegarde\nstate_file = \"" + r.paths.StateFile + "\"\nlock_file = \"" + r.paths.LockFile + "\"\n"
-	if err := os.WriteFile(r.cfg, []byte(old), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	if code := r.run("init", "--yes", "--skip-checks"); code != 1 {
-		t.Fatalf("code %d", code)
-	}
-	r.must("existe déjà")
-	r.must("docker-update add")
-	if r.cfgText() != old || len(r.backups()) != 0 {
-		t.Fatal("le fichier existant ne doit pas bouger")
-	}
-	if r.docker.ran("docker ps") {
-		t.Fatal("pas de découverte quand le fichier existe")
-	}
-	r.fresh()
-	if code := r.run("init", "--yes", "--skip-checks", "--force"); code != 0 {
-		t.Fatalf("--force : code %d\n%s", code, r.out)
-	}
-	if b := r.backups(); len(b) != 1 {
-		t.Fatalf("sauvegardes = %v", b)
-	} else if saved, _ := os.ReadFile(b[0]); string(saved) != old {
-		t.Fatalf("sauvegarde = %q", saved)
-	}
-	if fi, _ := os.Stat(r.cfg); fi.Mode().Perm() != 0o640 {
-		t.Fatalf("--force garde les droits du fichier : %v", fi.Mode().Perm())
-	}
-	if len(r.names()) != 3 {
-		t.Fatalf("services = %v", r.names())
-	}
-}
-
-func TestInitInteractiveSession(t *testing.T) {
-	r := newInitRig(t)
-	r.installEverything()
-	// ordre des conteneurs : stack/api, stack/db, stack/web, stack/worker, wt/watchtower
-	answers := []string{
-		"o",          // api : suivre
-		"",           // db : défaut (non)
-		"",           // web : défaut (oui)
-		"o",          // worker : suivre
-		"",           // watchtower : défaut (non)
-		"apiw",       // groupe pour api + worker
-		"worker,api", // ordre de mise à jour
-		"",           // groupe apiw : mode (notify)
-		"n",          // cleanup
-		"",           // dépôt des avis : suggestion acme/api (à confirmer)
-		"o",          // notes de release
-		"auto",       // web : mode
-		"auto",       // confirmation de auto
-		"",           // cleanup (oui)
-		"",           // dépôt : traefik/traefik
-		"n",          // notes de release
-		"o",          // écrire le fichier
-		"o",          // enregistrer le webhook maintenant ?
-		"https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
-	}
-	os.Remove(r.paths.NotifyURLFile)
-	r.env.Stdin = strings.NewReader(strings.Join(answers, "\n") + "\n")
-	if code := r.run("init"); code != 0 {
-		t.Fatalf("code %d\n%s%s", code, r.out, r.errOut)
-	}
-	cfg, err := config.Load(r.cfg)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, r.cfgText())
-	}
-	var rows []string
-	for _, s := range cfg.Services {
-		rows = append(rows, strings.Join([]string{s.Name, s.Group, s.Mode, join(s.Advisories), map[bool]string{true: "notes", false: "-"}[s.ReleaseNotes], map[bool]string{true: "ménage", false: "garde"}[s.Cleanup]}, "/"))
-	}
-	if got := strings.Join(rows, " "); got != "worker/apiw/notify/acme/api/notes/garde api/apiw/notify/acme/api/-/garde web//auto/traefik/traefik/-/ménage" {
-		t.Fatalf("services = %s\n%s", got, r.cfgText())
-	}
-	hook, err := os.ReadFile(r.paths.NotifyURLFile)
-	if err != nil {
-		t.Logf("SORTIE :\n%s%s", r.out, r.errOut)
-	}
-	if err != nil || !strings.HasPrefix(string(hook), "https://discord.com/api/webhooks/123456789012345678/") {
-		t.Fatalf("webhook = %q (%v)", hook, err)
-	}
-	if fi, _ := os.Stat(r.paths.NotifyURLFile); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("droits du webhook = %v", fi.Mode().Perm())
-	}
-	for _, leak := range []string{"AbCdEfGh", "hunter2"} {
-		if strings.Contains(r.out.String()+r.errOut.String(), leak) {
-			t.Fatalf("%q ne doit jamais être affiché", leak)
-		}
-	}
-	r.must("Tapez auto pour confirmer")
-	r.must("Ordre de mise à jour")
-	r.must("3 service(s) écrit(s), dont 1 en auto")
-}
-
-func TestInitInteractiveStopsWithoutWritingWhenTheAnswersRunOut(t *testing.T) {
-	r := newInitRig(t)
-	r.env.Stdin = strings.NewReader("o\n\n") // deux réponses puis plus rien
-	if code := r.run("init", "--skip-checks"); code != 1 {
-		t.Fatalf("code %d\n%s", code, r.out)
-	}
-	r.must("init interrompu")
-	if _, there := exists(r.cfg); there {
-		t.Fatal("rien ne doit être écrit")
-	}
-}
-
-func lines(l ...string) *strings.Reader { return strings.NewReader(strings.Join(l, "\n") + "\n") }
-
-func TestInitInteractiveDeclineAndDryRunWriteNothing(t *testing.T) {
-	r := newInitRig(t)
-	r.env.Stdin = lines("", "", "", "", "", // suivre : api, web, worker (défauts) ; pas db ni watchtower
-		"",                                    // pas de groupe
-		"", "", "-", "", "", "-", "", "", "-", // mode, ménage, dépôt pour api, web, worker
-		"n") // « Écrire ce fichier ? » : non
-	if code := r.run("init", "--skip-checks"); code != 1 {
-		t.Fatalf("« non » : code %d\n%s", code, r.out)
-	}
-	r.must("annulé, rien n'est écrit")
-	if _, there := exists(r.cfg); there {
-		t.Fatal("écrit malgré le refus")
-	}
-	r.fresh()
-	r.env.Stdin = strings.NewReader("")
-	if code := r.run("--dry-run", "init", "--yes", "--skip-checks"); code != 0 {
-		t.Fatalf("dry-run : code %d", code)
-	}
-	r.must("[simulation] rien n'est écrit")
-	r.must("[[service]]")
-	if _, there := exists(r.cfg); there {
-		t.Fatal("la simulation a écrit")
-	}
-}
-
-func TestInitAutoNeedsAnExplicitConfirmation(t *testing.T) {
-	r := newInitRig(t)
-	r.env.Stdin = lines("", "", "", "n", "", // api oui, db non, web oui, worker non (explicite), watchtower non
-		"auto", "oui", "", "-", // api : auto demandé, « oui » n'est pas « auto » : retombe sur notify
-		"auto", "auto", "", "-", // web : auto confirmé
-		"o", "n") // écrire ; pas de webhook
-	if code := r.run("init", "--skip-checks"); code != 0 {
-		t.Fatalf("code %d\n%s%s", code, r.out, r.errOut)
-	}
-	r.must("non confirmé : notify")
-	cfg, err := config.Load(r.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, s := range cfg.Services {
-		got[s.Name] = s.Mode
-	}
-	if got["api"] != "notify" || got["web"] != "auto" || len(got) != 2 {
-		t.Fatalf("modes = %v\n%s", got, r.cfgText())
-	}
-}
-
-func TestInitGroupNameMustBeUniqueAndValid(t *testing.T) {
-	r := newInitRig(t)
-	r.env.Stdin = lines("o", "", "n", "o", "", // api et worker suivis (même image)
-		"web", "bad name", "", // noms refusés (déjà pris, invalide), puis « non »
-		"", "-", "", "-", // api, worker : ménage, dépôt (le mode vient de --mode)
-		"o", "n") // écrire ; pas de webhook
-	if code := r.run("init", "--skip-checks", "--mode", "notify"); code != 0 {
-		t.Fatalf("code %d\n%s", code, r.out)
-	}
-	r.must("nom invalide ou déjà pris")
-	cfg, err := config.Load(r.cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range cfg.Services {
-		if s.Group != "" {
-			t.Fatalf("aucun groupe attendu : %+v", s)
-		}
-	}
-	if len(cfg.Services) != 2 {
-		t.Fatalf("services = %d", len(cfg.Services))
-	}
-}
-
-func TestAddFromARunningContainer(t *testing.T) {
-	r := newInitRig(t)
-	if err := os.MkdirAll(filepath.Dir(r.cfg), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	base := `[settings]
-state_file = "` + r.paths.StateFile + `"
-lock_file = "` + r.paths.LockFile + `"
-`
-	if err := os.WriteFile(r.cfg, []byte(base), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(r.paths.LockFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if code := r.run("add", "front", "--container", "stack-web-1", "--yes"); code != 0 {
-		t.Fatalf("code %d\n%s%s", code, r.out, r.errOut)
-	}
-	r.must("Dépôt suggéré pour les avis : traefik/traefik")
-	cfg, err := config.Load(r.cfg)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, r.cfgText())
-	}
-	s := cfg.Services[0]
-	if s.Name != "front" || s.ComposeDir != "/srv/stack" || s.Service != "web" || s.Mode != "notify" || len(s.Advisories) != 0 {
-		t.Fatalf("service = %+v", s)
-	}
-	// un préfixe d'identifiant suffit, une option explicite l'emporte, un conteneur inconnu ou invérifiable est refusé
-	if code := r.run("add", "front2", "--container", "c1web", "--service", "autre", "--yes"); code != 0 {
-		t.Fatalf("code %d\n%s", code, r.out)
-	}
-	if cfg, _ := config.Load(r.cfg); cfg.Services[1].Service != "autre" {
-		t.Fatalf("l'option explicite doit l'emporter : %+v", cfg.Services[1])
-	}
-	before := r.cfgText()
-	for _, tc := range []struct{ ref, want string }{{"nope", "aucun conteneur"}, {"ghost-1", "n'est pas celui du conteneur"}, {"stack-", "aucun conteneur"}, {"c1", "aucun conteneur"}} {
-		r.fresh()
-		if code := r.run("add", "x", "--container", tc.ref, "--yes"); code != 1 {
-			t.Fatalf("%s : code %d\n%s", tc.ref, code, r.out)
-		}
-		r.must(tc.want)
-	}
-	if r.cfgText() != before {
-		t.Fatal("un refus ne modifie rien")
-	}
-	for _, l := range r.docker.seen {
-		if strings.Contains(l, "Config.Env") {
-			t.Fatalf("jamais l'environnement : %s", l)
-		}
-	}
-}
-
 func TestInitBlocksWhenTheConfigurationFolderCannotBeUsed(t *testing.T) {
 	r := newInitRig(t)
 	notADir := filepath.Join(r.dir, "afile")
-	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r.cfg = filepath.Join(notADir, "etc", "updates.toml")
+	os.WriteFile(notADir, []byte("x"), 0o644)
+	r.vars["CONFIGURATION_DIRECTORY"] = filepath.Join(notADir, "etc")
 	if code := r.run("init", "--yes", "--skip-checks"); code != 1 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	r.must("✗ Dossier de configuration")
 	r.must("install -d -m 755 -o root -g root")
-	if r.docker.ran("docker ps") {
-		t.Fatal("pas de découverte")
+	if len(r.detected) != 0 {
+		t.Fatal("pas de détection")
+	}
+}
+
+const initHeader = "# Configuration de dockbump, écrite par « dockbump init » le "
+
+// initMid : du délai à la première pile, commentaires compris.
+const initMid = "delai = \"3d\"\n\n# Une section par pile suivie ; une pile absente d'ici n'est jamais touchée.\n" +
+	"# mode : \"notify\" prévient sans rien installer · \"auto\" installe seul · \"manual\" ne fait rien.\n" +
+	"# ignorer : services de la pile à laisser de côté. [pile.service] : réglage d'un seul service.\n\n"
+
+// --yes : toutes les piles qui ont quelque chose à suivre, en notify ; jamais auto sans le demander.
+func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
+	r := newInitRig(t)
+	only := stackSvc("dbonly", "db", "postgres:17")
+	only.Excluded = "base de données : écartée d'office"
+	broken := stackSvc("broken", "web", "nginx")
+	broken.Problem = "fichier compose illisible"
+	r.world = append(r.world, &stacks.Stack{Name: "dbonly", Services: []*stacks.Service{only}}, &stacks.Stack{Name: "broken", Services: []*stacks.Service{broken}})
+	if code := r.run("init", "--yes"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	got := r.read()
+	if !strings.HasPrefix(got, initHeader) || !strings.Contains(got, "le 2026-10-19") ||
+		!strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	if fi, _ := os.Stat(r.cfg); fi.Mode().Perm() != 0o644 {
+		t.Fatalf("droits %v", fi.Mode())
+	}
+	for _, want := range []string{
+		"Piles Compose trouvées", "  1  app      1 service    db écarté (base de données)",
+		"dbonly   —            rien à suivre (base de données)", "broken   —            ✗ web : fichier compose illisible",
+		"c'est écrit : " + r.cfg + " (3 piles, aucune en auto)", "Aucune mise à jour lancée",
+		" │  📦 3 piles     app · edge · other\n", " │  🔔 prévenir    partout : dès qu'une version sort ; c'est vous qui l'installez\n",
+		" │  ⏳ 3 jours     avant d'installer une nouvelle version, en auto (aucune pile n'y est)\n",
+	} {
+		r.must(want)
+	}
+	if r.detected[0] != nil {
+		t.Fatal("init détecte toutes les piles")
+	}
+	if strings.Contains(got, "mode = \"auto\"") {
+		t.Fatal("jamais auto sans le demander")
+	}
+}
+
+func TestInitIncludeExcludeAndModeFlags(t *testing.T) {
+	r := newInitRig(t)
+	if code := r.run("init", "--yes", "--include", "app,other", "--exclude=other", "--mode", "auto"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"auto\"\n") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	r.must("(1 pile, en auto)")
+	r = newInitRig(t)
+	if code := r.run("init", "--yes", "--exclude", "app,edge,other"); code != 1 {
+		t.Fatalf("tout exclu : code %d", code)
+	}
+	r.must("aucune pile retenue")
+	r = newInitRig(t)
+	r.world = nil
+	if code := r.run("init", "--yes"); code != 1 {
+		t.Fatalf("aucune pile : code %d", code)
+	}
+	r.must("aucune pile Docker Compose")
+}
+
+func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
+	r := newInitRig(t)
+	r.writeCfg("[edge]\n")
+	if code := r.run("init", "--yes"); code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	r.must(" existe déjà   rien n'est changé\n │\n │  Pour suivre une pile de plus :\n │       sudo dockbump add PILE\n")
+	r.must(" │  Pour tout refaire (l'ancien fichier est gardé en copie) :\n │       sudo dockbump init --force\n ╰─\n")
+	if r.read() != "[edge]\n" || len(r.detected) != 0 {
+		t.Fatal("fichier existant : rien n'est détecté ni écrit")
+	}
+	r.fresh()
+	if code := r.run("init", "--yes", "--force", "--include", "app"); code != 0 {
+		t.Fatalf("--force : code %d\n%s", code, r.out)
+	}
+	if got := r.read(); !strings.HasSuffix(got, "\n[app]\nmode = \"notify\"\n") || strings.Contains(got, "[edge]") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	if len(r.backups()) != 1 {
+		t.Fatalf("sauvegardes : %v", r.backups())
+	}
+	r.must(" ◆ Ce qui sera écrit   " + r.cfg)
+	r.must(" ╰─ l'ancien fichier est gardé en copie (config.toml.bak-<date>)\n")
+	r.mustNot("-[edge]") // un aperçu en clair, pas un diff de tout le fichier
+	if b := r.backups(); len(b) == 1 {
+		r.must("copie de l'ancien fichier : " + b[0])
+	}
+}
+
+func TestInitInteractiveSession(t *testing.T) {
+	r := newInitRig(t)
+	// numéros (une réponse incomprise d'abord), modes en une question (idem ; 2 n'est pas choisie), écriture
+	r.env.Stdin = lines("9", "3, 1", "rapide", "2=auto", "3=auto", "o")
+	if code := r.run("init"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n\n[other]\nmode = \"auto\"\n") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	r.must("réponse non comprise : des numéros entre 1 et 3")
+	r.must("réponse non comprise : Entrée, un mode")
+	r.must(" ◆ Ce qui sera écrit   " + r.cfg + "\n │\n │  📦 2 piles     app · other\n")
+	r.must(" │  🔔 prévenir    dès qu'une version sort ; c'est vous qui l'installez : app\n")
+	r.must(" │  ⚡ auto        installe seul les nouvelles versions, et vous le dit : other\n")
+	r.must(" │  ⏳ 3 jours     avant d'installer une nouvelle version, en auto\n")
+	r.mustNot("de côté")
+	r.must("(2 piles, dont 1 en auto)")
+	if len(r.docker.mutated) != 0 {
+		t.Fatalf("init n'active jamais le minuteur : %v", r.docker.mutated)
+	}
+	for answers, want := range map[string]string{"": "[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n",
+		"auto": "[app]\nmode = \"auto\"\n\n[edge]\nmode = \"auto\"\n\n[other]\nmode = \"auto\"\n"} {
+		r = newInitRig(t)
+		r.env.Stdin = lines("tout", answers, "o")
+		if code := r.run("init"); code != 0 {
+			t.Fatalf("code %d\n%s", code, r.out)
+		}
+		if got := r.read(); !strings.HasSuffix(got, want) {
+			t.Fatalf("mode %q : fichier :\n%s", answers, got)
+		}
+	}
+}
+
+func TestInitInteractiveStopsOrDeclinesWithoutWriting(t *testing.T) {
+	for name, answers := range map[string]*strings.Reader{
+		"réponses épuisées": lines("1"),
+		"aucune pile":       lines("", "q"),
+		"Entrée seule":      lines("", ""),
+		"refus d'écrire":    lines("1", "", "n"),
+	} {
+		r := newInitRig(t)
+		r.env.Stdin = answers
+		if code := r.run("init"); code != 1 {
+			t.Fatalf("%s : code %d\n%s", name, code, r.out)
+		}
+		if _, there := exists(r.cfg); there {
+			t.Fatalf("%s : rien n'est écrit", name)
+		}
+	}
+	r := newInitRig(t)
+	if code := r.run("--dry-run", "init", "--yes"); code != 0 {
+		t.Fatalf("simulation : code %d", code)
+	}
+	r.must("[simulation] rien n'est écrit")
+	if _, there := exists(r.cfg); there {
+		t.Fatal("simulation : rien n'est écrit")
 	}
 }
 
 // ── installation par init ──
 
-// bare : une machine neuve (ni dossiers ni unités ni binaire installé) ; le binaire en cours est « src ».
-func newBareRig(t *testing.T) *initRig {
-	r := newInitRig(t)
-	for _, d := range []string{r.env.UnitDir, filepath.Dir(r.paths.StateFile), filepath.Dir(r.paths.LockFile), filepath.Dir(r.paths.NotifyURLFile)} {
+// newBareRig : machine neuve (ni dossiers, ni unités, ni binaire installé) ; le binaire en cours est « src ».
+func newBareRig(t *testing.T) *rig {
+	r := newRig(t, "")
+	for _, d := range []string{r.cfgDir, r.stateDir} {
 		os.RemoveAll(d)
 	}
-	r.env.InstallBin = filepath.Join(r.dir, "sbin", "docker-update")
+	r.env.Binary = filepath.Join(r.dir, "src")
+	os.WriteFile(r.env.Binary, []byte("#!/bin/sh\necho nouveau\n"), 0o755)
+	r.env.InstallBin = filepath.Join(r.dir, "sbin", "dockbump")
 	return r
 }
 
@@ -680,39 +337,47 @@ func TestInitInstallsEverythingItself(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	for _, d := range []string{filepath.Dir(r.cfg), filepath.Dir(r.paths.StateFile), filepath.Join(filepath.Dir(r.paths.StateFile), "docker"), filepath.Dir(r.paths.LockFile)} {
-		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
-			t.Fatalf("dossier %s non créé", d)
-		}
-	}
-	for _, d := range []string{filepath.Dir(r.paths.StateFile), filepath.Join(filepath.Dir(r.paths.StateFile), "docker")} {
-		if fi, _ := os.Stat(d); fi.Mode().Perm() != 0o700 {
-			t.Fatalf("%s doit être en 700 : %v", d, fi.Mode())
+	for d, mode := range map[string]os.FileMode{r.cfgDir: 0o755, r.stateDir: 0o700, filepath.Join(r.stateDir, "docker"): 0o700} {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() || fi.Mode().Perm() != mode {
+			t.Fatalf("dossier %s : %v %v", d, err, fi)
 		}
 	}
 	fi, err := os.Stat(r.env.InstallBin)
-	if err != nil || fi.Mode().Perm() != 0o755 {
+	if err != nil || fi.Mode().Perm() != 0o755 || !sameContent(r.env.Binary, r.env.InstallBin) {
 		t.Fatalf("binaire installé : %v %v", err, fi)
 	}
-	if !sameContent(r.env.Binary, r.env.InstallBin) {
-		t.Fatal("le binaire installé doit être une copie du binaire en cours")
-	}
-	svc, err := os.ReadFile(filepath.Join(r.env.UnitDir, "docker-update.service"))
-	if err != nil || !strings.Contains(string(svc), "ExecStart="+r.env.InstallBin+" --config "+r.cfg+" check") || strings.Contains(string(svc), "tirelire") {
+	svc, err := os.ReadFile(filepath.Join(r.env.UnitDir, "dockbump.service"))
+	if err != nil || !strings.Contains(string(svc), "ExecStart="+r.env.InstallBin+" run\n") || strings.Contains(string(svc), "--config") {
 		t.Fatalf("unité de service : %v\n%s", err, svc)
 	}
-	if fi, _ := os.Stat(filepath.Join(r.env.UnitDir, "docker-update.timer")); fi == nil || fi.Mode().Perm() != 0o644 {
+	if fi, _ := os.Stat(filepath.Join(r.env.UnitDir, "dockbump.timer")); fi == nil || fi.Mode().Perm() != 0o644 {
 		t.Fatal("minuteur non écrit en 644")
 	}
-	if join(r.docker.systemctl) != "systemctl daemon-reload,systemctl enable --now docker-update.timer" {
-		t.Fatalf("commandes systemctl : %v", r.docker.systemctl)
+	if join(r.docker.mutated) != "systemctl daemon-reload,systemctl daemon-reload" {
+		t.Fatalf("commandes systemctl (jamais le minuteur) : %v", r.docker.mutated)
 	}
+	// la page de suivi : unité posée en 644 avec le chemin du binaire, dossier page/ en 755 (l'état reste en 700), rien d'activé
+	pu, err := os.ReadFile(filepath.Join(r.env.UnitDir, pageUnit))
+	if err != nil || !strings.Contains(string(pu), "ExecStart="+r.env.InstallBin+" page\n") {
+		t.Fatalf("unité de la page : %v\n%s", err, pu)
+	}
+	if fi, _ := os.Stat(filepath.Join(r.env.UnitDir, pageUnit)); fi == nil || fi.Mode().Perm() != 0o644 {
+		t.Fatal("unité de la page non écrite en 644")
+	}
+	if fi, err := os.Stat(filepath.Join(r.stateDir, "page")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("dossier page/ : %v %v", err, fi)
+	}
+	r.must("• installer l'unité systemd " + pageUnit + " (page de suivi, facultative ; pas activée, à faire ensuite si elle vous sert) :\n │       sudo systemctl enable --now " + pageUnit + "\n")
 	if _, there := exists(r.cfg); !there {
 		t.Fatal("la configuration doit être écrite ensuite")
 	}
-	r.must("À installer :")
-	r.must("Vérification après installation")
-	r.must("minuteur activé")
+	r.must("Ce que je vais faire")
+	r.must("• installer le binaire dans " + filepath.Dir(r.env.InstallBin) + "\n")
+	r.must("• installer l'unité systemd dockbump.service")
+	r.must("• créer " + r.cfgDir + ", " + r.stateDir + ", ")
+	r.must("✓ installé")
+	r.mustNot("Dossier du verrou") // le plan le crée : pas un problème à afficher
+	r.must("sudo systemctl enable --now dockbump.timer")
 }
 
 func TestInitInstallNeedsRootAndAsksFirst(t *testing.T) {
@@ -721,17 +386,17 @@ func TestInitInstallNeedsRootAndAsksFirst(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 1 {
 		t.Fatalf("code %d", code)
 	}
-	r.must("sudo docker-update init")
-	if _, there := exists(r.env.InstallBin); there || len(r.docker.systemctl) != 0 {
+	r.must("sudo " + r.env.Binary + " init\n")
+	r.mustNot("install -d") // pas de dossier à créer à la main
+	if _, there := exists(r.env.InstallBin); there || len(r.docker.mutated) != 0 {
 		t.Fatal("rien n'est installé sans root")
 	}
-	// interactif, refus : rien n'est installé, la suite continue
 	r.fresh()
 	r.env.Euid = func() int { return 0 }
 	r.env.Stdin = strings.NewReader("n\n" + strings.Repeat("\n", 40))
 	r.run("init")
 	r.must("installation ignorée")
-	if _, there := exists(r.env.InstallBin); there || len(r.docker.systemctl) != 0 {
+	if _, there := exists(r.env.InstallBin); there || len(r.docker.mutated) != 0 {
 		t.Fatal("refus : rien n'est installé")
 	}
 }
@@ -742,7 +407,7 @@ func TestInitInstallDryRunNoInstallAndExistingUnitsAreKept(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	r.must("[simulation] rien n'est installé")
-	if _, there := exists(r.env.InstallBin); there || len(r.docker.systemctl) != 0 {
+	if _, there := exists(r.env.InstallBin); there || len(r.docker.mutated) != 0 {
 		t.Fatal("simulation : rien n'est installé")
 	}
 	r.fresh()
@@ -752,16 +417,19 @@ func TestInitInstallDryRunNoInstallAndExistingUnitsAreKept(t *testing.T) {
 	if _, there := exists(r.env.InstallBin); there {
 		t.Fatal("--no-install : pas de binaire installé")
 	}
-	// une unité adaptée par l'utilisateur n'est jamais écrasée
 	r = newBareRig(t)
 	os.MkdirAll(r.env.UnitDir, 0o755)
-	mine := filepath.Join(r.env.UnitDir, "docker-update.service")
+	mine := filepath.Join(r.env.UnitDir, "dockbump.service")
 	os.WriteFile(mine, []byte("[Service]\n# adaptée\n"), 0o644)
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	if b, _ := os.ReadFile(mine); string(b) != "[Service]\n# adaptée\n" {
-		t.Fatalf("unité écrasée : %s", b)
+	// sans marqueur de version, c'est une unité ancienne : remplacée, l'ancienne gardée en sauvegarde
+	r.must("• mettre à jour l'unité systemd dockbump.service")
+	if baks, _ := filepath.Glob(mine + ".bak-*"); len(baks) != 1 {
+		t.Fatalf("sauvegardes : %v", baks)
+	} else if b, _ := os.ReadFile(baks[0]); string(b) != "[Service]\n# adaptée\n" {
+		t.Fatalf("sauvegarde : %s", b)
 	}
 }
 
@@ -777,30 +445,121 @@ func TestInitReplacesAnOutdatedInstalledBinary(t *testing.T) {
 	}
 }
 
-func TestTheTimerIsEnabledOnlyWithConsent(t *testing.T) {
-	r := newInitRig(t) // unités en place, minuteur non activé
-	log := func(string) {}
-	enable := func(yes bool, answers string) []string {
-		r.docker.systemctl = nil
-		r.env.Stdin = strings.NewReader(answers)
-		enableTimer(r.env, r.docker, newPrompter(r.env), yes, log)
-		return r.docker.systemctl
+// Une unité d'une version plus ancienne (ancien format, --config) est mise à jour par init, après sauvegarde ; une
+// unité déjà à la version courante (même adaptée) n'est pas touchée.
+func TestInitUpdatesAnOutdatedUnitAfterABackup(t *testing.T) {
+	r := newInitRig(t)
+	installEverything(r)
+	unit := filepath.Join(r.env.UnitDir, "dockbump.service")
+	old := "[Service]\nExecStart=/usr/local/sbin/dockbump --config /etc/dockbump/updates.toml check\n"
+	os.WriteFile(unit, []byte(old), 0o644)
+	r.fresh()
+	if code := r.run("init", "--check"); code != 1 {
+		t.Fatalf("--check : code %d", code)
 	}
-	if got := enable(false, ""); len(got) != 0 {
-		t.Fatalf("sans réponse : %v", got)
+	r.must("⚠ Unités systemd — dockbump.service d'une version plus ancienne")
+	r.must("sudo dockbump migrate")
+	r.fresh()
+	if code := r.run("init", "--yes"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	if got := enable(false, "n\n"); len(got) != 0 {
-		t.Fatalf("refus : %v", got)
+	r.must("• mettre à jour l'unité systemd dockbump.service")
+	if b, _ := os.ReadFile(unit); string(b) != renderUnit(r.env, deploy.Service) {
+		t.Fatalf("unité non mise à jour :\n%s", b)
 	}
-	if got := enable(false, "o\n"); join(got) != "systemctl enable --now docker-update.timer" {
-		t.Fatalf("accord : %v", got)
+	baks, _ := filepath.Glob(unit + ".bak-*")
+	if len(baks) != 1 {
+		t.Fatalf("sauvegardes : %v", baks)
 	}
-	if got := enable(true, ""); len(got) != 1 {
-		t.Fatalf("--yes : %v", got)
+	if b, _ := os.ReadFile(baks[0]); string(b) != old {
+		t.Fatal("sauvegarde différente de l'ancienne unité")
 	}
-	r.docker.reply["systemctl is-enabled docker-update.timer"] = dockerx.Result{}
-	r.docker.reply["systemctl is-active docker-update.timer"] = dockerx.Result{}
-	if got := enable(true, ""); len(got) != 0 {
-		t.Fatalf("déjà activé : %v", got)
+	if join(r.docker.mutated) != "systemctl daemon-reload" {
+		t.Fatalf("commandes : %v", r.docker.mutated)
+	}
+	adapted := renderUnit(r.env, deploy.Service) + "# adaptée\n"
+	os.WriteFile(unit, []byte(adapted), 0o644)
+	r = newInitRig(t)
+	os.WriteFile(filepath.Join(r.env.UnitDir, "dockbump.service"), []byte(adapted), 0o644)
+	r.run("init", "--yes")
+	if b, _ := os.ReadFile(filepath.Join(r.env.UnitDir, "dockbump.service")); string(b) != adapted {
+		t.Fatal("unité à la version courante écrasée")
+	}
+}
+
+// Ce qui va bien tient en une ligne par groupe ; ce qui reste à faire vient à la fin, numéroté.
+func TestInitSummaryAndWhatIsLeftToDo(t *testing.T) {
+	r := newInitRig(t)
+	if code := r.run("init", "--yes"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	r.must(" │  ✓ Docker 27.0.1 · Compose 2.29.0 · buildx\n")
+	r.must(" │  ✓ GitHub et Docker Hub joignables\n")
+	r.mustNot("Webhook de notification") // pas un problème d'installation : dans « Reste à faire »
+	r.must(" ◆ Reste à faire   dans l'ordre\n │\n │  1. Brancher les notifications")
+	r.must("\n │       sudo dockbump set-webhook\n │\n │  2. Faire un premier passage")
+	r.must("\n │       sudo dockbump check\n │\n │  3. Seulement si ce passage dit « privée sans identifiants lisibles »")
+	r.must("\n │       sudo env DOCKER_CONFIG=" + r.stateDir + "/docker docker login <registre> -u <compte> --password-stdin\n")
+	r.must(" ╰─ Ensuite, pour un passage automatique toutes les heures (observation seulement, ni message ni installation) :\n        sudo systemctl enable --now dockbump.timer")
+	installEverything(r)
+	r = newInitRig(t)
+	installEverything(r)
+	r.run("init", "--yes")
+	r.must(" ◆ Reste à faire   dans l'ordre\n │\n │  1. Faire un premier passage")
+	r.mustNot("  2. ")
+	r.mustNot("systemctl enable")
+}
+
+func TestParseModes(t *testing.T) {
+	chosen := []int{0, 2}
+	for in, want := range map[string]string{"": "map[] ", "auto": "map[] auto", "3=auto": "map[2:auto] ", " 1=manual , 3=auto": "map[0:manual 2:auto] "} {
+		m, all, ok := parseModes(in, chosen)
+		if got := fmt.Sprint(m) + " " + all; !ok || got != want {
+			t.Errorf("%q : %q %v ; attendu %q", in, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"2=auto", "3=rapide", "rapide", "3", "x=auto"} {
+		if _, _, ok := parseModes(bad, chosen); ok {
+			t.Errorf("%q accepté", bad)
+		}
+	}
+}
+
+func TestShortTexts(t *testing.T) {
+	if got := shortProblem(`docker compose config a échoué : compose file "/srv/w/compose.base.yml" is invalid: open /srv/w/compose.base.yml: no such file or directory`); got != "compose.base.yml introuvable" {
+		t.Errorf("problème : %q", got)
+	}
+	for in, want := range map[string]string{
+		"base de données : une montée de version…": "base de données", "image épinglée par digest dans le compose : gérée à la main": "épinglée par digest",
+		"image construite localement (build dans le compose) : aucun registre": "construite ici", "proxy du socket Docker : on n'y touche pas": "proxy du socket",
+	} {
+		if got := shortReason(in); got != want {
+			t.Errorf("%q : %q", in, got)
+		}
+	}
+	if p := (palette{on: true}); p.ok("✓") != "\x1b[32m✓\x1b[0m" || (palette{}).ok("✓") != "✓" {
+		t.Error("couleurs")
+	}
+}
+
+// Une Entrée pressée pendant une attente n'est pas une réponse : sur un terminal, ce qui a été tapé avant la question est
+// oublié ; une réponse vide fait reposer la question.
+func TestTypeAheadIsDroppedAndAnEmptyAnswerAsksAgain(t *testing.T) {
+	r := newInitRig(t)
+	p := &prompter{r: bufio.NewReader(strings.NewReader("tapé trop tôt\nvraie réponse\n")), out: io.Discard}
+	if a, _ := p.ask("? "); a != "tapé trop tôt" { // sans terminal : rien n'est oublié
+		t.Fatalf("réponse %q", a)
+	}
+	p.drop = func() bool { return true }
+	if _, err := p.ask("? "); err == nil {
+		t.Fatal("ce qui était déjà tapé doit être oublié")
+	}
+	r.env.Stdin = lines("", "1", "", "o")
+	if code := r.run("init"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	r.must("tapez les numéros des piles à suivre")
+	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n") {
+		t.Fatalf("fichier :\n%s", got)
 	}
 }

@@ -7,5 +7,5 @@ state.json
 config.json
 updates.toml
 # binaires Go
-/docker-update
+/dockbump
 /dist/

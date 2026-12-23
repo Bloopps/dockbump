@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/fakeworld"
 )
 
 // ── TestCycle ───────────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ func TestCycle_NewDigestIsDeferredThenApplied(t *testing.T) {
 	b.eq(b.cmds("docker", "tag")[0], []string{"docker", "tag", "traefik@" + dg(2), "traefik:v3.6"})
 	b.eq(len(b.posts), 1)
 	b.in("Mises à jour réussies", b.posts[0].content())
-	b.in("traefik → "+dg(2)[7:19], b.posts[0].content())
+	b.in("traefik : "+dg(1)[7:19]+" → "+dg(2)[7:19], b.posts[0].content())
 }
 
 func TestCycle_OrderOfOperations(t *testing.T) {
@@ -213,16 +213,17 @@ func TestFailures_SmokeTest(t *testing.T) {
 	u := b.make([]M{svc(M{"smoke_url": url, "smoke_expect": []int{302, 401}})}, mk{Settings: M{"default_cooldown": "0"}})
 	b.httpCodes[url] = 0 // le site ne répond pas après la mise à jour
 	b.eq(b.cycle(u, true), 1)
-	b.eq(b.containerImage("/stack/traefik", "traefik"), id(2), "test de fumée en échec : alerte, aucun retour arrière")
+	b.eq(b.containerImage("/stack/traefik", "traefik"), id(2), "verifier_url en échec : alerte, aucun retour arrière")
 	b.eq(len(b.world.Ups), 1)
-	b.in("test de fumée", b.logtext())
+	b.in("verifier_url https://exemple.test/ : HTTP 0", b.logtext())
+	b.in("toujours ainsi après 180 s", b.logtext())
 	five := 0
 	for _, s := range b.sleeps {
 		if s == 5*time.Second {
 			five++
 		}
 	}
-	b.ok(five >= 2, "trois essais espacés")
+	b.eq(five, 180/5, "essais toutes les 5 s jusqu'à attente_sante")
 }
 
 func TestFailures_SmokeTestPasses(t *testing.T) {
@@ -242,28 +243,42 @@ func TestModes_NotifyModeNotifiesOnceAndNeverApplies(t *testing.T) {
 	b := newBase(t)
 	b.traefik()
 	b.newRemote(2)
+	b.world.Labels["id-traefik-old"] = map[string]any{"org.opencontainers.image.version": "v3.6.2"}
+	b.vers = map[string]string{"traefik:v3.6@" + dg(2): "3.6.3"}
 	u := b.make([]M{svc(M{"mode": "notify", "cooldown": "1d"})})
 	b.cycle(u, true)
-	b.eq(len(b.posts), 0)
+	b.eq(len(b.posts), 1, "prévenu dès que la version est vue : le délai ne joue qu'en auto")
 	b.clock.days(1.1)
 	b.cycle(u, true)
 	b.cycle(u, true)
-	b.eq(len(b.posts), 1)
+	b.eq(len(b.posts), 1, "une seule fois")
 	b.eq(len(b.world.Ups), 0)
 	content := b.posts[0].content()
-	b.in("Nouvelles versions prêtes", content)
-	b.in("docker-update now <service> --yes", content)
-	b.regex(`traefik\s+`+dg(2)[7:19]+`\s+1 j`, content)
+	b.in("Nouvelles versions disponibles", content)
+	b.in("dockbump now <service> --yes", content)
+	b.regex(`traefik\s+3\.6\.2 → 3\.6\.3`, content)
 }
 
-// Proposition 3 : « prête » n'est marquée notifiée qu'après un envoi réussi.
+// Le délai court toujours en auto, compté depuis la première fois vue, même si le service était en notify entre-temps.
+func TestModes_SwitchingToAutoStillWaitsForTheDelay(t *testing.T) {
+	b := newBase(t)
+	b.traefik()
+	b.newRemote(2)
+	b.cycle(b.make([]M{svc(M{"mode": "notify", "cooldown": "1d"})}), true)
+	u := b.make([]M{svc(M{"cooldown": "1d"})})
+	b.cycle(u, true)
+	b.eq(len(b.world.Ups), 0, "prévenu, mais pas encore installable")
+	b.clock.days(1.1)
+	b.cycle(u, true)
+	b.eq(len(b.world.Ups), 1)
+}
+
+// « disponible » n'est marquée notifiée qu'après un envoi réussi.
 func TestModes_NotifyModeRetriesAfterAFailedDelivery(t *testing.T) {
 	b := newBase(t)
 	b.traefik()
 	b.newRemote(2)
 	u := b.make([]M{svc(M{"mode": "notify", "cooldown": "1d"})})
-	b.cycle(u, true)
-	b.clock.days(1.1)
 	real := u.notifier.Post
 	u.notifier.Post = func(url string, body []byte, headers map[string]string) error { return errString("réseau coupé") }
 	b.cycle(u, true)
@@ -348,15 +363,32 @@ func TestModes_HoldSurvivesRestart(t *testing.T) {
 func TestModes_Skips(t *testing.T) {
 	b := newBase(t)
 	b.world.Add("pinned", "/s/p", "p", "app:1@sha256:"+string(bytes.Repeat([]byte("a"), 64)), 1)
-	b.world.Add("absent", "/s/a", "a", "app2:1", 1, fakeworld.Absent())
 	b.world.Add("local", "/s/l", "l", "app3:1", 1, fakeworld.NoDigests())
 	b.world.Registry["app3:1"] = manifest(9)
-	u := b.make([]M{svcN("pinned", "/s/p", "p", nil), svcN("absent", "/s/a", "a", nil), svcN("local", "/s/l", "l", nil)})
+	u := b.make([]M{svcN("pinned", "/s/p", "p", nil), svcN("local", "/s/l", "l", nil)})
 	b.eq(b.cycle(u, true), 0)
 	text := b.logtext()
 	b.in("épinglée", text)
-	b.in("conteneur absent", text)
 	b.in("sans digest", text)
+	b.eq(len(b.world.Ups), 0)
+}
+
+// Un service suivi qui n'a plus de conteneur, même arrêté (down partiel) : erreur signalée une fois, pas « ignoré ».
+func TestModes_MissingContainerIsAnErrorReportedOnce(t *testing.T) {
+	b := newBase(t)
+	b.world.Add("absent", "/s/a", "a", "app2:1", 1, fakeworld.Absent())
+	services := []M{svcN("absent", "/s/a", "a", nil)}
+	b.eq(b.cycle(b.make(services), false), 1, "check le signale")
+	b.in("absent: ERREUR — aucun conteneur, même arrêté", b.logtext())
+	b.eq(b.cycle(b.make(services), true), 1)
+	b.eq(len(b.posts), 1)
+	b.in("aucun conteneur, même arrêté", b.allPosts())
+	b.in("« docker compose --project-directory /s/a up -d a »", b.allPosts())
+	b.eq(b.cycle(b.make(services), true), 1)
+	b.eq(len(b.posts), 1, "une seule alerte tant que rien ne change")
+	u := b.make(services)
+	b.hold(u, true, "absent")
+	b.eq(b.cycle(u, true), 0, "en pause : retiré exprès")
 	b.eq(len(b.world.Ups), 0)
 }
 
@@ -422,12 +454,12 @@ func TestModes_BuildxReadsTheRawManifestAndNotATemplate(t *testing.T) {
 func (b *env) stack(n int) []M {
 	names := []string{"migrate", "web", "admin"}[:n]
 	for _, s := range names {
-		b.world.Add(s, "/stack/tirelire", s, "ghcr.io/org/tirelire:main", 1)
+		b.world.Add(s, "/stack/boutique", s, "ghcr.io/org/boutique:main", 1)
 	}
-	b.world.Registry["ghcr.io/org/tirelire:main"] = manifest(2)
+	b.world.Registry["ghcr.io/org/boutique:main"] = manifest(2)
 	var out []M
 	for _, s := range names {
-		out = append(out, svcN(s, "/stack/tirelire", s, M{"group": "tirelire"}))
+		out = append(out, svcN(s, "/stack/boutique", s, M{"group": "boutique"}))
 	}
 	return out
 }
@@ -448,7 +480,7 @@ func TestGroups_FailureStopsThereAndLeavesEverythingAsIs(t *testing.T) {
 	orig := b.world.Run
 	u.run = wrapRunner{b.world, func(argv []string, mutating bool, timeout time.Duration) dockerx.Result {
 		if argv[0] == "docker" && argv[1] == "compose" && contains(argv, "up") && argv[len(argv)-1] == "admin" &&
-			b.world.Tags["ghcr.io/org/tirelire:main"] == id(2) {
+			b.world.Tags["ghcr.io/org/boutique:main"] == id(2) {
 			b.world.Ups = append(b.world.Ups, fakeworld.Up{Service: "admin", Image: "échec"})
 			return dockerx.Result{RC: 1, Err: "unhealthy"}
 		}
@@ -456,7 +488,7 @@ func TestGroups_FailureStopsThereAndLeavesEverythingAsIs(t *testing.T) {
 	}}
 	b.eq(b.cycle(u, true), 1)
 	for _, s := range []string{"migrate", "web"} {
-		b.eq(b.containerImage("/stack/tirelire", s), id(2), s+" reste mis à jour")
+		b.eq(b.containerImage("/stack/boutique", s), id(2), s+" reste mis à jour")
 	}
 	b.eq(ups(b.world), []string{"migrate", "web", "admin"}, "aucun redémarrage en sens inverse")
 	msg := b.allPosts()
@@ -480,12 +512,12 @@ func TestGroups_SharedRefKeepsTimerWhenOnlyOneMemberIsUpToDate(t *testing.T) {
 	b := newBase(t)
 	u := b.make(b.stack(2))
 	b.cycle(u, true)
-	t0 := u.state.Images["ghcr.io/org/tirelire:main"].FirstSeen
+	t0 := u.state.Images["ghcr.io/org/boutique:main"].FirstSeen
 	// migrate passe à jour tout seul, web reste en retard
-	b.world.Images["id-migrate-old"] = []string{"ghcr.io/org/tirelire@" + dg(2)}
+	b.world.Images["id-migrate-old"] = []string{"ghcr.io/org/boutique@" + dg(2)}
 	b.clock.days(1)
 	b.cycle(u, true)
-	b.eq(u.state.Images["ghcr.io/org/tirelire:main"].FirstSeen, t0)
+	b.eq(u.state.Images["ghcr.io/org/boutique:main"].FirstSeen, t0)
 }
 
 func TestGroups_NowTargetsGroupByName(t *testing.T) {
@@ -493,7 +525,7 @@ func TestGroups_NowTargetsGroupByName(t *testing.T) {
 	u := b.make(b.stack(3), mk{Settings: M{"default_cooldown": "30d"}})
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
-	b.eq(b.nowCmd(u, true, "tirelire"), 0)
+	b.eq(b.nowCmd(u, true, "boutique"), 0)
 	b.eq(ups(b.world), []string{"migrate", "web", "admin"})
 }
 

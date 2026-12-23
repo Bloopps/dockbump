@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -126,18 +127,20 @@ func encode(v any) []byte {
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
-// asciiHeader remplace chaque caractère non ASCII par « ? » (comme `encode("ascii", "replace")`).
-func asciiHeader(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r < 0x80 {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('?')
-		}
+// titleHeader : un titre dans un en-tête HTTP. Les accents y passent encodés (RFC 2047), que ntfy sait relire ; un titre
+// sans accent reste tel quel.
+func titleHeader(s string) string { return mime.BEncoding.Encode("utf-8", s) }
+
+// Budget : longueur du corps d'un message (caractères). Discord coupe à 2000 ; ntfy à 4096 octets, accents compris.
+func Budget(format string) int {
+	if format == FormatDiscord {
+		return ReportBudget
 	}
-	return b.String()
+	return LongBudget
 }
+
+// Ready dit si une adresse est enregistrée : sans elle, rien ne part et rien ne doit être retenu comme annoncé.
+func (n *Notifier) Ready() bool { return n.URL() != "" }
 
 // Send envoie un message. Sans URL (ou fichier illisible) : rien. En simulation : seulement journalisé.
 // Elle dit si le message est parti : faux seulement quand l'envoi a échoué (rien à renvoyer en simulation ou sans URL).
@@ -150,7 +153,7 @@ func (n *Notifier) Send(title, text, level string) bool {
 	if url == "" {
 		return true
 	}
-	headers := map[string]string{"User-Agent": "docker-update/1.0"}
+	headers := map[string]string{"User-Agent": "dockbump/1.0"}
 	var body []byte
 	switch n.Format {
 	case FormatDiscord:
@@ -162,7 +165,7 @@ func (n *Notifier) Send(title, text, level string) bool {
 		headers["Content-Type"] = "application/json"
 	case FormatNtfy:
 		body = []byte(text)
-		headers["Title"] = asciiHeader(title)
+		headers["Title"] = titleHeader(title)
 		if level == "error" {
 			headers["Priority"] = "high"
 		} else {

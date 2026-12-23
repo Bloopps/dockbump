@@ -1,14 +1,16 @@
 name: Release
+# Une version ne sort que quand le mainteneur pousse une étiquette vX.Y.Z : une fusion dans main ne publie rien.
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
-# Seul ce workflow peut écrire dans le dépôt (étiquette et release).
+# Seul ce workflow peut écrire dans le dépôt (étiquette et release) et signer l'origine des binaires.
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
-# Une seule publication à la fois : deux fusions rapprochées ne calculent pas la même étiquette.
+# Une seule publication à la fois.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -17,52 +19,40 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-go@v6
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.2"
+          go-version: "1.27.5"
           cache: false
-      - name: Étiquette de la release
-        id: tag
+      - name: L'étiquette vient de main
+        # Des serveurs peuvent installer cette version tout seuls : jamais un commit d'une autre branche.
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            tag="${GITHUB_REF_NAME}"
-          else
-            # Fusion sur main : étiquette suivante = dernier vX.Y.Z + 1 sur le correctif (v0.1.0 s'il n'y en a pas).
-            last="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
-            if [ -z "$last" ]; then tag="v0.1.0"; else
-              IFS=. read -r maj min pat <<< "${last#v}"
-              tag="v${maj}.${min}.$((pat + 1))"
-            fi
-            # Ce commit porte déjà une étiquette de version : rien à publier.
-            if git tag --points-at HEAD | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then tag=""; fi
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} n'est pas sur main : rien n'est publié"
+            exit 1
           fi
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "Étiquette : ${tag:-aucune (déjà étiquetée)}"
       - name: Tests
-        if: steps.tag.outputs.tag != ''
         run: go test -race -count=1 ./...
       - name: Compilation statique (linux amd64 et arm64)
-        if: steps.tag.outputs.tag != ''
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           mkdir -p dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
-              -ldflags "-s -w -X main.version=${TAG}" \
-              -o "dist/docker-update-linux-${arch}" ./cmd/docker-update
+              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
+              -o "dist/dockbump-linux-${arch}" ./cmd/dockbump
           done
-          (cd dist && sha256sum docker-update-linux-* | tee SHA256SUMS)
+          (cd dist && sha256sum dockbump-linux-* | tee SHA256SUMS)
+      - name: Attestation d'origine (gh attestation verify)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/dockbump-linux-*
       - name: Publication de la release
-        if: steps.tag.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           # Les notes : l'en-tête fixe (.github/release-header.md) puis la liste générée par GitHub, classée par .github/release.yml.
-          # --target crée l'étiquette sur ce commit quand elle n'existe pas encore (fusion sur main) ; sans effet sur une étiquette poussée.
-          gh release create "${TAG}" dist/* --title "${TAG}" --notes-file .github/release-header.md --generate-notes --target "${GITHUB_SHA}"
+          gh release create "${GITHUB_REF_NAME}" dist/* --title "${GITHUB_REF_NAME}" --notes-file .github/release-header.md --generate-notes --verify-tag

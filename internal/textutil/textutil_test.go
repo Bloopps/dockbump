@@ -467,3 +467,245 @@ func TestCompactRelease(t *testing.T) {
 		t.Errorf("corps absent : %#v", e)
 	}
 }
+
+func TestFloatingTagsAndMajorTag(t *testing.T) {
+	for tag, want := range map[string]bool{"latest": true, "main": true, "v3": false, "3.6": false, "": false} {
+		if got := IsFloating(tag); got != want {
+			t.Errorf("IsFloating(%q) = %v", tag, got)
+		}
+	}
+	for v, want := range map[string]string{"v3.6.2": "v3", "17.2": "17", "1.4.0-alpine": "1", "8": "8", "": "", "latest": "", "v": "", "2.x": "2"} {
+		if got := MajorTag(v); got != want {
+			t.Errorf("MajorTag(%q) = %q, attendu %q", v, got, want)
+		}
+	}
+}
+
+// ── version corrigée des avis ───────────────────────────────────────────────
+
+// Réponse réelle de GitHub (avis d'un dépôt, puis de la base globale) : plusieurs branches, chacune avec sa version.
+func TestCompactAdvisory_PatchedVersionPerRange(t *testing.T) {
+	repo := map[string]any{"ghsa_id": "GHSA-2222-3333-4444", "published_at": "2026-05-01T10:00:00Z", "severity": "medium", "summary": "s",
+		"vulnerabilities": []any{
+			map[string]any{"package": map[string]any{"ecosystem": "go", "name": "example.org/lib/v4"}, "vulnerable_version_range": "<= v4.1.6", "patched_versions": "v4.1.7"},
+			map[string]any{"package": map[string]any{"ecosystem": "go", "name": "example.org/lib/v3"}, "vulnerable_version_range": "all", "patched_versions": ""},
+		}}
+	a, ok := CompactAdvisory(repo)
+	if !ok || !slices.Equal(a.Ranges, []string{"<= v4.1.6", "all"}) || !slices.Equal(a.Patched, []string{"4.1.7", ""}) {
+		t.Fatalf("avis du dépôt : %+v", a)
+	}
+	if a.Pkg != "" {
+		t.Errorf("le paquet n'est gardé que pour la base globale : %q", a.Pkg)
+	}
+	if got := a.PatchedFor("4.1.2"); got != "4.1.7" {
+		t.Errorf("PatchedFor(4.1.2) = %q", got)
+	}
+	if got := a.PatchedFor("4.2.0"); got != "" {
+		t.Errorf("hors de toute plage : %q", got)
+	}
+
+	global := map[string]any{"ghsa_id": "GHSA-2222-3333-4444", "cve_id": "CVE-2024-28180", "published_at": "2024-03-07T22:54:44Z", "severity": "medium", "summary": "s",
+		"vulnerabilities": []any{
+			map[string]any{"package": map[string]any{"ecosystem": "go", "name": "example.org/lib/v4"}, "vulnerable_version_range": "< 4.0.1", "first_patched_version": "4.0.1"},
+			map[string]any{"package": map[string]any{"ecosystem": "go", "name": "example.org/lib/v3"}, "vulnerable_version_range": "< 3.0.3", "first_patched_version": "3.0.3"},
+			map[string]any{"package": map[string]any{"ecosystem": "go", "name": "example.org/old"}, "vulnerable_version_range": "<= 2.6.0", "first_patched_version": nil},
+		}}
+	g, ok := CompactGlobalAdvisory(global)
+	if !ok || g.Pkg != "example.org/lib/v4" || g.CVE != "CVE-2024-28180" || !slices.Equal(g.Patched, []string{"4.0.1", "3.0.3", ""}) {
+		t.Fatalf("avis global : %+v", g)
+	}
+	// plusieurs paquets dont les numéros se recoupent : une seule plage contient la version, ou on ne devine pas
+	if got := g.PatchedFor("4.0.0"); got != "4.0.1" {
+		t.Errorf("PatchedFor(4.0.0) = %q, attendu 4.0.1", got)
+	}
+	if got := g.PatchedFor("3.0.1"); got != "" {
+		t.Errorf("deux plages contiennent 3.0.1, avec des versions différentes : %q", got)
+	}
+	if got := g.PatchedFor("2.5.0"); got != "" {
+		t.Errorf("une plage sans correctif parmi d'autres : %q", got)
+	}
+	// plages d'un même paquet : celle qui contient la version donne la sienne
+	same := Advisory{Ranges: []string{"< 2.11.8", ">= 3.0.0, < 3.0.2"}, Patched: []string{"2.11.8", "3.0.2"}}
+	if same.PatchedFor("2.11.5") != "2.11.8" || same.PatchedFor("3.0.1") != "3.0.2" || same.PatchedFor("3.0.2") != "" {
+		t.Errorf("branches d'un même paquet : %q %q %q", same.PatchedFor("2.11.5"), same.PatchedFor("3.0.1"), same.PatchedFor("3.0.2"))
+	}
+}
+
+func TestCompactAdvisory_PatchedOmittedWhenUnknownOrUnreadable(t *testing.T) {
+	now := int64(1_000_000)
+	for name, vuln := range map[string]map[string]any{
+		"absente":      {"vulnerable_version_range": "< 1.2.3"},
+		"nulle":        {"vulnerable_version_range": "< 1.2.3", "first_patched_version": nil},
+		"vide":         {"vulnerable_version_range": "< 1.2.3", "patched_versions": ""},
+		"texte libre":  {"vulnerable_version_range": "< 1.2.3", "patched_versions": "next release, see <b>notes</b>"},
+		"pas du texte": {"vulnerable_version_range": "< 1.2.3", "patched_versions": 123},
+	} {
+		a, ok := CompactAdvisory(advisory(now, map[string]any{"vulnerabilities": []any{vuln}}))
+		if !ok || a.Patched != nil || len(a.Ranges) != 1 {
+			t.Errorf("%s : %+v", name, a)
+		}
+		if a.PatchedFor("1.0.0") != "" {
+			t.Errorf("%s : version inventée", name)
+		}
+	}
+	// les avis d'un dépôt écrivent souvent « >= 0.20.0 » (réponse réelle de GitHub, avis beszel GHSA-wqvf-7262-m7g8)
+	a, _ := CompactAdvisory(advisory(now, map[string]any{"vulnerabilities": []any{
+		map[string]any{"vulnerable_version_range": ">= 0.9.0, <= 1.19.0", "patched_versions": ">= 0.20.0"}}}))
+	if !slices.Equal(a.Patched, []string{"0.20.0"}) {
+		t.Errorf("« >= 0.20.0 » : %+v", a)
+	}
+	for _, unread := range []string{"> 0.20.0", ">= 0.20.0, < 1.0.0", "<= 0.20.0", ">=", "0.20.0, 0.19.5"} {
+		a, _ := CompactAdvisory(advisory(now, map[string]any{"vulnerabilities": []any{
+			map[string]any{"vulnerable_version_range": "< 1.2.3", "patched_versions": unread}}}))
+		if a.Patched != nil {
+			t.Errorf("%q lu comme %v : on ne devine pas", unread, a.Patched)
+		}
+	}
+	// un nom de paquet piégé n'est pas gardé
+	g, _ := CompactGlobalAdvisory(advisory(now, map[string]any{"vulnerabilities": []any{
+		map[string]any{"package": map[string]any{"name": "<script>alert(1)</script>"}, "vulnerable_version_range": "< 1.2.3"}}}))
+	if g.Pkg != "" {
+		t.Errorf("paquet piégé gardé : %q", g.Pkg)
+	}
+}
+
+// Une plage qui touche sa propre version corrigée ET la dernière release, alors que la version corrigée est sortie,
+// s'arrête à la version corrigée. Tout autre désaccord garde la plage écrite.
+func TestTrimContradictions_OnlyASelfContradictoryRangeStopsAtItsFix(t *testing.T) {
+	// cas réel : beszel GHSA-wqvf-7262-m7g8, « <= 1.19.0 » au lieu de « <= 0.19.0 », dernière release 0.21.2
+	beszel := Advisory{Ranges: []string{">= 0.9.0, <= 1.19.0"}, Patched: []string{"0.20.0"}}
+	got := beszel.TrimContradictions("0.21.2")
+	if !slices.Equal(got.Ranges, []string{">= 0.9.0, <= 1.19.0, < 0.20.0"}) {
+		t.Fatalf("plage : %v", got.Ranges)
+	}
+	if !slices.Equal(beszel.Ranges, []string{">= 0.9.0, <= 1.19.0"}) {
+		t.Errorf("l'avis d'origine (cache) ne change pas : %v", beszel.Ranges)
+	}
+	for v, want := range map[string]bool{"0.21.2": false, "0.20.0": false, "0.19.0": true, "0.8.0": false} {
+		if in, err := InRange(v, got.Ranges[0]); err != nil || in != want {
+			t.Errorf("%s touchée : %v %v, attendu %v", v, in, err, want)
+		}
+	}
+	if got.PatchedFor("0.19.0") != "0.20.0" {
+		t.Errorf("version corrigée : %q", got.PatchedFor("0.19.0"))
+	}
+
+	unchanged := map[string]struct {
+		a      Advisory
+		latest string
+	}{
+		"dernière release inconnue":         {beszel, ""},
+		"dernière release illisible":        {beszel, "latest"},
+		"version corrigée pas sortie":       {Advisory{Ranges: []string{"<= 1.19.0"}, Patched: []string{"0.22.0"}}, "0.21.2"},
+		"dernière release hors plage":       {Advisory{Ranges: []string{"< 3.7.14"}, Patched: []string{"3.6.3"}}, "3.7.14"},
+		"régression : correctif hors plage": {Advisory{Ranges: []string{">= 0.21.0"}, Patched: []string{"0.20.0"}}, "0.21.2"},
+		"plage cohérente":                   {Advisory{Ranges: []string{"< 0.20.0"}, Patched: []string{"0.20.0"}}, "0.21.2"},
+		"sans version corrigée":             {Advisory{Ranges: []string{"<= 1.19.0"}}, "0.21.2"},
+		"version corrigée vide":             {Advisory{Ranges: []string{"<= 1.19.0"}, Patched: []string{""}}, "0.21.2"},
+		"version corrigée X.Y":              {Advisory{Ranges: []string{"<= 1.19.0"}, Patched: []string{"0.20"}}, "0.21.2"},
+		"plage illisible":                   {Advisory{Ranges: []string{"all"}, Patched: []string{"0.20.0"}}, "0.21.2"},
+	}
+	for name, c := range unchanged {
+		if got := c.a.TrimContradictions(c.latest); !slices.Equal(got.Ranges, c.a.Ranges) {
+			t.Errorf("%s : %v devenu %v", name, c.a.Ranges, got.Ranges)
+		}
+	}
+	// plusieurs plages : seule celle qui se contredit change
+	multi := Advisory{Ranges: []string{"< 2.11.8", ">= 3.0.0, <= 13.0.1"}, Patched: []string{"2.11.8", "3.0.2"}}
+	if got := multi.TrimContradictions("3.1.0"); !slices.Equal(got.Ranges, []string{"< 2.11.8", ">= 3.0.0, <= 13.0.1, < 3.0.2"}) {
+		t.Errorf("plusieurs plages : %v", got.Ranges)
+	}
+}
+
+// Lignes réelles (notes de plugins Traefik) : celles qui annoncent une rupture, et celles qui n'en sont pas.
+func TestBreakingLine_RealNotes(t *testing.T) {
+	for _, body := range []string{
+		"## Changelog\n\n> [!IMPORTANT]\n> This is a major upgrade with breaking changes and removed deprecations.",
+		"* ✨ [BREAKING-CHANGE] Add CrowdsecAppsecBodyLimit by @someone",
+		"## Breaking Changes\n- option renamed",
+		"## Attention: Breaking Changes",
+		"Note: This is a breaking change!",
+		"> [!WARNING]\n> Configuration format changed",
+		"⚠ the old key is ignored",
+		"Incompatible with Traefik < 3.0",
+	} {
+		if BreakingLine(body) == "" {
+			t.Errorf("rupture non vue : %q", body)
+		}
+	}
+	for _, body := range []string{
+		"* chore: migrate website from npm to bun",
+		"* test: migrate e2e tests to keycloak",
+		"This release has no breaking changes.",
+		"Non-breaking: new option",
+		"Fixes without breaking anything",
+		"* fix(geoblock): never put an IP header value on countryHeader",
+		"",
+	} {
+		if got := BreakingLine(body); got != "" {
+			t.Errorf("fausse rupture %q dans %q", got, body)
+		}
+	}
+	if got := BreakingLine("ok\n## Breaking   Changes \x1b[31m\nsuite"); got != "## Breaking Changes [31m" {
+		t.Errorf("ligne nettoyée : %q", got)
+	}
+	if got := BreakingLine(strings.Repeat("a", MaxNotes) + "\nBREAKING"); got != "" {
+		t.Errorf("au-delà de MaxNotes : %q", got)
+	}
+}
+
+func TestCompactIssue_KeepsUsefulFieldsAndSkipsPullRequests(t *testing.T) {
+	is, ok := CompactIssue(map[string]any{"number": float64(444), "state": "closed", "state_reason": "completed",
+		"created_at": "2026-11-29T10:00:00Z", "closed_at": "2026-12-01T10:00:00Z", "title": "Send <b>Retry-After</b>\x1b[0m",
+		"labels": []any{map[string]any{"name": "bug"}, map[string]any{"name": " good first issue "}, "nope"}, "body": "SECRET"})
+	if !ok || is.N != 444 || is.State != "closed" || is.Reason != "completed" || is.Closed == 0 || is.Created == 0 ||
+		is.Title != "Send <b>Retry-After</b> [0m" || !slices.Equal(is.Labels, []string{"bug", "good first issue"}) {
+		t.Fatalf("issue : %+v %v", is, ok)
+	}
+	for name, v := range map[string]any{
+		"pull request":   map[string]any{"number": float64(1), "state": "open", "created_at": "2026-11-29T10:00:00Z", "pull_request": map[string]any{}},
+		"numéro absent":  map[string]any{"state": "open", "created_at": "2026-11-29T10:00:00Z"},
+		"numéro décimal": map[string]any{"number": 1.5, "state": "open", "created_at": "2026-11-29T10:00:00Z"},
+		"état inconnu":   map[string]any{"number": float64(1), "state": "locked", "created_at": "2026-11-29T10:00:00Z"},
+		"date illisible": map[string]any{"number": float64(1), "state": "open", "created_at": "hier"},
+		"pas un objet":   "x",
+	} {
+		if _, ok := CompactIssue(v); ok {
+			t.Errorf("%s accepté", name)
+		}
+	}
+	if is, _ := CompactIssue(map[string]any{"number": float64(2), "state": "open", "created_at": "2026-11-29T10:00:00Z", "state_reason": "<script>"}); is.Reason != "" {
+		t.Errorf("raison piégée gardée : %q", is.Reason)
+	}
+	if is, ok := CompactIssue(map[string]any{"number": float64(3), "state": "open", "created_at": "2026-11-29T10:00:00Z", "pull_request": nil}); !ok || is.N != 3 {
+		t.Errorf("pull_request nul : une issue")
+	}
+}
+
+func TestIssueMarks_RequestsQuestionsDocsAndBugs(t *testing.T) {
+	for _, is := range []Issue{
+		{Title: "[FEATURE] OCI image with build"}, {Title: "[Feat] x"}, {Title: "Feature request: Z"},
+		{Title: "[Question] how?"}, {Title: "[Docs] typo"}, {Title: "x", Labels: []string{"enhancement"}},
+		{Title: "x", Labels: []string{"type: feature"}}, {Title: "x", Labels: []string{"question"}}, {Title: "x", Labels: []string{"documentation"}},
+	} {
+		if !is.NotABug() {
+			t.Errorf("devrait être écartée : %+v", is)
+		}
+	}
+	for _, is := range []Issue{
+		{Title: "Send Retry-After with bans answered 429"}, {Title: "[BUG] crash"}, {Title: "Plugin Analyzer has detected a problem."},
+		{Title: "crash", Labels: []string{"question", "bug"}}, {Title: "[FEATURE] x", Labels: []string{"kind/bug"}},
+	} {
+		if is.NotABug() {
+			t.Errorf("devrait bloquer : %+v", is)
+		}
+	}
+	for is, want := range map[*Issue]bool{
+		{Title: "[BUG] upload cut"}: true, {Title: "🐛 Bug: leak"}: true, {Title: "x", Labels: []string{"bug"}}: true,
+		{Title: "x", Labels: []string{"Type: Bug"}}: true, {Title: "Tested OK with 3.8.1"}: false, {Title: "debugging tips"}: false,
+	} {
+		if is.MarkedBug() != want {
+			t.Errorf("MarkedBug(%+v) = %v", *is, !want)
+		}
+	}
+}

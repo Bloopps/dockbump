@@ -1,0 +1,32 @@
+name: Bug
+description: Something does not work as documented. / Quelque chose ne marche pas comme prévu.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or French, as you prefer. **Remove domains, IP addresses, tokens and webhook URLs before posting.**
+        En français ou en anglais. **Retirez domaines, adresses IP, jetons et URL de webhook avant de publier.**
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`dockbump version`"
+    validations: {required: true}
+  - type: input
+    id: system
+    attributes:
+      label: System / Système
+      description: "Distribution, `docker version`, `docker compose version`"
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? / Que s'est-il passé, et qu'attendiez-vous ?
+    validations: {required: true}
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output / Commande et sortie
+      description: "`sudo dockbump validate`, or / ou : `journalctl -u dockbump -n 50 --no-pager`"
+      render: text

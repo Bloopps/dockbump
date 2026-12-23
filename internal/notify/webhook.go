@@ -8,12 +8,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/config"
+	"github.com/Bloopps/dockbump/internal/config"
 )
 
 var (
 	discordWebhookRE = regexp.MustCompile(`^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v[0-9]{1,2}/)?webhooks/[0-9]{5,25}/[A-Za-z0-9_-]{20,120}$`)
 	genericURLRE     = regexp.MustCompile(`^https?://[^\s/]+(?:/\S*)?$`)
+	discordLikeRE    = regexp.MustCompile(`(?i)^[a-z]*:?/*[^/\s]*discord`)
 )
 
 // CheckWebhookURL valide l'URL saisie. Les messages d'erreur ne répètent jamais l'URL (c'est un secret).
@@ -67,27 +68,45 @@ func WriteSecretFile(path, content string) error {
 	return nil
 }
 
-// SetWebhook enregistre l'URL du webhook dans path (droits 600). L'URL est lue par read (saisie masquée ou entrée
-// standard) ; elle n'est JAMAIS un argument de ligne de commande (historique du shell, `ps`).
-func SetWebhook(path, format string, dryRun bool, read func() (string, error), log func(string)) error {
-	if path == "" {
-		return &config.Error{Msg: "notify_url_file n'est pas défini dans [settings] : on ne sait pas où enregistrer l'URL"}
+// DetectFormat : Discord si l'URL est un webhook Discord ; sinon ntfy si le serveur répond à /v1/health (probe renvoie
+// le code HTTP, 0 si injoignable) ; sinon JSON (corps {"title","message","level"}).
+func DetectFormat(url string, probe func(string) int) string {
+	url = strings.TrimSpace(url)
+	if discordWebhookRE.MatchString(url) {
+		return FormatDiscord
 	}
+	if m := regexp.MustCompile(`^(https?://[^\s/]+)`).FindString(url); m != "" && probe != nil && probe(m+"/v1/health") == 200 {
+		return FormatNtfy
+	}
+	return FormatJSON
+}
+
+// SetWebhook enregistre l'URL du webhook dans path (droits 600) et son format détecté dans fmtPath. L'URL est lue par
+// read (saisie masquée ou entrée standard) ; elle n'est JAMAIS un argument de ligne de commande (historique du shell,
+// `ps`) ni affichée. Renvoie le format retenu.
+func SetWebhook(path, fmtPath string, dryRun bool, read func() (string, error), probe func(string) int, log func(string)) (string, error) {
 	raw, err := read()
 	if err != nil {
-		return &config.Error{Msg: "URL de notification vide ou trop longue"}
+		return "", &config.Error{Msg: "URL de notification vide ou trop longue"}
+	}
+	format := DetectFormat(raw, probe)
+	if format != FormatDiscord && discordLikeRE.MatchString(strings.TrimSpace(raw)) {
+		return "", &config.Error{Msg: "cette adresse ressemble à un webhook Discord mais n'en a pas la forme (attendu : https://discord.com/api/webhooks/<id>/<jeton>)"}
 	}
 	url, err := CheckWebhookURL(raw, format)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if dryRun {
-		log(fmt.Sprintf("[simulation] URL valide ; elle serait enregistrée dans %s (droits 600)", path))
-		return nil
+		log(fmt.Sprintf("[simulation] URL valide (format %s) ; elle serait enregistrée dans %s (droits 600)", format, path))
+		return format, nil
 	}
 	if err := WriteSecretFile(path, url+"\n"); err != nil {
-		return err
+		return "", err
 	}
-	log(fmt.Sprintf("URL enregistrée dans %s (droits 600, jamais affichée). Vérifiez avec : docker-update notify-test", path))
-	return nil
+	if err := WriteSecretFile(fmtPath, format+"\n"); err != nil {
+		return "", err
+	}
+	log(fmt.Sprintf("URL enregistrée dans %s (droits 600, jamais affichée), format détecté : %s", path, format))
+	return format, nil
 }

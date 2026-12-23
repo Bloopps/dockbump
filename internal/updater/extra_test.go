@@ -7,14 +7,14 @@ import "testing"
 func TestExtra_HoldOfAGroupPausesEveryMember(t *testing.T) {
 	b := newBase(t)
 	u := b.make(b.stack(3), mk{Settings: M{"default_cooldown": "0"}})
-	b.hold(u, true, "tirelire") // le nom du groupe, pas celui d'un service
+	b.hold(u, true, "boutique") // le nom du groupe, pas celui d'un service
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
 	b.in("en pause", b.logtext())
 	if _, err := u.NowCmd([]string{"web"}, true); err == nil {
 		t.Error("now sur un membre d'un groupe en pause doit échouer")
 	}
-	b.hold(u, false, "tirelire")
+	b.hold(u, false, "boutique")
 	b.cycle(u, true)
 	b.eq(ups(b.world), []string{"migrate", "web", "admin"})
 }
@@ -32,7 +32,7 @@ func TestExtra_DryRunNeverWaitsNorProbes(t *testing.T) {
 	b.eq(probes, 0, "aucune sonde en simulation")
 }
 
-// Proposition 3 (appliquée, voir PORTAGE.md) : une alerte n'est marquée « signalée » qu'une fois l'envoi réussi.
+// Une alerte n'est marquée « signalée » qu'une fois l'envoi réussi.
 // Si l'envoi échoue, le passage suivant la renvoie ; une fois envoyée, elle ne repart plus.
 func TestExtra_AnAlertWhoseDeliveryFailedIsSentAgainThenOnlyOnce(t *testing.T) {
 	b := newSec(t)

@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 type unitGroup struct {
@@ -40,7 +40,7 @@ func (u *Updater) selectServices(names []string) ([]*config.Service, error) {
 	for _, n := range names {
 		found := false
 		for _, s := range u.cfg.Services {
-			if s.Name == n || s.Group == n {
+			if s.Name == n || s.Group == n || (s.Stack != "" && s.Stack == n) {
 				chosen[s] = true
 				found = true
 			}
@@ -77,6 +77,9 @@ func (u *Updater) statusRow(e *Eval) (string, string, string) {
 	if e.FailedBefore {
 		return n, "à revoir", fmt.Sprintf("image %s déjà tentée sans succès", short(e.Remote))
 	}
+	if !scheduled(e.Svc) {
+		return n, "disponible", fmt.Sprintf("image %s, mode %s, vue depuis %s", short(e.Remote), e.Svc.Mode, textutil.FmtDuration(age))
+	}
 	if e.Eligible {
 		return n, "prête", fmt.Sprintf("image %s, mode %s, vue depuis %s", short(e.Remote), e.Svc.Mode, textutil.FmtDuration(age))
 	}
@@ -100,13 +103,18 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 		return 0, err
 	}
 	partial := len(services) != len(u.cfg.Services)
+	start := u.now()
+	u.startOfPass = start
+	u.view = &View{Apply: apply, Services: len(services)}
 	if len(names) > 0 {
 		list := make([]string, len(services))
 		for i, s := range services {
 			list[i] = s.Name
 		}
 		u.log("scan limité à : " + strings.Join(list, ", "))
+		u.view.Scope = list
 	}
+	u.alertsOn = apply // avant l'évaluation : elle peut signaler (image inconnue du registre)
 	evals := make([]*Eval, len(services))
 	for i, s := range services {
 		evals[i] = u.evaluate(s)
@@ -115,32 +123,47 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 		u.cleanupState(evals) // une sélection ne purge rien : un même digest peut servir un service non évalué
 	}
 	u.alertsOn = apply
+	u.trackOutside(evals)
+	u.detectRepos(evals)
 	if !apply {
+		for _, sk := range u.skipped {
+			u.log(fmt.Sprintf("  %s : non suivi (%s)", sk.Name, sk.Reason))
+		}
 		// diagnostic de calibrage : la veille de sécurité a besoin de la version lue dans l'image en cours
 		for _, e := range evals {
-			if len(e.Svc.Advisories) > 0 && isActive(e) && e.OldImageID != "" {
-				if v := u.versionOf(e.OldImageID); v != "" {
+			if len(e.advisoryRepos()) > 0 && isActive(e) && e.OldImageID != "" {
+				if v := u.currentVersion(e, true); v != "" {
 					u.log(fmt.Sprintf("  veille de sécurité %s: version détectée %s", e.Svc.Name, v))
 				} else {
-					u.log(fmt.Sprintf("  veille de sécurité %s: version NON détectée (étiquette %s absente) — aucun avis ne pourra être évalué",
+					u.log(fmt.Sprintf("  veille de sécurité %s: version NON détectée (étiquette %s absente, aucune étiquette versionnée de même empreinte) — aucun avis ne pourra être évalué",
 						e.Svc.Name, u.cfg.Settings.VersionLabel))
 				}
 			}
 		}
 		for _, e := range evals {
-			if e.Svc.ReleaseNotes && isActive(e) && e.OldImageID != "" {
-				if v := u.releaseVersionOf(e.OldImageID); v != "" {
+			if len(e.Svc.Advisories) == 0 && isActive(e) && e.OldImageID != "" {
+				if r := u.state.Repos[e.Svc.Name]; r != nil {
+					u.log("  " + describeRepo(e.Svc.Name, r))
+				}
+			}
+		}
+		for _, e := range evals {
+			if e.Svc.ReleaseNotes && len(e.notesRepos()) > 0 && isActive(e) && e.OldImageID != "" {
+				if v := u.currentVersion(e, false); v != "" {
 					u.log(fmt.Sprintf("  notes de release %s: version détectée %s", e.Svc.Name, v))
 				} else {
-					u.log(fmt.Sprintf("  notes de release %s: version NON détectée (étiquette %s absente ou illisible) — aucune note ne pourra être comparée",
+					u.log(fmt.Sprintf("  notes de release %s: version NON détectée (étiquette %s absente ou illisible, aucune étiquette versionnée de même empreinte) — aucune note ne pourra être comparée",
 						e.Svc.Name, u.cfg.Settings.VersionLabel))
 				}
 			}
 		}
 	}
+	u.tagWatch(evals)
 	notes := u.releaseScan(evals) // avant les avis : ils citent la release qui parle du même avis
 	u.securityPass(evals, apply)
 	u.releaseAlerts(notes)
+	u.lastEvals = evals
+	u.pluginWatch(evals)
 	for _, e := range evals {
 		u.log(u.describe(e))
 	}
@@ -158,7 +181,10 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 				if !contains(e.Svc.SmokeExpect, code) {
 					verdict = fmt.Sprintf("INATTENDU (attendu %s)", pyIntList(e.Svc.SmokeExpect))
 				}
-				u.log(fmt.Sprintf("  test de fumée %s: HTTP %d %s", e.Svc.Name, code, verdict))
+				u.log(fmt.Sprintf("  verifier_url %s: HTTP %d %s", e.Svc.Name, code, verdict))
+				if verdict != "OK" {
+					u.add(secCheck, Fact{Mark: MarkWarn, Who: e.Svc.Name, Text: fmt.Sprintf("verifier_url répond HTTP %d, attendu %s", code, pyIntList(e.Svc.SmokeExpect))})
+				}
 			}
 		}
 	}
@@ -181,20 +207,31 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 			inWin := textutil.InWindow(todo[0].Svc.Window, minutes)
 			if !inWin && !urgent {
 				u.log(g.name + ": prêt mais hors de la fenêtre horaire, repris au prochain passage")
+				for _, e := range todo {
+					e.OutOfWindow = true
+				}
 				continue
 			}
 			if urgent && !inWin {
 				u.log(g.name + ": avis CRITIQUE, la fenêtre horaire est ignorée")
+				u.doing = append(u.doing, "avis critique : la fenêtre horaire est ignorée")
+			}
+			for _, e := range todo {
+				e.Applied = true
 			}
 			if !u.apply(g.name, todo) {
 				failures++
 			}
 		}
+		// après les images : jamais dans le même passage qu'une mise à jour de l'image de Traefik
+		if !u.installPlugins() {
+			failures++
+		}
 		for _, e := range evals {
 			if e.Status == "pending" && e.Eligible && e.Svc.Mode == "notify" {
 				rec := u.state.Get(e.Ref)
 				if rec != nil && !rec.Notified {
-					u.report.AddReady(e.Svc.Name, short(e.Remote), textutil.FmtDuration(u.now()-e.FirstSeen))
+					u.report.AddReady(e.Svc.Name, u.moveText(e))
 					u.pendingReady = append(u.pendingReady, e.Ref) // « Notified » après l'envoi réussi (flush)
 				}
 			}
@@ -207,7 +244,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 		}
 		// l'ordre d'ajout suit celui des services (comme le dictionnaire Python)
 		for _, e := range evals {
-			if old, seen := u.state.Errors[e.Svc.Name]; e.Status == "error" && (!seen || old != e.Detail) {
+			if old, seen := u.state.Errors[e.Svc.Name]; e.Status == "error" && !quiet(e.Svc) && (!seen || old != e.Detail) {
 				u.report.Add("erreur", e.Svc.Name, e.Detail, "warn")
 			}
 		}
@@ -235,10 +272,21 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 				delete(u.state.Alerts, k)
 			}
 		}
+		u.pruneVersions()
+		u.pruneRepos()
+		u.pruneGlobal()
+		u.pruneSeen()
+	}
+	if !partial {
+		u.watchStacks(apply)
+		if !u.toolUpdate(apply) { // en dernier : tout le reste du passage est fait par la version en cours
+			failures++
+		}
 	}
 	if notifyReport {
 		if !u.run.DryRun() && u.notifier.URL() == "" {
-			u.log("rapport non envoyé : aucune URL de notification lisible (docker-update set-webhook)")
+			u.log("rapport non envoyé : aucune URL de notification lisible (sudo dockbump set-webhook)")
+			u.add(secCheck, Fact{Mark: MarkErr, Who: "notifications", Text: "rapport non envoyé : aucune URL de notification lisible", More: []string{"sudo dockbump set-webhook"}})
 			failures++
 		}
 		for _, e := range evals {
@@ -246,14 +294,19 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 			u.report.AddRow("etat", a, b, c)
 		}
 	}
+	u.viewServices(evals)
 	u.flush()
+	code := 0
+	if failures > 0 {
+		code = 1
+	}
+	if !partial { // l'instantané décrit toujours tout le serveur : un passage limité à quelques piles n'en écrit pas
+		u.writePage(apply, start, code, evals) // avant l'état : la page peut compléter ses caches (base globale)
+	}
 	if err := u.saveState(); err != nil {
 		return 0, err
 	}
-	if failures > 0 {
-		return 1, nil
-	}
-	return 0, nil
+	return code, nil
 }
 
 // pyIntList écrit une liste d'entiers comme repr() d'une liste Python : [302, 401].
@@ -284,6 +337,7 @@ func (u *Updater) NowCmd(names []string, yes bool) (int, error) {
 	for i, s := range selected {
 		evals[i] = u.evaluate(s)
 	}
+	u.trackOutside(evals)
 	for _, e := range evals {
 		u.log(u.describe(e))
 	}
@@ -324,6 +378,9 @@ func (u *Updater) Hold(names []string, on bool) (int, error) {
 		known[s.Name] = true
 		if s.Group != "" {
 			known[s.Group] = true
+		}
+		if s.Stack != "" {
+			known[s.Stack] = true // une pile entière
 		}
 	}
 	for _, n := range names {
@@ -381,4 +438,57 @@ func (u *Updater) Status() {
 		}
 		u.log(fmt.Sprintf("%s → %s vue depuis %s%s", ref, short(rec.Digest), textutil.FmtDuration(u.now()-rec.FirstSeen), flags))
 	}
+}
+
+// watchStacks : un service apparu dans une pile suivie est suivi d'office (dans le mode de la pile) et annoncé une
+// seule fois. La première observation d'une pile n'annonce rien (tous ses services sont « nouveaux »). Le dernier
+// emplacement de chaque pile est gardé pour la retrouver si plus aucun conteneur n'en donne l'adresse.
+func (u *Updater) watchStacks(apply bool) {
+	if u.stacks == nil {
+		return
+	}
+	modes := map[string]string{}
+	for _, s := range u.cfg.Services {
+		modes[s.Name] = s.Mode
+	}
+	for _, name := range sortedKeys(u.stacks) {
+		now := u.stacks[name]
+		prev := u.state.Stacks[name]
+		if prev != nil && len(now.Services) == 0 {
+			continue // pile introuvable à ce passage (signalée ailleurs) : on garde ce qu'on en savait
+		}
+		rec := *now
+		if prev != nil && !apply {
+			// observation (check) : l'emplacement est retenu, pas les services, pour que l'annonce d'un nouveau
+			// service parte au premier passage qui notifie (run) au lieu d'être avalée en silence
+			rec.Services = prev.Services
+		}
+		if prev != nil && apply {
+			for _, svc := range now.Services {
+				if !contains(prev.Services, svc) {
+					full := name + "/" + svc
+					u.alert(modes[full] == "manual", []string{"new-service:" + full}, "Nouveau service suivi : "+full,
+						fmt.Sprintf("Le service %s est apparu dans la pile suivie %s : il est suivi dans le mode %s. "+
+							"Pour l'écarter : ignorer = [\"%s\"] dans [%s].", svc, name, orDefault(modes[full], "notify"), svc, name), "info", "INFO pile", "info")
+					u.add(secCheck, Fact{Mark: MarkInfo, Who: full, Text: "nouveau service, suivi en " + orDefault(modes[full], "notify"),
+						More: []string{fmt.Sprintf("pour l'écarter : ignorer = [\"%s\"] dans [%s] (sudo dockbump edit)", svc, name)}})
+				}
+			}
+		}
+		u.state.Stacks[name] = &rec
+	}
+	for name := range u.state.Stacks {
+		if _, ok := u.stacks[name]; !ok {
+			delete(u.state.Stacks, name)
+		}
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

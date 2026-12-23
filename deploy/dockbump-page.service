@@ -1,0 +1,56 @@
+# dockbump-unit-version: 4
+[Unit]
+Description=Page de suivi des mises à jour (dockbump), en lecture seule
+Documentation=https://github.com/Bloopps/dockbump/blob/main/docs/REFERENCE.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Port 8095 par défaut ; pour un autre : ExecStart=/usr/local/sbin/dockbump page --port 8095
+# La page écoute sur l'adresse privée de l'interface de la route par défaut, jamais sur 0.0.0.0 ni sur une adresse publique.
+ExecStart=/usr/local/sbin/dockbump page
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=10s
+
+# Durcissement : aucun droit, aucun secret. Un utilisateur éphémère ne voit que le sous-dossier page/ du dossier d'état
+# (en lecture seule) ; /var/lib/dockbump lui-même (0700, état, identifiants du registre) reste invisible.
+DynamicUser=yes
+TemporaryFileSystem=/var/lib:ro
+BindReadOnlyPaths=/var/lib/dockbump/page
+# Le seul dossier où elle écrit : son certificat https (/var/cache/dockbump-page), refait s'il manque.
+CacheDirectory=dockbump-page
+CacheDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
+# AF_NETLINK : Go lit les adresses des interfaces par netlink (lecture seule) pour trouver l'adresse d'écoute.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# Réseau local seulement : la page ne répond qu'au bouclage et aux réseaux privés (LAN, WireGuard).
+IPAddressDeny=any
+IPAddressAllow=localhost 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+# Plafonds : un appareil du réseau qui surcharge la page ne ralentit pas le serveur (usage normal : 10 Mo, une douzaine de
+# fils). LimitNOFILE borne aussi le nombre de connexions ouvertes à la fois.
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=64
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

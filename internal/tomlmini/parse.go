@@ -36,7 +36,7 @@ func Parse(src []byte) (*Document, error) {
 		return nil, &Error{Line: 1 + strings.Count(string(src[:invalidAt(src)]), "\n"), Msg: "le fichier n'est pas de l'UTF-8 valide"}
 	}
 	p := &parser{src: string(src), line: 1}
-	p.doc = &Document{Root: newTable("", 0), Tables: map[string]*Table{}, Arrays: map[string][]*Table{}}
+	p.doc = &Document{Root: newTable("", 0), Tables: map[string]*Table{}, Sub: map[string]map[string]*Table{}, Arrays: map[string][]*Table{}}
 	p.cur = p.doc.Root
 	if err := p.run(); err != nil {
 		return nil, err
@@ -166,7 +166,24 @@ func (p *parser) header() error {
 	}
 	p.skipSpaces()
 	if p.peek() == '.' {
-		return p.unsupported("clé pointée dans un en-tête de table")
+		if isArray {
+			return p.unsupported("clé pointée dans un en-tête de tableau de tables")
+		}
+		p.pos++
+		p.skipSpaces()
+		sub, err := p.key()
+		if err != nil {
+			return err
+		}
+		p.skipSpaces()
+		if p.peek() == '.' {
+			return p.unsupported("en-tête de table à plus de deux niveaux")
+		}
+		if p.peek() != ']' {
+			return p.fail("« ] » attendu à la fin de l'en-tête de table")
+		}
+		p.pos++
+		return p.subTable(name, sub, line)
 	}
 	if p.peek() != ']' {
 		return p.fail("« ] » attendu à la fin de l'en-tête de table")
@@ -185,8 +202,12 @@ func (p *parser) header() error {
 		if _, ok := p.doc.Tables[name]; ok {
 			return p.fail("« %s » est déjà défini comme table", name)
 		}
+		if _, ok := p.doc.Sub[name]; ok {
+			return p.fail("« %s » a déjà des sous-tables", name)
+		}
 		t := newTable(name, line)
 		p.doc.Arrays[name] = append(p.doc.Arrays[name], t)
+		p.doc.Order = append(p.doc.Order, t)
 		p.cur = t
 	} else {
 		if _, ok := p.doc.Tables[name]; ok {
@@ -197,9 +218,46 @@ func (p *parser) header() error {
 		}
 		t := newTable(name, line)
 		p.doc.Tables[name] = t
+		p.doc.Order = append(p.doc.Order, t)
 		p.cur = t
 	}
-	return p.endOfLine()
+	return p.endOfHeader()
+}
+
+// endOfHeader termine la ligne de l'en-tête de la table en cours.
+func (p *parser) endOfHeader() error {
+	if err := p.endOfLine(); err != nil {
+		return err
+	}
+	p.cur.HeadEnd = p.pos
+	return nil
+}
+
+// subTable ouvre [parent.nom].
+func (p *parser) subTable(parent, name string, line int) error {
+	if _, ok := p.doc.Root.vals[parent]; ok {
+		return p.fail("« %s » est déjà défini comme clé", parent)
+	}
+	if _, ok := p.doc.Arrays[parent]; ok {
+		return p.fail("« %s » est déjà défini comme tableau de tables", parent)
+	}
+	if t := p.doc.Tables[parent]; t != nil {
+		if _, ok := t.vals[name]; ok {
+			return p.fail("« %s.%s » est déjà défini comme clé", parent, name)
+		}
+	}
+	if p.doc.Sub[parent] == nil {
+		p.doc.Sub[parent] = map[string]*Table{}
+	}
+	if _, ok := p.doc.Sub[parent][name]; ok {
+		return p.fail("table « %s.%s » définie deux fois", parent, name)
+	}
+	t := newTable(name, line)
+	t.Parent = parent
+	p.doc.Sub[parent][name] = t
+	p.doc.Order = append(p.doc.Order, t)
+	p.cur = t
+	return p.endOfHeader()
 }
 
 func isBareKeyChar(c byte) bool {
@@ -231,6 +289,7 @@ func (p *parser) key() (string, error) {
 
 func (p *parser) keyValue() error {
 	line := p.line
+	sp := Span{Key: p.pos}
 	k, err := p.key()
 	if err != nil {
 		return err
@@ -247,22 +306,35 @@ func (p *parser) keyValue() error {
 	if p.eof() || p.peek() == '\n' || p.peek() == '\r' || p.peek() == '#' {
 		return p.fail("valeur attendue après « %s = »", k)
 	}
+	sp.Val = p.pos
 	v, err := p.value(true)
 	if err != nil {
 		return err
 	}
+	sp.End = p.pos
 	v.Line = line
 	if _, dup := p.cur.vals[k]; dup {
 		return &Error{Line: line, Msg: fmt.Sprintf("clé en double : « %s »", k)}
 	}
 	if p.cur == p.doc.Root {
-		if _, ok := p.doc.Tables[k]; ok {
+		_, t := p.doc.Tables[k]
+		_, sub := p.doc.Sub[k]
+		if t || sub {
 			return &Error{Line: line, Msg: fmt.Sprintf("« %s » est déjà défini comme table", k)}
+		}
+	} else if p.cur.Parent == "" {
+		if _, ok := p.doc.Sub[p.cur.Name][k]; ok {
+			return &Error{Line: line, Msg: fmt.Sprintf("« %s.%s » est déjà défini comme table", p.cur.Name, k)}
 		}
 	}
 	p.cur.keys = append(p.cur.keys, k)
 	p.cur.vals[k] = v
-	return p.endOfLine()
+	if err := p.endOfLine(); err != nil {
+		return err
+	}
+	sp.Next = p.pos
+	p.cur.spans[k] = sp
+	return nil
 }
 
 var (

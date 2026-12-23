@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/config"
-	"github.com/Bloopps/docker-update/internal/notify"
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/notify"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // tri : verdict à trois valeurs (vrai, faux, impossible à dire).
@@ -47,9 +47,13 @@ func (u *Updater) flush() {
 	if rep.Empty() {
 		return
 	}
+	if !u.run.DryRun() && !u.notifier.Ready() {
+		u.pendingKeys, u.pendingReady = nil, nil
+		return // rien d'annoncé sans adresse : tout partira au premier passage après set-webhook
+	}
 	keys, ready := u.pendingKeys, u.pendingReady
 	u.pendingKeys, u.pendingReady = nil, nil
-	if !u.notifier.Send(rep.Title(), rep.Render(u.cfg.Settings.NotifyFormat == "discord", notify.ReportBudget), rep.Level()) {
+	if !u.notifier.Send(rep.Title(), rep.Render(u.cfg.Settings.NotifyFormat == notify.FormatDiscord, notify.Budget(u.cfg.Settings.NotifyFormat)), rep.Level()) {
 		return // envoi échoué : rien n'est marqué « signalé », le prochain passage renverra ces alertes
 	}
 	now := u.now()
@@ -77,10 +81,17 @@ func (u *Updater) alerted(key string) bool {
 	return false
 }
 
-// alert journalise, puis signale une seule fois par clé (plusieurs clés : une ligne pour le lot) dans le rapport.
-func (u *Updater) alert(keys []string, title, text, level, label, kind string) {
+// quiet : « ne rien faire » (mode manual) : le service n'est jamais annoncé.
+func quiet(svc *config.Service) bool { return svc != nil && svc.Mode == "manual" }
+
+// quietPlugins : comme quiet, sauf si le propriétaire a écrit un mode pour les plugins de ce Traefik.
+func quietPlugins(svc *config.Service) bool { return quiet(svc) && svc.PluginsMode == "" }
+
+// alert journalise, puis signale une seule fois par clé (plusieurs clés : une ligne pour le lot) dans le rapport. muted :
+// journalisé seulement, et pas retenu comme annoncé (l'annonce part si le service change de mode).
+func (u *Updater) alert(muted bool, keys []string, title, text, level, label, kind string) {
 	u.log(fmt.Sprintf("  %s : %s — %s", label, title, text))
-	if !u.alertsOn {
+	if !u.alertsOn || muted {
 		return
 	}
 	known := true
@@ -96,15 +107,15 @@ func (u *Updater) alert(keys []string, title, text, level, label, kind string) {
 	u.report.Add(kind, title, text, level)
 }
 
-func (u *Updater) secAlert(key, title, text, level string) {
-	u.alert([]string{key}, title, text, level, "ALERTE sécurité", "secu")
+func (u *Updater) secAlert(svc *config.Service, key, title, text, level string) {
+	u.alert(quiet(svc), []string{key}, title, text, level, "ALERTE sécurité", "secu")
 }
 
-// recentAdvisories : avis récents, non retirés, de sévérité suffisante, pour les dépôts `advisories` du service.
-func (u *Updater) recentAdvisories(svc *config.Service) []textutil.Advisory {
+// recentAdvisories : avis récents, non retirés, de sévérité suffisante, pour les dépôts donnés.
+func (u *Updater) recentAdvisories(svc *config.Service, repos []string) []textutil.Advisory {
 	now := u.now()
 	var items []textutil.Advisory
-	for _, repo := range svc.Advisories {
+	for _, repo := range repos {
 		items = append(items, u.advisories(repo)...)
 	}
 	var out []textutil.Advisory
@@ -161,19 +172,21 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 	now := u.now()
 	for _, e := range evals {
 		svc := e.Svc
-		if len(svc.Advisories) == 0 || (e.Status != "pending" && e.Status != "uptodate") || e.OldImageID == "" {
+		if len(e.advisoryRepos()) == 0 || (e.Status != "pending" && e.Status != "uptodate") || e.OldImageID == "" {
 			continue
 		}
-		recent := u.recentAdvisories(svc)
+		recent := u.recentAdvisories(svc, e.advisoryRepos())
 		if len(recent) == 0 {
 			continue
 		}
-		current := u.versionOf(e.OldImageID)
+		current := u.currentVersion(e, true)
 		if current == "" {
 			a := recent[0]
-			u.secAlert("inconnue:"+svc.Name+":"+a.ID, "Avis de sécurité récent : "+svc.Name,
-				fmt.Sprintf("%s (%s) %s. Impossible de savoir si la version en cours est touchée (étiquette de version absente de l'image). Vérifiez à la main.",
+			u.secAlert(svc, "inconnue:"+svc.Name+":"+a.ID, "Avis de sécurité récent : "+svc.Name,
+				fmt.Sprintf("%s (%s) %s. Impossible de savoir si la version en cours est touchée (ni étiquette de version dans l'image, ni étiquette versionnée de même empreinte sur le registre). Vérifiez à la main.",
 					a.ID, orDefault(a.Sev, "sévérité ?"), a.Summary)+u.notesLine(svc, []textutil.Advisory{a}), "warn")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "avis récent " + advisoryIDs([]textutil.Advisory{a}) + " : version en cours inconnue, à vérifier à la main",
+				More: append([]string{external(a.Summary, 120)}, u.advisoryLinks(svc.Name, []textutil.Advisory{a})...)})
 			continue
 		}
 		var affecting, unsure []textutil.Advisory
@@ -186,9 +199,11 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			}
 		}
 		for _, a := range unsure {
-			u.secAlert("plage:"+svc.Name+":"+a.ID, "Avis de sécurité à vérifier : "+svc.Name,
+			u.secAlert(svc, "plage:"+svc.Name+":"+a.ID, "Avis de sécurité à vérifier : "+svc.Name,
 				fmt.Sprintf("%s %s — plage de versions illisible, à comparer à la version %s.", a.ID, a.Summary, current)+
 					u.notesLine(svc, []textutil.Advisory{a}), "warn")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "avis " + advisoryIDs([]textutil.Advisory{a}) + " : plage de versions illisible, à comparer à " + current,
+				More: append([]string{external(a.Summary, 120)}, u.advisoryLinks(svc.Name, []textutil.Advisory{a})...)})
 		}
 		if len(affecting) == 0 {
 			continue
@@ -203,21 +218,27 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 		}
 		names := strings.Join(parts, ", ")
 		if e.Status == "uptodate" {
-			u.secAlert(fmt.Sprintf("sans-correctif:%s:%s:%s", svc.Name, current, affecting[0].ID), "VULNÉRABLE : "+svc.Name+" "+current,
+			u.secAlert(svc, fmt.Sprintf("sans-correctif:%s:%s:%s", svc.Name, current, affecting[0].ID), "VULNÉRABLE : "+svc.Name+" "+current,
 				names+". L'étiquette suivie ne propose pas encore d'image corrigée. Surveillez la publication d'une version corrigée."+
 					u.notesLine(svc, affecting), "error")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "VULNÉRABLE en " + current + " : " + advisoryIDs(affecting) + " ; pas encore d'image corrigée pour l'étiquette suivie",
+				More: u.advisoryLinks(svc.Name, affecting)})
 			continue
 		}
 		if !allowPull {
 			u.log(fmt.Sprintf("  %s: la version en cours (%s) est touchée par %s ; l'image candidate sera évaluée au prochain passage `run`", svc.Name, current, names))
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " touchée par " + advisoryIDs(affecting) + " : la nouvelle image sera évaluée par run",
+				More: u.advisoryLinks(svc.Name, affecting)})
 			continue
 		}
 		candidate := u.candidateVersion(e)
 		if candidate == "" {
-			u.secAlert(fmt.Sprintf("candidate-inconnue:%s:%s:%s", svc.Name, e.Remote, affecting[0].ID),
+			u.secAlert(svc, fmt.Sprintf("candidate-inconnue:%s:%s:%s", svc.Name, e.Remote, affecting[0].ID),
 				fmt.Sprintf("Avis de sécurité : %s %s touché", svc.Name, current),
-				fmt.Sprintf("%s. Une nouvelle image existe mais sa version n'est pas lisible : je NE l'accélère PAS. À vous de juger : `docker-update now %s --yes`.", names, svc.Name)+
+				fmt.Sprintf("%s. Une nouvelle image existe mais sa version n'est pas lisible : je NE l'accélère PAS. À vous de juger : `sudo dockbump now %s --yes`.", names, svc.Name)+
 					u.notesLine(svc, affecting), "error")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " touchée par " + advisoryIDs(affecting) + " ; version de la nouvelle image illisible : pas d'accélération",
+				More: append([]string{"sudo dockbump now " + svc.Name + " --yes"}, u.advisoryLinks(svc.Name, affecting)...)})
 			continue
 		}
 		if candidate == "(simulation)" {
@@ -231,10 +252,12 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			}
 		}
 		if len(fixed) == 0 {
-			u.secAlert(fmt.Sprintf("candidate-touchee:%s:%s:%s", svc.Name, e.Remote, affecting[0].ID),
+			u.secAlert(svc, fmt.Sprintf("candidate-touchee:%s:%s:%s", svc.Name, e.Remote, affecting[0].ID),
 				fmt.Sprintf("Avis de sécurité : pas de correctif dans la nouvelle image de %s", svc.Name),
 				fmt.Sprintf("%s. L'image candidate (%s) est elle aussi concernée ou non confirmée : délai normal conservé.", names, candidate)+
 					u.notesLine(svc, affecting), "warn")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " touchée par " + advisoryIDs(affecting) + " ; la nouvelle image (" + candidate + ") n'est pas corrigée : délai normal",
+				More: u.advisoryLinks(svc.Name, affecting)})
 			continue
 		}
 		e.Fast, e.SecVersion = true, candidate
@@ -253,27 +276,38 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 		}
 		e.AdvPub = adv
 		fixedNames := strings.Join(fixedParts, ", ")
-		if svc.SecurityPolicy == "fast" && svc.Mode == "auto" {
+		if svc.SecurityPolicy == "fast" && svc.Mode == "auto" && e.fastAllowed() {
 			if !e.FailedBefore && now >= u.readyAt(e) {
 				e.Eligible = true
 			}
-			u.secAlert(fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité détecté : "+svc.Name,
+			u.secAlert(svc, fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité détecté : "+svc.Name,
 				fmt.Sprintf("%s corrigé dans %s (en cours : %s). Mise à jour accélérée : délai ramené à %s.", fixedNames, candidate, current,
 					textutil.FmtDuration(svc.SecurityCooldown))+u.notesLine(svc, fixed), "warn")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: advisoryIDs(fixed) + " corrigé dans " + candidate + " (en cours : " + current + ") : délai ramené à " + textutil.FmtDuration(svc.SecurityCooldown),
+				More: u.advisoryLinks(svc.Name, fixed)})
 		} else {
 			why := "politique « alert »"
-			if svc.Mode != "auto" {
+			switch {
+			case svc.Mode != "auto":
 				why = "mode non automatique"
+			case !e.fastAllowed():
+				why = "dépôt GitHub " + e.Repo + " seulement probable"
 			}
-			u.secAlert(fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité disponible : "+svc.Name,
-				fmt.Sprintf("%s corrigé dans %s (en cours : %s). Pas de mise à jour automatique (%s) : `docker-update now %s --yes` pour l'appliquer.",
+			u.secAlert(svc, fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité disponible : "+svc.Name,
+				fmt.Sprintf("%s corrigé dans %s (en cours : %s). Pas de mise à jour automatique (%s) : `sudo dockbump now %s --yes` pour l'appliquer.",
 					fixedNames, candidate, current, why, svc.Name)+u.notesLine(svc, fixed), "warn")
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: advisoryIDs(fixed) + " corrigé dans " + candidate + " (en cours : " + current + ") ; pas de mise à jour automatique : " + why,
+				More: append([]string{"sudo dockbump now " + svc.Name + " --yes"}, u.advisoryLinks(svc.Name, fixed)...)})
 		}
 	}
 }
 
-// candidateVersion : version de l'image candidate ; on la télécharge (sans l'exécuter) pour lire ses étiquettes.
+// candidateVersion : version de l'image candidate. D'abord sans rien télécharger (nom de l'étiquette, empreinte sur
+// le registre) ; sinon on la télécharge (sans l'exécuter) pour lire ses étiquettes.
 func (u *Updater) candidateVersion(e *Eval) string {
+	if v := u.remoteVersion(e, true); v != "" {
+		return v
+	}
 	repo, _, _ := textutil.SplitRef(e.Ref)
 	target := repo + "@" + e.Remote
 	r := u.mutate(1800*time.Second, "docker", "pull", target)
@@ -301,8 +335,11 @@ type releaseItem struct {
 
 type scanEntry struct {
 	svc   *config.Service
+	adv   []string // dépôts des avis du service (pour écarter les notes qui ne citent que des avis connus)
 	shown string
 	items []releaseItem
+	// fixedTag : étiquette de version complète alors qu'une release plus récente existe (« 1.32.0 ») ; "" sinon
+	fixedTag string
 }
 
 // releaseScan lit les releases plus récentes que la version en cours. N'envoie que l'alerte « version illisible » ;
@@ -312,14 +349,14 @@ func (u *Updater) releaseScan(evals []*Eval) []scanEntry {
 	var scan []scanEntry
 	for _, e := range evals {
 		svc := e.Svc
-		if !svc.ReleaseNotes || (e.Status != "pending" && e.Status != "uptodate") || e.OldImageID == "" {
+		if !svc.ReleaseNotes || len(e.notesRepos()) == 0 || (e.Status != "pending" && e.Status != "uptodate") || e.OldImageID == "" {
 			continue
 		}
-		current := u.releaseVersionOf(e.OldImageID)
+		current := u.currentVersion(e, false)
 		cur, ok := textutil.ParseReleaseVersion(current)
 		if !ok {
-			u.alert([]string{"release-version:" + svc.Name}, "Notes de release non analysées : "+svc.Name,
-				fmt.Sprintf("Impossible de comparer : la version en cours est absente ou illisible (étiquette %s). Aucune note de release n'est lue pour ce service.",
+			u.alert(quiet(svc), []string{"release-version:" + svc.Name}, "Notes de release non analysées : "+svc.Name,
+				fmt.Sprintf("Impossible de comparer : la version en cours est absente ou illisible (étiquette %s, et aucune étiquette versionnée de même empreinte sur le registre). Aucune note de release n'est lue pour ce service.",
 					u.cfg.Settings.VersionLabel), "info", releaseLabel, "info")
 			continue
 		}
@@ -330,11 +367,7 @@ func (u *Updater) releaseScan(evals []*Eval) []scanEntry {
 		}
 		var found []newer
 		seen := map[string]bool{}
-		repos := svc.ReleaseNotesRepos
-		if len(repos) == 0 {
-			repos = svc.Advisories
-		}
-		for _, repo := range repos {
+		for _, repo := range e.notesRepos() {
 			for _, r := range u.releases(repo) {
 				v, ok := textutil.ParseReleaseVersion(r.Tag)
 				if r.Draft || r.Pre || seen[r.Tag] || !ok || v[3] == 0 || v.Compare(cur) <= 0 {
@@ -382,7 +415,7 @@ func (u *Updater) releaseScan(evals []*Eval) []scanEntry {
 				}
 			}
 		}
-		scan = append(scan, scanEntry{svc, strings.TrimLeft(current, "v"), items})
+		scan = append(scan, scanEntry{svc, e.advisoryRepos(), strings.TrimLeft(current, "v"), items, fixedTag(e)})
 	}
 	return scan
 }
@@ -390,10 +423,16 @@ func (u *Updater) releaseScan(evals []*Eval) []scanEntry {
 // releaseAlerts : alertes de notes de release. Une note qui ne cite QUE des avis déjà connus du service (GHSA / CVE
 // d'un avis récent) n'a pas d'alerte à elle : l'alerte de l'avis la complète avec le lien de la release.
 func (u *Updater) releaseAlerts(scan []scanEntry) {
+	var later []func() // signaux faibles : après les failles de tous les services
+	defer func() {
+		for _, f := range later {
+			f()
+		}
+	}()
 	for _, s := range scan {
 		svc := s.svc
 		covered := map[string]textutil.Advisory{}
-		for _, a := range u.recentAdvisories(svc) {
+		for _, a := range u.recentAdvisories(svc, s.adv) {
 			covered[strings.ToLower(a.ID)] = a
 			if a.CVE != "" {
 				covered[strings.ToLower(a.CVE)] = a
@@ -401,6 +440,8 @@ func (u *Updater) releaseAlerts(scan []scanEntry) {
 		}
 		type weakRef struct{ tag, url string }
 		var weak []weakRef
+		var fresh []freshNote                                        // releases pas encore annoncées : une seule alerte par service
+		var strongTags, strongIDs, strongWords, strongLinks []string // pour la vue : une ligne par service
 		for _, it := range s.items {
 			if len(it.strong) > 0 {
 				var known, rest []textutil.Hit
@@ -440,31 +481,106 @@ func (u *Updater) releaseAlerts(scan []scanEntry) {
 				if len(known) > 0 {
 					text += fmt.Sprintf("Déjà couvert par l'avis : %s.\n", idsText)
 				}
-				u.alert([]string{fmt.Sprintf("release:%s:%s", svc.Name, it.tag)},
-					fmt.Sprintf("Notes de release à lire : %s %s → %s", svc.Name, s.shown, it.tag), text, "warn", releaseLabel, "notes")
+				if key := fmt.Sprintf("release:%s:%s", svc.Name, it.tag); !u.alertsOn || !u.alerted(key) {
+					fresh = append(fresh, freshNote{key, it.tag, it.url, text, rest})
+				}
+				strongTags = append(strongTags, strings.TrimLeft(external(it.tag, 40), "v"))
+				strongLinks = append(strongLinks, it.url)
+				for _, h := range rest {
+					t := external(h.T, 60)
+					switch {
+					case h.K == "CVE" || h.K == "GHSA":
+						if !slices.Contains(strongIDs, t) {
+							strongIDs = append(strongIDs, t)
+						}
+					case !slices.Contains(strongWords, "« "+t+" »"):
+						strongWords = append(strongWords, "« "+t+" »")
+					}
+				}
 			} else if len(it.weak) > 0 {
 				if !u.alertsOn || !u.alerted(fmt.Sprintf("release-info:%s:%s", svc.Name, it.tag)) {
 					weak = append(weak, weakRef{it.tag, it.url})
 				}
 			}
 		}
+		u.noteAlert(s, fresh)
 		if len(weak) > 0 {
 			var lines []string
-			for i, w := range weak {
-				if i == 10 {
-					break
-				}
+			for _, w := range weak[max(0, len(weak)-3):] { // les plus récentes : le reste est dans check
 				lines = append(lines, fmt.Sprintf("- %s : %s", w.tag, w.url))
 			}
-			if len(weak) > 10 {
-				lines = append(lines, fmt.Sprintf("… et %d autre(s)", len(weak)-10))
+			if len(weak) > 3 {
+				lines = append(lines, "… et "+others(len(weak)-3))
 			}
 			keys := make([]string, len(weak))
 			for i, w := range weak {
 				keys[i] = fmt.Sprintf("release-info:%s:%s", svc.Name, w.tag)
 			}
-			u.alert(keys, fmt.Sprintf("Notes de release : %s %s, mot « security » dans %d release(s)", svc.Name, s.shown, len(weak)),
-				"Signal faible (le mot seul, sans CVE ni correctif annoncé) :\n"+strings.Join(lines, "\n"), "info", releaseLabel, "notes")
+			later = append(later, func() {
+				u.alert(quiet(svc), keys, fmt.Sprintf("Notes de release : %s %s, mot « security » dans %d release(s)", svc.Name, s.shown, len(weak)),
+					"Signal faible (le mot seul, sans CVE ni correctif annoncé) :\n"+strings.Join(lines, "\n"), "info", releaseLabel, "notes")
+			})
+		}
+		u.viewNotes(svc.Name, s.shown, strongTags, strongIDs, strongWords, strongLinks)
+		if len(weak) > 0 {
+			var tags, links []string
+			for _, w := range weak {
+				tags = append(tags, strings.TrimLeft(external(w.tag, 40), "v"))
+				links = append(links, w.url)
+			}
+			verb := " cite"
+			if len(tags) > 1 {
+				verb = " citent"
+			}
+			u.add(secRead, Fact{Mark: MarkWeak, Who: svc.Name, Text: joinCapped(tags, 4) + verb + " « security », sans faille nommée", More: capped(links, 3)})
 		}
 	}
+}
+
+// freshNote : une release qui cite une faille ou un correctif, pas encore annoncée.
+type freshNote struct {
+	key, tag, url, text string
+	hits                []textutil.Hit
+}
+
+// noteAlert annonce les notes à lire d'un service en UNE alerte. Une seule release : ses motifs, un extrait et son lien.
+// Plusieurs (un service en retard) : ce qu'elles corrigent, et le lien de la plus récente.
+func (u *Updater) noteAlert(s scanEntry, fresh []freshNote) {
+	if len(fresh) == 0 {
+		return
+	}
+	svc, last := s.svc, fresh[len(fresh)-1]
+	title := fmt.Sprintf("Notes de release à lire : %s %s → %s", svc.Name, s.shown, last.tag)
+	text := last.text
+	keys := make([]string, len(fresh))
+	if len(fresh) > 1 {
+		title += fmt.Sprintf(" (%d releases)", len(fresh))
+		var ids, words []string
+		for _, n := range fresh {
+			for _, h := range n.hits {
+				t := external(h.T, 60)
+				switch {
+				case (h.K == "CVE" || h.K == "GHSA") && !slices.Contains(ids, t):
+					ids = append(ids, t)
+				case h.K != "CVE" && h.K != "GHSA" && !slices.Contains(words, t):
+					words = append(words, t)
+				}
+			}
+		}
+		text = ""
+		if len(ids) > 0 {
+			text += fmt.Sprintf("%d %s : %s\n", len(ids), map[bool]string{true: "faille corrigée", false: "failles corrigées"}[len(ids) == 1], joinCapped(ids, 3))
+		}
+		if len(words) > 0 {
+			text += "Motifs : " + joinCapped(words, 5) + "\n"
+		}
+		text += "Lien : " + last.url + "\n"
+	}
+	for i, n := range fresh {
+		keys[i] = n.key
+	}
+	if s.fixedTag != "" {
+		text += "L'étiquette « " + s.fixedTag + " » ne bouge pas : la changer dans le fichier compose pour mettre à jour.\n"
+	}
+	u.alert(quiet(svc), keys, title, text, "warn", releaseLabel, "notes")
 }

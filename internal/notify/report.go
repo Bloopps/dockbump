@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Section : une rubrique du rapport, du plus important au moins important.
@@ -21,10 +21,13 @@ type Section struct {
 var Sections = []Section{
 	{"echec", "🚨", "Échecs de mise à jour", "échec", "échecs"},
 	{"secu", "⚠️", "Sécurité (avis)", "alerte de sécurité", "alertes de sécurité"},
+	{"pret", "📦", "Nouvelles versions disponibles (pour installer : `sudo dockbump now <service> --yes`)", "version disponible", "versions disponibles"},
+	{"outil", "⬆️", "Nouvelle version de dockbump", "nouvelle version de dockbump", "nouvelles versions de dockbump"},
 	{"notes", "📝", "Notes de release (alertes seulement, délai inchangé)", "note de release", "notes de release"},
+	{"plugins", "🔌", "Plugins Traefik", "alerte de plugin Traefik", "alertes de plugins Traefik"},
 	{"erreur", "⚠️", "Erreurs de vérification", "erreur", "erreurs"},
 	{"maj", "✅", "Mises à jour réussies", "mise à jour", "mises à jour"},
-	{"pret", "📦", "Nouvelles versions prêtes (à appliquer avec `docker-update now <service> --yes`)", "version prête", "versions prêtes"},
+	{"retour", "↩️", "Retours à la version précédente", "retour", "retours"},
 	{"info", "ℹ️", "Infos", "info", "infos"},
 	{"etat", "📋", "État des services (scan manuel)", "service scanné", "services scannés"},
 }
@@ -36,7 +39,7 @@ type tableSpec struct {
 }
 
 var tables = map[string]tableSpec{
-	"pret": {[]string{"service", "image", "vue depuis"}, []int{28, 14, 12}},
+	"pret": {[]string{"service", "version"}, []int{28, 44}},
 	"etat": {[]string{"service", "état", "détail"}, []int{28, 10, 52}},
 }
 
@@ -45,6 +48,7 @@ var levelRank = map[string]int{"info": 0, "ok": 1, "warn": 2, "error": 3}
 // Limites du rapport.
 const (
 	ReportBudget = 1650 // caractères : sous la limite de Discord (1900) avec le titre
+	LongBudget   = 3000 // caractères : ntfy (4096 octets), JSON
 	ReportLines  = 5    // lignes affichées par élément
 	ReportLine   = 300  // caractères par ligne
 )
@@ -54,7 +58,7 @@ type Item struct {
 	Title, Text, Level string
 }
 
-// Report regroupe tout ce qu'un passage a à dire en UN message : rubriques par importance, tableaux des versions prêtes.
+// Report regroupe tout ce qu'un passage a à dire en UN message : rubriques par importance, tableaux des versions disponibles.
 type Report struct {
 	items  map[string][]Item
 	tables map[string][][]string
@@ -75,8 +79,8 @@ func (r *Report) AddRow(kind string, cells ...string) {
 	r.tables[kind] = append(r.tables[kind], cells)
 }
 
-// AddReady ajoute une version prête au tableau « pret ».
-func (r *Report) AddReady(service, image, since string) { r.AddRow("pret", service, image, since) }
+// AddReady ajoute une version disponible au tableau « pret » : « de → à ».
+func (r *Report) AddReady(service, move string) { r.AddRow("pret", service, move) }
 
 // Empty dit si le rapport n'a rien à dire.
 func (r *Report) Empty() bool {
@@ -117,7 +121,7 @@ func (r *Report) Level() string {
 	return worst
 }
 
-// Title est le titre du message : « docker-update : 1 échec · 2 versions prêtes ».
+// Title est le titre du message : « dockbump : 1 échec · 2 versions disponibles ».
 func (r *Report) Title() string {
 	var parts []string
 	counts := r.Counts()
@@ -130,7 +134,7 @@ func (r *Report) Title() string {
 			parts = append(parts, fmt.Sprintf("%d %s", n, word))
 		}
 	}
-	return "docker-update : " + strings.Join(parts, " · ")
+	return "dockbump : " + strings.Join(parts, " · ")
 }
 
 // esc nettoie un texte et neutralise les mentions, quel que soit le format.
@@ -173,9 +177,13 @@ func (r *Report) Render(fence bool, budget int) string {
 		if fence {
 			block = []string{s.Icon + " **" + s.Heading + "**"}
 		}
-		if !put(block) {
-			hidden += len(items) + len(rows)
-			continue
+		// le titre de la rubrique part avec son premier élément : jamais une rubrique vide
+		put := func(lines []string) bool {
+			if !put(append(append([]string{}, block...), lines...)) {
+				return false
+			}
+			block = nil
+			return true
 		}
 		for _, it := range items {
 			first := "- " + esc(it.Title, 120)
@@ -239,7 +247,7 @@ func (r *Report) Render(fence bool, budget int) string {
 		}
 	}
 	if hidden > 0 {
-		out = append(out, fmt.Sprintf("… %d élément(s) non affiché(s) : voir le journal (`journalctl -u docker-update`).", hidden))
+		out = append(out, fmt.Sprintf("… %d élément(s) non affiché(s) : voir le journal (`journalctl -u dockbump`).", hidden))
 	}
 	return strings.Join(out, "\n")
 }

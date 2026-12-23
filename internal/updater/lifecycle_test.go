@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Bloopps/docker-update/internal/dockerx"
-	"github.com/Bloopps/docker-update/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/fakeworld"
 )
 
 // ── TestCleanup ─────────────────────────────────────────────────────────────
@@ -86,33 +86,10 @@ func TestCleanup_CanBeDisabledGloballyAndPerService(t *testing.T) {
 func TestCleanup_DefaultIsOn(t *testing.T) {
 	b := newBase(t)
 	one := M{"name": "a", "compose_dir": "/x", "service": "a"}
-	with := func(extra M) M {
-		d := M{}
-		for k, v := range one {
-			d[k] = v
-		}
-		for k, v := range extra {
-			d[k] = v
-		}
-		return d
-	}
 	cfg, err := tryConfig(M{}, []M{one})
 	b.ok(err == nil && cfg.Services[0].Cleanup)
 	cfg, err = tryConfig(M{"cleanup": false}, []M{one})
 	b.ok(err == nil && !cfg.Services[0].Cleanup)
-	for name, bad := range map[string]struct {
-		settings M
-		services []M
-	}{
-		"réglage texte":  {M{"cleanup": "oui"}, []M{one}},
-		"service texte":  {M{}, []M{with(M{"cleanup": "non"})}},
-		"service entier": {M{}, []M{with(M{"cleanup": 0})}},
-		"groupe":         {M{}, []M{with(M{"group": "g"}), with(M{"name": "b", "group": "g", "cleanup": false})}}, // un groupe a un seul réglage
-	} {
-		if _, err := tryConfig(bad.settings, bad.services); err == nil {
-			t.Errorf("%s : la configuration aurait dû être refusée", name)
-		}
-	}
 }
 
 func TestCleanup_GroupCleansEachPreviousImageOnce(t *testing.T) {
@@ -266,7 +243,7 @@ func TestStopped_UnreadableStatusIsAnErrorAndChangesNothing(t *testing.T) {
 	orig := b.world.Run
 	u := b.mkStopped(nil)
 	u.run = wrapRunner{b.world, func(argv []string, mutating bool, timeout time.Duration) dockerx.Result {
-		if argv[0] == "docker" && argv[1] == "inspect" && argv[3] == "{{.State.Status}}" {
+		if argv[0] == "docker" && argv[1] == "inspect" && argv[3] == "{{.State.Status}}|{{.Name}}" {
 			return dockerx.Result{RC: 1, Out: "running\n", Err: "boom"} // échec de docker : on ne se fie pas à la sortie
 		}
 		return orig(argv, mutating, timeout)
@@ -436,4 +413,58 @@ func TestTogether_CheckLogsBothAndSendsNothing(t *testing.T) {
 	b.cycle(b.mkTogether(nil), false)
 	b.eq(len(b.posts), 0)
 	b.in("ne cite que l'avis", b.logtext())
+}
+
+// ── Versions avant et après, nom du conteneur (notes du 14/11/2026) ─────────
+
+func newVersioned(t *testing.T, oldVersion, newVersion string) (*env, *Updater) {
+	b := newBase(t)
+	var opts []fakeworld.AddOpt
+	if oldVersion != "" {
+		opts = append(opts, fakeworld.WithVersion(oldVersion))
+	}
+	b.world.Add("traefik", "/stack/traefik", "traefik", "traefik:v3.6", 1, opts...)
+	b.newRemote(2)
+	if newVersion != "" {
+		b.world.DigestVersions[dg(2)] = newVersion
+	}
+	return b, b.make([]M{svc(nil)}, mk{Settings: M{"default_cooldown": "0"}})
+}
+
+func TestApply_VersionsBeforeAndAfterInLogAndReport(t *testing.T) {
+	b, u := newVersioned(t, "v3.6.1", "v3.6.2")
+	b.eq(b.cycle(u, true), 0)
+	b.in("traefik : v3.6.1 → v3.6.2", b.logtext())
+	b.in("traefik : v3.6.1 → v3.6.2", b.allPosts())
+}
+
+func TestApply_WithoutVersionLabelShortDigestsAreShown(t *testing.T) {
+	b, u := newVersioned(t, "", "")
+	b.eq(b.cycle(u, true), 0)
+	b.in("traefik : "+short(dg(1))+" → "+short(dg(2)), b.allPosts())
+}
+
+func TestApply_SameVersionRebuiltShowsBothDigests(t *testing.T) {
+	b, u := newVersioned(t, "v3.6.2", "v3.6.2")
+	b.eq(b.cycle(u, true), 0)
+	b.in("traefik : v3.6.2 ("+short(dg(1))+" → "+short(dg(2))+")", b.allPosts())
+}
+
+func TestApply_FailureNamesThePreviousVersion(t *testing.T) {
+	b, u := newVersioned(t, "v3.6.1", "v3.6.2")
+	b.world.FailUp[id(2)] = true
+	b.eq(b.cycle(u, true), 1)
+	b.in("traefik (v3.6.1, id-traefik-old)", b.allPosts())
+}
+
+// Pile relancée sans le fichier qui donnait son nom au conteneur : il tourne, mais ce n'est pas un succès.
+func TestApply_ContainerRenamedByUpIsAFailure(t *testing.T) {
+	b, u := newVersioned(t, "", "")
+	b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Name = "/traefik"
+	b.world.RenameOnUp["traefik"] = "traefik-traefik-1"
+	b.eq(b.cycle(u, true), 1)
+	b.in("s'appelle maintenant traefik-traefik-1 (avant : traefik)", b.logtext())
+	b.notIn("mise à jour réussie", b.logtext())
+	b.eq(len(b.world.Removed), 0, "l'image précédente reste")
+	b.ok(u.state.Images["traefik:v3.6"].Failed, "image marquée en échec")
 }

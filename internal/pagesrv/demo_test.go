@@ -1,0 +1,163 @@
+package pagesrv
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Bloopps/dockbump/internal/page"
+)
+
+// Jeux d'essai neutres de la page (aucune donnée d'un vrai serveur : exemple.fr, example.org, 192.0.2.x). Les heures sont
+// relatives à `now`, pour que les décomptes et la frise aient toujours quelque chose à montrer.
+//
+//	DOCKBUMP_PAGE_DEMO=/tmp/demos go test -count=1 -run TestWriteDemos ./internal/pagesrv
+//
+// écrit un dossier par jeu contenant page/page.json, prêt pour `dockbump page`.
+
+var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret"}
+
+func ep(now time.Time, d time.Duration) int64 { return now.Add(d).Unix() }
+
+func p(k, t string) page.Part               { return page.Part{K: k, T: t} }
+func txt(t string) page.Part                { return p(page.PartText, t) }
+func tag(t string) page.Part                { return p(page.PartTag, t) }
+func at(k string, sec int64) page.Part      { return page.Part{K: k, At: sec} }
+func link(t, url string) page.Part          { return page.Part{K: page.PartLink, T: t, URL: url} }
+func f(parts ...page.Part) []page.Part      { return parts }
+func say(l ...[]page.Part) [][]page.Part    { return l }
+func ver(from, to string) page.Ver          { return page.Ver{From: from, To: to} }
+func cur(v string) page.Ver                 { return page.Ver{Cur: v} }
+func row(l string, v ...page.Part) page.Row { return page.Row{Label: l, Parts: v} }
+func act(label string, cmds ...string) page.Command {
+	return page.Command{Label: label, Cmds: cmds}
+}
+
+func quiet(name, v string) page.App {
+	return page.App{Name: name, Kind: page.KindOK, Ver: cur(v), Sig: "ok", Sheet: &page.Sheet{Rows: []page.Row{row("Étiquette", tag("latest"))}, Plain: true}}
+}
+
+func demoVulns() *page.Vulns {
+	return &page.Vulns{Groups: []page.VGroup{
+		{Version: "2.3.5", Notes: page.ReleaseURL("example-org/wiki", "v2.3.5"), Items: []page.VItem{
+			{Sev: page.SevHigh, Title: "Authentication bypass with a forged header", GHSA: "GHSA-vwx2-3456-789c", URL: page.AdvisoryURL("example-org/wiki", "GHSA-vwx2-3456-789c"),
+				CVE: "CVE-2026-23456", CVEURL: page.CVEURL("CVE-2026-23456")}}},
+		{Version: "2.4.1", Notes: page.ReleaseURL("example-org/wiki", "v2.4.1"), Items: []page.VItem{
+			{Sev: page.SevCritical, Title: "Remote code execution when importing a page", GHSA: "GHSA-c2fg-hjmp-qrvw", URL: page.AdvisoryURL("example-org/wiki", "GHSA-c2fg-hjmp-qrvw")},
+			{Sev: page.SevMedium, Title: "Attachments can be read outside of the uploads folder", GHSA: "GHSA-fgh2-3456-789c", URL: page.AdvisoryURL("", "GHSA-fgh2-3456-789c"), Dep: "libexample"},
+			{Sev: page.SevLow, Title: "User name leaked in an error message", GHSA: "GHSA-2345-6789-cfgh", URL: page.AdvisoryURL("", "GHSA-2345-6789-cfgh")}},
+			Cited: []string{"GHSA-jmpq-rvwx-2345"}}}}
+}
+
+// demoAuto : une nouvelle version que l'outil installera dans d.
+func demoAuto(now time.Time, name, from, to string, d time.Duration) (page.App, page.Event) {
+	t := ep(now, d)
+	return page.App{Name: name, Kind: page.KindAuto, Ver: ver(from, to), Sig: "new|" + to,
+		Say: say(f(txt("S'installe "), at(page.PartIn, t)), f(at(page.PartClock, t))), Halt: say(f(txt("Installation suspendue"))),
+		Sheet: &page.Sheet{Acts: []page.Command{act("Installer sans attendre", "sudo dockbump now "+name+" --yes"), act("Mettre en pause", "sudo dockbump hold "+name)},
+			Rows: []page.Row{row("Étiquette", tag("latest"))}}}, page.Event{App: name, Name: name, At: t, Ver: ver(from, to)}
+}
+
+func demoSnapshot(kind string, now time.Time) *page.Snapshot {
+	s := &page.Snapshot{Schema: page.Schema, Start: ep(now, -4*time.Minute), End: ep(now, -3*time.Minute), Cmd: "run",
+		Settings: []string{"Installation : automatique après 3 jours, 6 h pour un correctif grave", "Alertes : Discord"},
+		Timer:    &page.Timer{Active: "active", Next: ep(now, 52*time.Minute), Mode: "run"},
+		Off: &page.Off{Sum: "essai et 3 services", Rows: []page.OffRow{{Label: "Arrêtée", Text: "essai"}, {Label: "Bases de données", Text: "cloud/db, cloud/redis"},
+			{Label: "Construites ici", Text: "outils/site"}}}}
+	soon := func(name, from, to string, d time.Duration) {
+		a, e := demoAuto(now, name, from, to, d)
+		s.Apps, s.Plan = append(s.Apps, a), append(s.Plan, e)
+	}
+	calm := func(names ...string) {
+		for i, n := range names {
+			s.Apps = append(s.Apps, quiet(n, fmt.Sprintf("%d.%d.0", i+1, 2*i)))
+		}
+	}
+	green := func(title string, parts ...page.Part) page.Verdict {
+		return page.Verdict{Tone: page.ToneGreen, Icon: page.IconCheck, Title: title, Parts: parts}
+	}
+	switch kind {
+	case "calme":
+		calm("blog", "cloud", "dns", "photos", "rss")
+		s.Verdict, s.Off = green("Tout est à jour"), nil
+	case "charge":
+		for i, h := range []float64{0.5, 1.2, 1.4, 1.6, 2.2, 3.1, 3.3, 5.5, 5.6, 5.7, 5.8, 5.9, 6, 8, 11, 15, 21} {
+			soon(fmt.Sprintf("service-%02d", i+1), "1.0.0", "1.1.0", time.Duration(h*float64(time.Hour)))
+		}
+		calm("blog", "cloud")
+		s.Verdict = green("Rien à faire", txt("Prochaine installation "), at(page.PartIn, s.Plan[0].At))
+	case "semaine":
+		soon("photos", "3.8.1", "3.8.2", 9*time.Hour+30*time.Minute)
+		soon("wiki", "2.3.4", "2.4.1", 30*time.Hour)
+		soon("cloud", "29.0.1", "29.1.0", 67*time.Hour)
+		calm("blog")
+		s.Verdict = green("Rien à faire", txt("Prochaine installation "), at(page.PartIn, s.Plan[0].At))
+	case "plugins":
+		repo := "example-org/plugin-auth"
+		s.Apps = []page.App{{Name: "traefik", Kind: page.KindIssue, Sig: "issue|#331", Say: say(f(p(page.PartAmber, "1 issue"), txt(" depuis l'installation d'un plugin"))), Sheet: &page.Sheet{
+			Items: []page.Item{
+				{Name: "plugin-auth", Kind: page.KindIssue, Ver: ver("0.24.0", "0.25.1"), Rows: []page.Row{row("Installé", txt("le 20/12, surveillé jusqu'au 27/12")),
+					{Issues: []page.Issue{{N: 331, Title: "Login loop after the update", URL: page.IssueURL(repo, 331)}}}},
+					Acts: []page.Command{act("Revenir à 0.24.0", "sudo dockbump revert traefik/traefik --plugin auth"), act("Ignorer cette issue", "sudo dockbump ignore-issue "+repo+"#331")}},
+				{Name: "plugin-headers", Kind: page.KindIssue, Ver: ver("1.8.1", "1.8.5"), Rows: []page.Row{row("Installation", p(page.PartAmber, "bloquée"), txt(" par 2 issues")),
+					{Issues: []page.Issue{{N: 444, Title: "Crash on reload", URL: page.IssueURL(repo, 444)}, {N: 470, Title: "Headers dropped", URL: page.IssueURL(repo, 470), After: "1.8.5"}}}},
+					Acts: []page.Command{act("Ignorer #444", "sudo dockbump ignore-issue example-org/plugin-headers#444"), act("Ignorer #470", "sudo dockbump ignore-issue example-org/plugin-headers#470")}},
+				{Name: "plugin-geo", Kind: page.KindAuto, Ver: ver("1.2.1", "1.2.2"), Rows: []page.Row{{Label: "Installation", Plan: true, Parts: f(at(page.PartIn, ep(now, 5*time.Hour)), txt(", sauf issue bloquante"))}}}},
+			Rest: []page.Svc{{Name: "traefik", Ver: "3.8.3", Tag: "v3"}}}}}
+		s.Plan = []page.Event{{App: "traefik", Name: "plugin-geo", At: ep(now, 5*time.Hour), Ver: ver("1.2.1", "1.2.2")}}
+		calm("blog", "cloud")
+		s.Verdict = page.Verdict{Tone: page.ToneAmber, Icon: page.IconWarn, Title: "1 issue depuis une installation", Parts: f(txt("plugin-auth")), Count: 1}
+	default: // etats, arret
+		reason := p(page.PartRed, "conteneur arrêté 12 s après le démarrage (code 1)")
+		s.Apps = []page.App{
+			{Name: "blog", Kind: page.KindFail, Ver: ver("6.4.1", "6.4.2"), Sig: "fail", Say: say(f(p(page.PartRed, "Échec"), txt(" : 6.4.2 ne repart pas"))), Sheet: &page.Sheet{
+				Acts: []page.Command{act("Revenir à 6.4.1", "sudo dockbump revert blog/web"), act("Voir le journal", "sudo docker logs --tail 50 blog-web")},
+				Rows: []page.Row{row("Problème", reason), row("Étiquette", tag("6")), {Label: "Historique", Hist: []page.Hist{{At: ep(now, -20*time.Hour), Text: "6.4.2 ne repart pas"}, {At: ep(now, -9*24*time.Hour), Text: "6.4.0 → 6.4.1"}}}}}},
+			{Name: "wiki", Kind: page.KindGrave, Ver: ver("2.3.4", "2.4.1"), Sig: "grave", Say: say(f(txt("Corrige 5 failles, "), p(page.PartRed, "dont 2 graves")), f(at(page.PartIn, ep(now, 4*time.Hour+10*time.Minute)))),
+				Halt: say(f(txt("Corrige 5 failles, "), p(page.PartRed, "dont 2 graves")), f(txt("installation suspendue"))), Sheet: &page.Sheet{
+					Acts: []page.Command{act("Installer sans attendre", "sudo dockbump now wiki/wiki --yes"), act("Mettre en pause", "sudo dockbump hold wiki")},
+					Rows: []page.Row{{Label: "Installation", Plan: true, Parts: f(at(page.PartIn, ep(now, 4*time.Hour+10*time.Minute)), txt(", "), at(page.PartClock, ep(now, 4*time.Hour+10*time.Minute)))},
+						{Label: "Failles", Vulns: demoVulns()}, row("Notes", link("2.4.1", page.ReleaseURL("example-org/wiki", "v2.4.1"))), row("Étiquette", tag("2"))}}},
+			{Name: "forum", Kind: page.KindSec, Ver: cur("6.1.0"), Sig: "sec", Say: say(f(txt("1 faille moyenne")), f(txt("pas encore de correctif"))), Sheet: &page.Sheet{
+				Rows: []page.Row{row("À faire", txt("rien, aucune version ne la corrige encore")), {Label: "Faille", Vulns: &page.Vulns{Groups: []page.VGroup{{Items: []page.VItem{
+					{Sev: page.SevMedium, Title: "Injection in the search engine", GHSA: "GHSA-pqrv-wx23-4567", URL: page.AdvisoryURL("example-org/forum", "GHSA-pqrv-wx23-4567")}}}}}}, row("Étiquette", tag("latest"))}}},
+			{Name: "mail", Kind: page.KindNew, Ver: ver("4.3.0", "4.4.0"), Sig: "new", Say: say(f(txt("Étiquette à changer dans le compose"))), Sheet: &page.Sheet{
+				Rows: []page.Row{row("À faire", txt("changer l'étiquette "), tag("4.3.0"), txt(" dans le compose")), row("Notes", link("4.4.0", page.ReleaseURL("example-org/mail", "v4.4.0")))}}},
+			{Name: "photos", Kind: page.KindNew, Sig: "new", Say: say(f(txt("server : disponible depuis "), at(page.PartSince, ep(now, -3*time.Hour)))), Sheet: &page.Sheet{
+				Items: []page.Item{{Name: "server", Kind: page.KindNew, Ver: page.Ver{Img: true}, Rows: []page.Row{row("Version", txt("non indiquée par l'image")), row("Étiquette", tag("release"))},
+					Acts: []page.Command{act("Installer", "sudo dockbump now photos/server --yes"), act("Mettre en pause", "sudo dockbump hold photos")}}},
+				Rest: []page.Svc{{Name: "machine-learning", Ver: "3.4.3", Tag: "v3"}}}},
+			{Name: "agenda", Kind: page.KindPart, Ver: cur("1.29.2"), Sig: "part", Say: say(f(txt("Faille à confirmer : deux dépôts possibles"))), Sheet: &page.Sheet{
+				Acts: []page.Command{{Label: "Choisir le bon dépôt", Cmds: []string{"sudo dockbump edit"}, Then: []string{"agenda", "Services", "web", "Réglages avancés", "Dépôt GitHub"}}},
+				Rows: []page.Row{row("Possibles", txt("example-org/agenda"), p(page.PartBreak, ""), txt("example-org/calendar")), row("Étiquette", tag("latest"))}}},
+			{Name: "dns", Kind: page.KindPart, Ver: page.Ver{}, Sig: "part", Say: say(f(txt("Vérification impossible"))), Sheet: &page.Sheet{Rows: []page.Row{row("Problème", p(page.PartRed, "registre injoignable : délai dépassé (registry.example.org)"))}}},
+			{Name: "notes", Kind: page.KindHold, Sig: "hold", Say: say(f(txt("En pause"))), Sheet: &page.Sheet{Acts: []page.Command{act("Reprendre", "sudo dockbump unhold notes")}}},
+			{Name: "rss", Kind: page.KindOK, Ver: ver("2.17.0", "2.18.0"), Sig: "ok|1", Say: say(f(p(page.PartGreen, "8 failles corrigées"), txt(" "), at(page.PartClock, ep(now, -5*time.Hour)))), Sheet: &page.Sheet{
+				Acts: []page.Command{act("Revenir à 2.17.0", "sudo dockbump revert rss/rss")}, Rows: []page.Row{row("Étiquette", tag("2"))}, Plain: true}},
+			{Name: "cloud", Kind: page.KindOK, Ver: cur("29.0.1"), Sig: "ok|major", Say: say(f(txt("Version majeure 30.0.0")), f(txt("sortie le 21/12"))), Sheet: &page.Sheet{
+				Rows: []page.Row{row("Majeure", link("30.0.0", page.ReleaseURL("example-org/cloud", "v30.0.0")), txt(", sortie le 21/12")), row("Étiquette", tag("29"))},
+				Rest: []page.Svc{{Name: "app", Ver: "29.0.1"}, {Name: "cron", Ver: "29.0.1"}}, Plain: true}},
+			quiet("outils", "1.9.8"), quiet("radio", "4.0.2"),
+		}
+		s.Plan = []page.Event{{App: "wiki", Name: "wiki", At: ep(now, 4*time.Hour+10*time.Minute), Sec: true, Ver: ver("2.3.4", "2.4.1")}}
+		s.Verdict = page.Verdict{Tone: page.ToneRed, Icon: page.IconFail, Title: "1 mise à jour a échoué", Parts: f(txt("et 2 applications à mettre à jour")), Count: 3}
+		if kind == "arret" {
+			s.Start, s.End, s.Timer.Next = ep(now, -200*time.Minute), ep(now, -199*time.Minute), ep(now, -140*time.Minute)
+		}
+	}
+	return s
+}
+
+func TestWriteDemos(t *testing.T) {
+	out := os.Getenv("DOCKBUMP_PAGE_DEMO")
+	if out == "" {
+		t.Skip("DOCKBUMP_PAGE_DEMO non défini")
+	}
+	for _, k := range demoKinds {
+		if err := page.Write(filepath.Join(out, k, page.Dir), demoSnapshot(k, time.Now())); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

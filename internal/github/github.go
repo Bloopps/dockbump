@@ -35,7 +35,7 @@ func Get(url, token, etag string) (int, any, string) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "docker-update/1.0")
+	req.Header.Set("User-Agent", "dockbump/1.0")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

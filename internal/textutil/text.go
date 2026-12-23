@@ -2,6 +2,7 @@ package textutil
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -122,6 +123,32 @@ func SplitRef(ref string) (repo, tag, digest string) {
 		return ref[:i], ref[i+1:], digest
 	}
 	return ref, "latest", digest
+}
+
+// FloatingTags : étiquettes dont le contenu change sans que le nom change ; une version majeure peut y arriver sans
+// prévenir.
+var FloatingTags = []string{"latest", "main", "master", "dev", "edge", "nightly", "stable"}
+
+// IsFloating : l'étiquette fait-elle partie de FloatingTags ?
+func IsFloating(tag string) bool {
+	for _, t := range FloatingTags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+var majorRE = regexp.MustCompile(`^(v?)([0-9]+)(?:[.+-]|$)`)
+
+// MajorTag : étiquette de version majeure tirée d'une version lue dans l'image, préfixe « v » compris
+// (« v3.6.2 » donne « v3 », « 17.2 » donne « 17 ») ; "" si la version n'a pas cette forme.
+func MajorTag(version string) string {
+	m := majorRE.FindStringSubmatch(version)
+	if m == nil {
+		return ""
+	}
+	return m[1] + m[2]
 }
 
 // Repr reproduit repr() d'une chaîne Python (messages d'erreur identiques à ceux du script d'origine).

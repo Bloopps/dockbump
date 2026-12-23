@@ -3,10 +3,12 @@ package selfupdate
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -37,7 +39,7 @@ func newWorld(t *testing.T, current, latest string) *world {
 	t.Helper()
 	w := &world{t: t, files: map[string][]byte{}}
 	dir := t.TempDir()
-	target := filepath.Join(dir, "docker-update")
+	target := filepath.Join(dir, "dockbump")
 	if err := os.WriteFile(target, []byte("ancien"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +47,8 @@ func newWorld(t *testing.T, current, latest string) *world {
 	w.files["https://api.test/repos/o/r/releases/latest"] = []byte(fmt.Sprintf(`{"tag_name":%q}`, latest))
 	bin := elf("amd64", "nouveau")
 	base := "https://dl.test/o/r/releases/download/" + latest + "/"
-	w.files[base+"docker-update-linux-amd64"] = bin
-	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  docker-update-linux-amd64\n" + sum(elf("arm64", "x")) + "  docker-update-linux-arm64\n")
+	w.files[base+"dockbump-linux-amd64"] = bin
+	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  dockbump-linux-amd64\n" + sum(elf("arm64", "x")) + "  dockbump-linux-arm64\n")
 	w.d.Fetch = func(url string, limit int64) ([]byte, error) {
 		w.calls = append(w.calls, url)
 		b, ok := w.files[url]
@@ -83,7 +85,7 @@ func TestUpdateReplacesBinaryAndKeepsMode(t *testing.T) {
 	if fi.Mode().Perm() != 0o750 {
 		t.Fatalf("droits perdus : %v", fi.Mode().Perm())
 	}
-	left, _ := filepath.Glob(filepath.Join(filepath.Dir(w.d.Target), ".docker-update-*"))
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(w.d.Target), ".dockbump-*"))
 	if len(left) != 0 {
 		t.Fatalf("fichier temporaire resté : %v", left)
 	}
@@ -91,7 +93,7 @@ func TestUpdateReplacesBinaryAndKeepsMode(t *testing.T) {
 
 func TestUpdateRefusesWrongChecksum(t *testing.T) {
 	w := newWorld(t, "v0.1.0", "v0.2.0")
-	w.files["https://dl.test/o/r/releases/download/v0.2.0/SHA256SUMS"] = []byte(strings.Repeat("0", 64) + "  docker-update-linux-amd64\n")
+	w.files["https://dl.test/o/r/releases/download/v0.2.0/SHA256SUMS"] = []byte(strings.Repeat("0", 64) + "  dockbump-linux-amd64\n")
 	if _, err := w.run(false); err == nil || !strings.Contains(err.Error(), "SHA256") {
 		t.Fatalf("err=%v", err)
 	}
@@ -115,8 +117,8 @@ func TestUpdateRefusesWrongArchitectureAndNonELF(t *testing.T) {
 	for name, bin := range map[string][]byte{"arm64": elf("arm64", "x"), "texte": []byte("#!/bin/sh\nrm -rf /\n")} {
 		w := newWorld(t, "v0.1.0", "v0.2.0")
 		base := "https://dl.test/o/r/releases/download/v0.2.0/"
-		w.files[base+"docker-update-linux-amd64"] = bin
-		w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  docker-update-linux-amd64\n")
+		w.files[base+"dockbump-linux-amd64"] = bin
+		w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  dockbump-linux-amd64\n")
 		if _, err := w.run(false); err == nil {
 			t.Fatalf("%s accepté", name)
 		}
@@ -131,8 +133,8 @@ func TestUpdateUsesArm64Asset(t *testing.T) {
 	w.d.GOARCH = "arm64"
 	bin := elf("arm64", "arm")
 	base := "https://dl.test/o/r/releases/download/v0.2.0/"
-	w.files[base+"docker-update-linux-arm64"] = bin
-	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + " *docker-update-linux-arm64\n")
+	w.files[base+"dockbump-linux-arm64"] = bin
+	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + " *dockbump-linux-arm64\n")
 	if _, err := w.run(false); err != nil || !strings.HasSuffix(w.target(), "arm") {
 		t.Fatalf("err=%v", err)
 	}
@@ -196,7 +198,7 @@ func TestRejectsOddTagsAndPlatforms(t *testing.T) {
 
 func TestFailedFetchLeavesBinary(t *testing.T) {
 	w := newWorld(t, "v0.1.0", "v0.2.0")
-	delete(w.files, "https://dl.test/o/r/releases/download/v0.2.0/docker-update-linux-amd64")
+	delete(w.files, "https://dl.test/o/r/releases/download/v0.2.0/dockbump-linux-amd64")
 	if _, err := w.run(false); err == nil || w.target() != "ancien" {
 		t.Fatalf("err=%v", err)
 	}
@@ -205,5 +207,62 @@ func TestFailedFetchLeavesBinary(t *testing.T) {
 func TestHTTPFetchRefusesPlainHTTP(t *testing.T) {
 	if _, err := HTTPFetch("http://example.test/x", 10); err == nil {
 		t.Fatal("http accepté")
+	}
+}
+
+func TestDownloadedBinaryIsTriedBeforeReplacing(t *testing.T) {
+	w := newWorld(t, "v0.1.0", "v0.2.0")
+	tried := ""
+	w.d.Check = func(path, tag string) error {
+		b, _ := os.ReadFile(path)
+		tried = tag + " " + string(b[64:])
+		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o100 == 0 {
+			t.Errorf("binaire à essayer non exécutable : %v", err)
+		}
+		return errors.New("ne démarre pas")
+	}
+	if _, err := w.run(false); err == nil || w.target() != "ancien" {
+		t.Fatalf("err %v, cible %q", err, w.target())
+	}
+	if tried != "v0.2.0 nouveau" {
+		t.Fatalf("essayé : %q", tried)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(w.d.Target), ".dockbump-*")); len(left) != 0 {
+		t.Fatalf("reste : %v", left)
+	}
+	w.d.Check = func(string, string) error { return nil }
+	if _, err := w.run(false); err != nil || w.target() == "ancien" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestInstallNeverDowngradesNorTakesAnOddTag(t *testing.T) {
+	for _, tag := range []string{"v0.1.0", "v0.2.0", "v0.3.0-rc1", "../v0.3.0", ""} {
+		w := newWorld(t, "v0.2.0", tag)
+		if err := Install(w.d, tag); err == nil || len(w.calls) != 0 || w.target() != "ancien" {
+			t.Errorf("%q : err %v, lectures %v", tag, err, w.calls)
+		}
+	}
+}
+
+func TestNetworkFailureIsADownloadError(t *testing.T) {
+	w := newWorld(t, "v0.1.0", "v0.2.0")
+	var dl *DownloadError
+	if err := Install(w.d, "v0.9.0"); !errors.As(err, &dl) {
+		t.Fatalf("err %v", err)
+	}
+	w.files["https://dl.test/o/r/releases/download/v0.2.0/dockbump-linux-amd64"] = elf("amd64", "autre")
+	if err := Install(w.d, "v0.2.0"); err == nil || errors.As(err, &dl) {
+		t.Fatalf("une somme différente n'est pas une panne de réseau : %v", err)
+	}
+}
+
+func TestReadOnlyFolderNamesTheFix(t *testing.T) {
+	ro := &os.PathError{Op: "open", Path: "/x", Err: syscall.EROFS}
+	if s := writeError("/usr/local/sbin/dockbump", ro).Error(); !strings.Contains(s, "sudo dockbump migrate") {
+		t.Error(s)
+	}
+	if s := writeError("/usr/local/sbin/dockbump", os.ErrPermission).Error(); strings.Contains(s, "migrate") {
+		t.Error(s)
 	}
 }

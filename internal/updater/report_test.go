@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/Bloopps/docker-update/internal/fakeworld"
-	"github.com/Bloopps/docker-update/internal/notify"
+	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/notify"
 )
 
 // ── TestReportDelivery ──────────────────────────────────────────────────────
@@ -42,10 +42,10 @@ func TestReportDelivery_OneMessageForTheWholePass(t *testing.T) {
 	b.eq(b.cycle(u, true), 1)
 	b.eq(len(b.posts), 1)
 	c := b.posts[0].content()
-	b.ok(strings.HasPrefix(c, "🚨 **docker-update : 1 échec · 3 mises à jour · 6 versions prêtes**"), c)
+	b.ok(strings.HasPrefix(c, "🚨 **dockbump : 1 échec · 6 versions disponibles · 3 mises à jour**"), c)
 	idx := func(s string) int { return strings.Index(c, s) }
-	b.ok(idx("Échecs de mise à jour") >= 0 && idx("Échecs de mise à jour") < idx("Mises à jour réussies"))
-	b.ok(idx("Mises à jour réussies") < idx("Nouvelles versions prêtes"))
+	b.ok(idx("Échecs de mise à jour") >= 0 && idx("Échecs de mise à jour") < idx("Nouvelles versions disponibles"))
+	b.ok(idx("Nouvelles versions disponibles") < idx("Mises à jour réussies"))
 	for _, name := range []string{"auto0", "auto1", "auto2", "casse", "pret0", "pret5"} {
 		b.in(name, c)
 	}
@@ -65,7 +65,7 @@ func TestReportDelivery_SecurityAlertsAndUpdatesShareTheSameMessage(t *testing.T
 	b.eq(len(b.posts), 1, b.logtext())
 	c := b.posts[0].content()
 	b.eq(strings.Count(c, "VULNÉRABLE"), 2)
-	for _, section := range []string{"Sécurité (avis)", "Mises à jour réussies", "Nouvelles versions prêtes"} {
+	for _, section := range []string{"Sécurité (avis)", "Mises à jour réussies", "Nouvelles versions disponibles"} {
 		b.in(section, c)
 	}
 }
@@ -233,8 +233,8 @@ func TestManualScan_RunOnASelectionUpdatesOnlyThose(t *testing.T) {
 	b.eq(b.cycle(u, true, "b"), 0)
 	b.eq(ups(b.world), []string{"b"})
 	c := b.posts[0].content()
-	b.in("b → ", c)
-	b.notIn("a → ", c)
+	b.in("b : ", c)
+	b.notIn("a : ", c)
 }
 
 func TestManualScan_ASelectionNeverErasesWhatItDidNotLookAt(t *testing.T) {
@@ -324,7 +324,7 @@ func TestManualScan_StatusRows(t *testing.T) {
 	b.eq(row(ev[0])[1:], []string{"différée", "image " + dg(2)[7:19] + ", encore 1 j"})
 	b.clock.days(1.1)
 	ev = evals()
-	b.eq(row(ev[2])[1], "prête")
+	b.eq(row(ev[2])[1], "disponible")
 	b.in("mode notify", row(ev[2])[2])
 	ev[0].FailedBefore = true
 	b.eq(row(ev[0])[1], "à revoir")
