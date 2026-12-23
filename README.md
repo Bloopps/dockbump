@@ -67,14 +67,8 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` trouve vos applications et vous demande lesquelles suivre. Il ne met rien à jour.
-
-**3. Recevoir les alertes, et vérifier toutes les heures**
-
-```sh
-sudo dockbump set-webhook                     # collez l'adresse du webhook (Discord, ntfy…) : elle reste invisible
-sudo systemctl enable --now dockbump.timer
-```
+`init` trouve vos applications, vous demande lesquelles suivre, où envoyer les alertes (Discord, ntfy…) et s'il doit vérifier
+toutes les heures. Les alertes peuvent attendre : appuyez sur Entrée, puis lancez `sudo dockbump set-webhook` plus tard.
 
 C'est tout : dockbump vous prévient des nouvelles versions et n'installe rien sans votre accord. Si un autre outil
 met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.

@@ -277,7 +277,7 @@ func TestInitInteractiveSession(t *testing.T) {
 	r.mustNot("de côté")
 	r.must("(2 piles, dont 1 en auto)")
 	if len(r.docker.mutated) != 0 {
-		t.Fatalf("init n'active jamais le minuteur : %v", r.docker.mutated)
+		t.Fatalf("sans réponse, le minuteur n'est pas activé : %v", r.docker.mutated)
 	}
 	for answers, want := range map[string]string{"": "[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n",
 		"auto": "[app]\nmode = \"auto\"\n\n[edge]\nmode = \"auto\"\n\n[other]\nmode = \"auto\"\n"} {
@@ -505,8 +505,9 @@ func TestInitSummaryAndWhatIsLeftToDo(t *testing.T) {
 	r = newInitRig(t)
 	installEverything(r)
 	r.run("init", "--yes")
-	r.must(" ◆ Reste à faire   dans l'ordre\n │\n │  1. Faire un premier passage")
-	r.mustNot("  2. ")
+	r.must(" ◆ C'est prêt   plus rien à faire\n")
+	r.must("\n │       sudo dockbump check\n")
+	r.mustNot("Reste à faire")
 	r.mustNot("systemctl enable")
 }
 

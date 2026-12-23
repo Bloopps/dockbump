@@ -48,6 +48,12 @@ func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.
 			f.t.Fatalf("la ligne de commande ne modifie rien côté docker : %s", line)
 		}
 		f.mutated = append(f.mutated, line)
+		if r, ok := f.reply[line]; ok {
+			return r
+		}
+		if line == "systemctl enable --now dockbump.timer" {
+			f.reply["systemctl is-enabled dockbump.timer"], f.reply["systemctl is-active dockbump.timer"] = dockerx.Result{Out: "enabled\n"}, dockerx.Result{Out: "active\n"}
+		}
 		return dockerx.Result{}
 	}
 	return f.reply[line]

@@ -413,6 +413,15 @@ func todoSection(p palette, checks []check, pass string, log func(string)) {
 			timerOff = true
 		}
 	}
+	if len(steps) == 0 && !timerOff { // plus rien d'obligatoire : les alertes arrivent, le passage automatique tourne
+		log("")
+		log(p.title("C'est prêt", "plus rien à faire"))
+		log(p.bar(""))
+		p.para("", "Pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
+		log(p.bar("     " + p.cyan("sudo dockbump check")))
+		log(p.end(""))
+		return
+	}
 	steps = append(steps, step{[]string{"Faire un premier passage : il dit ce qui a une mise à jour, sans rien installer."}, "sudo dockbump check"})
 	if creds != nil {
 		steps = append(steps, *creds)

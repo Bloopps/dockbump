@@ -69,14 +69,8 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` finds your applications and asks which ones to follow (its messages are in French). It updates nothing.
-
-**3. Get the alerts, and check every hour**
-
-```sh
-sudo dockbump set-webhook                     # paste the webhook address (Discord, ntfy…): it stays hidden
-sudo systemctl enable --now dockbump.timer
-```
+`init` finds your applications, asks which ones to follow, where to send the alerts (Discord, ntfy…) and whether to check every
+hour (its messages are in French). The alerts can wait: press Enter, then run `sudo dockbump set-webhook` later.
 
 That's it: dockbump tells you about new versions and installs nothing without your consent. If another tool
 already updates your containers, stop it: two tools must not manage the same services.

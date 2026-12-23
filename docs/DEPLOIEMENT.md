@@ -1,6 +1,6 @@
 # Guide d'installation
 
-L'installation elle-même tient en trois étapes. Tout ce qui vient après est facultatif.
+L'installation elle-même tient en deux étapes. Tout ce qui vient après est facultatif.
 Le détail de chaque réglage est dans [REFERENCE.md](REFERENCE.md).
 
 ## Installer
@@ -18,7 +18,7 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` pose cinq questions. Les réponses conseillées pour commencer :
+`init` pose sept questions. Les réponses conseillées pour commencer :
 
 | Question | Réponse |
 | --- | --- |
@@ -27,14 +27,16 @@ sudo dockbump init
 | Les applications à suivre | Entrée : toutes, en « prévenir » |
 | Écrire ce fichier ? | `o` : il enregistre vos choix |
 | Ce que fait le passage automatique | Entrée : suivre vos choix |
+| L'adresse des alertes | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
+| Vérifier automatiquement toutes les heures ? | Entrée : oui |
 
 Il ne met rien à jour et ne touche à aucun conteneur.
 
-**3. Recevoir les alertes, et vérifier toutes les heures**
+Ce que vous avez laissé pour plus tard se règle avec :
 
 ```sh
-sudo dockbump set-webhook                     # collez l'adresse (elle reste invisible) ; un message de test arrive
-sudo systemctl enable --now dockbump.timer
+sudo dockbump set-webhook                     # les alertes
+sudo systemctl enable --now dockbump.timer    # la vérification toutes les heures
 ```
 
 Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.

@@ -54,7 +54,7 @@ func TestModeOf(t *testing.T) {
 	}
 }
 
-// La question décide de l'unité ; sans réponse, une unité déjà là reste en observation. Rien ne démarre le minuteur.
+// La question décide de l'unité ; sans réponse, une unité déjà là reste en observation. Sans réponse à la question suivante, le minuteur reste arrêté.
 func TestInitAsksWhatTheAutomaticPassDoes(t *testing.T) {
 	for answer, want := range map[string]string{"": passRun, "1": passRun, "2": passCheck, "3\n1": passRun} {
 		r := newInitRig(t)

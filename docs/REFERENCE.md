@@ -45,11 +45,17 @@ attestation d'origine (`gh attestation verify`) et des notes, les changements qu
    choix se fait par numéros (`1,3`, `tout`, `q`), puis les modes en une question (Entrée : notify ; `2=auto`) ; le délai
    reste à 3 jours (ou `--delai`).
 4. **Écriture** de `config.toml` après un aperçu en clair (piles suivies, mode, délai, services laissés de côté) et
-   confirmation (droits 644). Le fichier est commenté et écrit le `mode` de chaque pile, même `notify`. Puis **ce qui reste à faire, dans l'ordre**
-   (une phrase par étape, la commande seule sur sa ligne) : `set-webhook`, premier `check`, puis les identifiants du
-   registre seulement si ce `check` signale une image « privée sans identifiants lisibles ». **Le minuteur n'est jamais
-   activé par `init`** : `sudo systemctl enable --now dockbump.timer` quand on le décide.
+   confirmation (droits 644). Le fichier est commenté et écrit le `mode` de chaque pile, même `notify`.
 5. **Passage automatique** : `init` demande ce que fait le passage de chaque heure et l'écrit dans l'unité. Voir ci-dessous.
+6. **Alertes** : l'adresse du webhook, en saisie masquée, comme `set-webhook` (format détecté, message de test). Une adresse refusée, ou un
+   test qui n'arrive pas, fait reposer la question. Entrée : plus tard. Rien n'est demandé si une adresse est déjà enregistrée, ou si
+   le passage observe seulement (aucun message ne part).
+7. **Minuteur** : `init` propose de l'activer (Entrée : oui). Il ne l'active jamais sans cette réponse, ni avec `--yes`. Le premier
+   passage suit dans l'heure.
+
+À la fin, `init` dit « C'est prêt », ou **ce qui reste à faire, dans l'ordre** (une phrase par étape, la commande seule sur sa ligne) :
+`set-webhook`, premier `check`, puis les identifiants du registre seulement si ce `check` signale une image « privée sans identifiants
+lisibles », et le minuteur s'il est arrêté.
 
 L'affichage tient en une ligne par groupe quand tout va bien et ne signale pas ce que l'installation règle elle-même ;
 `init --check` donne le détail de chaque contrôle.
@@ -287,8 +293,8 @@ automatique échoue sans rien changer : `sudo dockbump migrate`.
 | `/var/lib/dockbump` : historique, identifiants de registre, copies de la configuration de Traefik | le journal de systemd (`journalctl`), qui s'efface selon ses propres règles |
 | le certificat de la page (`/var/cache/dockbump-page`) | le fichier téléchargé pour l'installation, s'il est encore là |
 
-- **`--keep-data`** garde `/etc/dockbump` et `/var/lib/dockbump`. Un prochain `init` reprend ces réglages tels quels ; il reste à
-  réactiver le minuteur (`init` donne la commande).
+- **`--keep-data`** garde `/etc/dockbump` et `/var/lib/dockbump`. Un prochain `init` reprend ces réglages tels quels et
+  propose de réactiver le minuteur.
 - Sans l'historique, `revert` n'est plus possible pour les mises à jour passées.
 - Si un passage est en cours, rien n'est supprimé : relancez quelques minutes plus tard. Si une unité refuse de s'arrêter, rien n'est
   supprimé non plus. Si un fichier résiste, le programme reste, pour pouvoir relancer la commande.

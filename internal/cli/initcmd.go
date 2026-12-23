@@ -194,6 +194,9 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			if err != nil {
 				return code, err
 			}
+			if !yes && finishSetup(env, pal, pr, run, p, log) {
+				checks = ck.all(sub.flags["--skip-checks"])
+			}
 			mode, _ := schedule(env)
 			todoSection(pal, checks, passText(mode, auto), log)
 			return code, nil
@@ -304,7 +307,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if err != nil {
 			return code, err
 		}
-		if old != nil { // le webhook vient peut-être d'être repris : « Reste à faire » ne doit plus le demander
+		if asked := !yes && finishSetup(env, pal, pr, run, p, log); asked || old != nil { // réglé à l'instant, ou webhook repris : « Reste à faire » ne doit plus le demander
 			checks = ck.all(sub.flags["--skip-checks"])
 		}
 		mode, _ := schedule(env)

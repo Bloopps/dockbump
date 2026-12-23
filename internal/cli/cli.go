@@ -456,6 +456,17 @@ func lock(path string) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// saveWebhook enregistre l'adresse que read donne, puis envoie un message de test. sent : il est parti. log reçoit ce qui est
+// enregistré, fail pourquoi le message n'est pas parti.
+func saveWebhook(env *Env, p paths.Paths, dry bool, read func() (string, error), log, fail func(string)) (format string, sent bool, err error) {
+	format, err = notify.SetWebhook(p.Webhook, p.WebhookFmt, dry, read, env.Probe, log)
+	if err != nil || dry {
+		return format, false, err
+	}
+	n := notify.New(p.Webhook, format, fail, false)
+	return format, n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info"), nil
+}
+
 // setWebhook enregistre l'URL de notification (saisie masquée au clavier, ou première ligne de l'entrée standard),
 // détecte son format, puis envoie un message de test.
 func setWebhook(env *Env, g globals, log func(string)) (int, error) {
@@ -470,15 +481,14 @@ func setWebhook(env *Env, g globals, log func(string)) (int, error) {
 		}
 		return line, nil
 	}
-	format, err := notify.SetWebhook(p.Webhook, p.WebhookFmt, g.dryRun, read, env.Probe, log)
+	_, sent, err := saveWebhook(env, p, g.dryRun, read, log, log)
 	if err != nil {
 		return 0, err
 	}
 	if g.dryRun {
 		return 0, nil
 	}
-	n := notify.New(p.Webhook, format, log, false)
-	if !n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info") {
+	if !sent {
 		log("le message de test n'est pas parti (voir ci-dessus) ; l'URL est enregistrée, « sudo dockbump notify-test » le retente")
 		return 1, nil
 	}

@@ -9,6 +9,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - La page de suivi montre les nouvelles versions de dockbump lui-même : disponible (avec la commande), installation prévue, échec, ou
   mise à jour faite.
+- `init` demande l'adresse des alertes (Entrée : plus tard) et propose de vérifier toutes les heures : plus rien à taper ensuite. `--yes` ne
+  pose pas ces questions et n'active rien.
 
 ### Corrigé
 
@@ -20,7 +22,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   question dit si les réglages sont gardés.
 - Le fichier à télécharger s'appelle `dockbump` (`dockbump-arm64` pour une machine ARM). La 0.2.0 cherche l'ancien nom : pour la
   quitter, `sudo dockbump uninstall --keep-data` puis l'installation du README, une seule fois.
-- README en français par défaut (anglais dans `README.en.md`), installation expliquée en trois étapes, guide raccourci.
+- README en français par défaut (anglais dans `README.en.md`), installation expliquée en deux étapes, guide raccourci.
 
 ## 0.2.0 (23/12/2026)
 
