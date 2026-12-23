@@ -50,11 +50,15 @@ attestation d'origine (`gh attestation verify`) et des notes, les changements qu
 6. **Alertes** : l'adresse du webhook, en saisie masquée, comme `set-webhook` (format détecté, message de test). Une adresse refusée, ou un
    test qui n'arrive pas, fait reposer la question. Entrée : plus tard. Rien n'est demandé si une adresse est déjà enregistrée, ou si
    le passage observe seulement (aucun message ne part).
-7. **Minuteur** : `init` propose de l'activer (Entrée : oui). Il ne l'active jamais sans cette réponse, ni avec `--yes`. Le premier
-   passage suit dans l'heure.
+7. **Minuteur** : `init` propose de l'activer (Entrée : oui). Il ne l'active jamais sans cette réponse, ni avec `--yes`. Sur une
+   installation neuve, le premier passage part aussitôt (il ne peut rien installer : le délai commence) ; sinon, dans l'heure.
+8. **Page de suivi** : `init` propose de l'activer (Entrée : non, elle n'a pas de mot de passe), attend qu'elle réponde et donne son
+   adresse. Rien n'est proposé si le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
+
+Relancer `init` sur une installation déjà faite repose seulement les questions 5 à 8 encore sans réponse ; le fichier de choix ne change pas.
 
 À la fin, `init` dit « C'est prêt », ou **ce qui reste à faire, dans l'ordre** (une phrase par étape, la commande seule sur sa ligne) :
-`set-webhook`, premier `check`, puis les identifiants du registre seulement si ce `check` signale une image « privée sans identifiants
+choisir entre dockbump et Watchtower si un conteneur Watchtower est en marche (`init` ne l'arrête pas), `set-webhook`, premier `check`, puis les identifiants du registre seulement si ce `check` signale une image « privée sans identifiants
 lisibles », et le minuteur s'il est arrêté.
 
 L'affichage tient en une ligne par groupe quand tout va bien et ne signale pas ce que l'installation règle elle-même ;
@@ -764,7 +768,7 @@ chacun leur commande.
 **Le point « nouveau »** se calcule dans le navigateur : la signature de chaque application est comparée à celle de la visite
 précédente, gardée dans le `localStorage` de ce navigateur. Rien n'est gardé côté serveur.
 
-**Activation** (jamais automatique) : `init` ou `migrate` écrit l'unité et crée `/var/lib/dockbump/page` (755) ; puis
+**Activation** (jamais sans votre accord) : `init` la propose ; `init` ou `migrate` écrit l'unité et crée `/var/lib/dockbump/page` (755) ; à la main :
 `sudo systemctl enable --now dockbump-page.service`. Arrêt complet : `sudo systemctl disable --now dockbump-page.service`
 (aucun effet sur les passages). La page montre le dernier passage **complet** : tant qu'aucun n'a eu lieu depuis l'installation,
 elle dit « Aucun passage enregistré ».

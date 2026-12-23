@@ -18,7 +18,6 @@ import (
 // règle : un contrôle en échec que l'installation corrige n'est pas affiché comme un problème). path : le dossier créé.
 type installStep struct {
 	what, kind, path string
-	cmd              string // commande citée par l'étape, seule sur sa ligne
 	do               func() error
 }
 
@@ -89,12 +88,10 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 		}
 		reload = true
 		what := "installer l'unité systemd " + u.name
-		cmd := ""
 		if u.name == pageUnit {
-			what += " (page de suivi, facultative ; pas activée, à faire ensuite si elle vous sert) :"
-			cmd = "sudo systemctl enable --now " + pageUnit
+			what += " (page de suivi, facultative ; jamais activée sans votre accord)"
 		}
-		steps = append(steps, installStep{what: what, cmd: cmd, kind: "unit", do: func() error {
+		steps = append(steps, installStep{what: what, kind: "unit", do: func() error {
 			if err := os.MkdirAll(env.UnitDir, 0o755); err != nil {
 				return err
 			}

@@ -70,7 +70,8 @@ sudo dockbump init
 ```
 
 `init` finds your applications, asks which ones to follow, where to send the alerts (Discord, ntfy…) and whether to check every
-hour (its messages are in French). The alerts can wait: press Enter, then run `sudo dockbump set-webhook` later.
+hour (its messages are in French). It also offers the status page and gives you its address. Everything can wait: run
+`sudo dockbump init` again, it asks what was left out.
 
 That's it: dockbump tells you about new versions and installs nothing without your consent. If another tool
 already updates your containers, stop it: two tools must not manage the same services.

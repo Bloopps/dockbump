@@ -23,6 +23,7 @@ import (
 	"github.com/Bloopps/dockbump/internal/github"
 	"github.com/Bloopps/dockbump/internal/notify"
 	"github.com/Bloopps/dockbump/internal/page"
+	"github.com/Bloopps/dockbump/internal/pagesrv"
 	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/registry"
 	"github.com/Bloopps/dockbump/internal/selfupdate"
@@ -92,6 +93,9 @@ type Env struct {
 	InstallBin string
 	Getenv     func(string) string
 	Dial       func(addr string) error
+	// PageIP : l'adresse où la page de suivi écoute (défaut : pagesrv.HostIP). Pause : attente entre deux essais (défaut : time.Sleep).
+	PageIP func() (net.IP, error)
+	Pause  func(time.Duration)
 	// Edit ouvre un fichier dans l'éditeur de l'utilisateur pour `edit` (défaut : $VISUAL, $EDITOR, nano).
 	Edit func(path string) error
 	// GHGet lit l'API GitHub pour `validate --online` (défaut : github.Get).
@@ -236,6 +240,12 @@ func (e *Env) fill() {
 			}
 			return err
 		}
+	}
+	if e.PageIP == nil {
+		e.PageIP = pagesrv.HostIP
+	}
+	if e.Pause == nil {
+		e.Pause = time.Sleep
 	}
 	if e.Edit == nil {
 		e.Edit = e.runEditor

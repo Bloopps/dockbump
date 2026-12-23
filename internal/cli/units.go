@@ -12,12 +12,13 @@ import (
 
 	"github.com/Bloopps/dockbump/deploy"
 	"github.com/Bloopps/dockbump/internal/page"
+	"github.com/Bloopps/dockbump/internal/pagesrv"
 	"github.com/Bloopps/dockbump/internal/paths"
 )
 
 var unitMarker = regexp.MustCompile(`(?m)^# dockbump-unit-version: (\d+)[ \t]*\n?`)
 
-// pageUnit : l'unité de la page de suivi. Facultative : `init` et `migrate` la proposent, jamais activée toute seule.
+// pageUnit : l'unité de la page de suivi. Facultative : `init` et `migrate` la proposent, jamais activée sans une réponse.
 const pageUnit = "dockbump-page.service"
 
 type providedUnit struct{ name, body string }
@@ -75,6 +76,16 @@ func outdatedUnits(env *Env, _ string) []unitChange {
 }
 
 var pageExec = regexp.MustCompile(`(?m)^ExecStart=(\S+) page --port ([0-9]{1,5})[ \t]*$`)
+
+// pagePort : le port de la page dans l'unité installée.
+func pagePort(env *Env) string {
+	if b, err := os.ReadFile(filepath.Join(env.UnitDir, pageUnit)); err == nil {
+		if m := pageExec.FindStringSubmatch(string(b)); m != nil {
+			return m[2]
+		}
+	}
+	return strconv.Itoa(pagesrv.DefaultPort)
+}
 
 // keepPagePort : le propriétaire a choisi un autre port dans l'unité installée (« page --port 9000 ») : la nouvelle unité le garde.
 func keepPagePort(env *Env, installed, want string) string {

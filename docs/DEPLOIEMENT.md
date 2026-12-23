@@ -18,7 +18,7 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` pose sept questions. Les réponses conseillées pour commencer :
+`init` pose huit questions. Les réponses conseillées pour commencer :
 
 | Question | Réponse |
 | --- | --- |
@@ -29,17 +29,13 @@ sudo dockbump init
 | Ce que fait le passage automatique | Entrée : suivre vos choix |
 | L'adresse des alertes | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
 | Vérifier automatiquement toutes les heures ? | Entrée : oui |
+| Activer la page de suivi ? | `o` si vous la voulez : `init` donne son adresse. Entrée : non, car elle n'a pas de mot de passe |
 
 Il ne met rien à jour et ne touche à aucun conteneur.
 
-Ce que vous avez laissé pour plus tard se règle avec :
+Tout peut attendre : relancez `sudo dockbump init`, il repose seulement les questions restées sans réponse.
 
-```sh
-sudo dockbump set-webhook                     # les alertes
-sudo systemctl enable --now dockbump.timer    # la vérification toutes les heures
-```
-
-Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.
+Si un autre outil met déjà vos conteneurs à jour, arrêtez-le (`init` le signale si c'est Watchtower) : deux outils ne doivent pas gérer les mêmes services.
 
 ## Vérifier que tout va bien
 
@@ -73,6 +69,8 @@ sudo dockbump edit       # choisissez l'application, puis le mode « auto »
 - Laissez en « prévenir » ce qui vous couperait l'accès en cas de problème : proxy inverse, authentification.
 
 ## Page de suivi
+
+`init` la propose. Si vous l'avez laissée pour plus tard, relancez `sudo dockbump init`, ou :
 
 ```sh
 sudo systemctl enable --now dockbump-page.service

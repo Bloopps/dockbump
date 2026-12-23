@@ -249,9 +249,6 @@ func planSection(p palette, steps []installStep, log func(string)) {
 			continue
 		}
 		p.para("• ", s.what, nil, log)
-		if s.cmd != "" {
-			log(p.bar("     " + p.cyan(s.cmd)))
-		}
 	}
 	if len(dirs) > 0 {
 		p.para("• ", "créer "+strings.Join(dirs, ", "), nil, log)
@@ -373,12 +370,18 @@ func parseModes(a string, chosen []int) (map[int]string, string, bool) {
 
 // todoSection : ce qui reste à faire après l'écriture, dans l'ordre où le faire : une phrase simple par étape, puis la
 // commande seule sur sa ligne. Le jeton de registre vient après le premier check, qui est ce qui signale une image privée.
-func todoSection(p palette, checks []check, pass string, log func(string)) {
+func todoSection(p palette, checks []check, pass string, watchtowers []string, log func(string)) {
 	type step struct {
 		text []string // ce que fait l'étape et pourquoi, en phrases simples
 		cmd  string   // la commande, seule sur sa ligne
 	}
 	var steps []step
+	if len(watchtowers) > 0 {
+		steps = append(steps, step{[]string{
+			"Choisir entre Watchtower et dockbump : Watchtower est en marche sur ce serveur.",
+			"Deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour arrêter Watchtower :",
+		}, "sudo docker stop " + strings.Join(watchtowers, " ")})
+	}
 	var creds *step
 	timerOff := false
 	byID := map[string]check{}
@@ -417,12 +420,16 @@ func todoSection(p palette, checks []check, pass string, log func(string)) {
 		log("")
 		log(p.title("C'est prêt", "plus rien à faire"))
 		log(p.bar(""))
-		p.para("", "Pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
+		p.para("", "Dans quelques minutes, pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
 		log(p.bar("     " + p.cyan("sudo dockbump check")))
 		log(p.end(""))
 		return
 	}
-	steps = append(steps, step{[]string{"Faire un premier passage : il dit ce qui a une mise à jour, sans rien installer."}, "sudo dockbump check"})
+	look := "Faire un premier passage : il dit ce qui a une mise à jour, sans rien installer."
+	if !timerOff { // le passage automatique s'en charge
+		look = "Dans quelques minutes, voir ce qui a une mise à jour, sans rien installer."
+	}
+	steps = append(steps, step{[]string{look}, "sudo dockbump check"})
 	if creds != nil {
 		steps = append(steps, *creds)
 	}

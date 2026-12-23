@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"net"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,8 +11,8 @@ import (
 	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
-// Les deux dernières questions d'init : où envoyer les alertes, et faut-il lancer le passage toutes les heures. Les deux
-// peuvent attendre : « Reste à faire » donne alors la commande. Jamais posées avec --yes, qui n'active rien.
+// Les dernières questions d'init : où envoyer les alertes, faut-il lancer le passage toutes les heures, et la page de suivi.
+// Toutes peuvent attendre : relancer init repose celles qui restent. Jamais posées avec --yes, qui n'active rien.
 
 // finishSetup pose les questions utiles ; vrai si quelque chose a été réglé.
 func finishSetup(env *Env, pal palette, pr *prompter, run dockerx.Runner, p paths.Paths, log func(string)) bool {
@@ -19,7 +20,62 @@ func finishSetup(env *Env, pal palette, pr *prompter, run dockerx.Runner, p path
 	if mode, _ := schedule(env); mode != passCheck { // en observation, aucun message ne part : rien à demander
 		done = webhookStep(env, pal, pr, p, log)
 	}
-	return timerStep(env, pal, pr, run, log) || done
+	timer := timerStep(env, pal, pr, run, log)
+	done = pageStep(env, pal, pr, run, log) || timer || done
+	if timer {
+		firstPass(pal, run, p, log)
+	}
+	return done
+}
+
+// firstPass lance le premier passage sans attendre l'heure suivante : sinon la page reste vide jusque-là. Seulement sans
+// historique : rien n'a encore été observé, donc le délai commence et rien ne peut être installé par ce passage.
+func firstPass(pal palette, run dockerx.Runner, p paths.Paths, log func(string)) {
+	if _, there := exists(p.State); there {
+		return
+	}
+	if r := run.Run([]string{"systemctl", "start", "--no-block", serviceUnit}, true, 60*time.Second); r.RC != 0 {
+		return // le minuteur le lancera dans l'heure
+	}
+	log("")
+	log(" " + pal.ok("✓") + " premier passage lancé : son résultat arrive dans quelques minutes")
+}
+
+// pageStep propose d'activer la page de suivi et donne son adresse. Sans « oui », rien n'est activé : la page n'a pas de mot de
+// passe. Rien n'est proposé sur une machine où elle refuserait de démarrer (adresse publique seulement).
+func pageStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, log func(string)) bool {
+	if _, there := exists(filepath.Join(env.UnitDir, pageUnit)); !there {
+		return false
+	}
+	ip, err := env.PageIP()
+	if err != nil || run.Run([]string{"systemctl", "is-active", pageUnit}, false, 30*time.Second).RC == 0 {
+		return false
+	}
+	log("")
+	log(pal.title("Page de suivi", "facultative"))
+	log(pal.bar(""))
+	pal.para("", "Une page web, en lecture seule : ce qui est à jour, les nouvelles versions, les failles connues.", nil, log)
+	log(pal.end("sans mot de passe : tout votre réseau local pourra la voir"))
+	if !pr.yes("Activer la page de suivi ?") {
+		log(" " + pal.dim("page de suivi : plus tard, en relançant sudo dockbump init"))
+		return false
+	}
+	if r := run.Run([]string{"systemctl", "enable", "--now", pageUnit}, true, 60*time.Second); r.RC != 0 {
+		log(" " + pal.warn("⚠") + " page de suivi non activée : " + shortErr(r))
+		return false
+	}
+	addr := net.JoinHostPort(ip.String(), pagePort(env))
+	for range 20 { // systemd rend la main avant que la page écoute (certificat à créer)
+		if env.Dial(addr) == nil {
+			log(" " + pal.ok("✓") + " page de suivi activée, à ouvrir : " + pal.cyan("https://"+addr+"/"))
+			log("   " + pal.dim("à la première visite, le navigateur avertit : le certificat est propre à cette page"))
+			return true
+		}
+		env.Pause(300 * time.Millisecond)
+	}
+	log(" " + pal.warn("⚠") + " page de suivi activée, mais elle ne répond pas. Pour voir pourquoi :")
+	log("     " + pal.cyan("sudo journalctl -u dockbump-page -n 20 --no-pager"))
+	return true
 }
 
 // webhookStep demande l'adresse des alertes. Entrée : plus tard. L'adresse n'est jamais affichée.

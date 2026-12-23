@@ -105,3 +105,6 @@ func ifaceAddrs(name string) ([]net.Addr, error) {
 	}
 	return i.Addrs()
 }
+
+// HostIP : l'adresse où la page écoutera sur cette machine (erreur : elle refusera de démarrer).
+func HostIP() (net.IP, error) { return ListenIP("/proc/net/route", ifaceAddrs) }

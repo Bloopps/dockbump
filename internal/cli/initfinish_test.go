@@ -3,9 +3,11 @@ package cli
 import (
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Bloopps/dockbump/internal/dockerx"
@@ -146,4 +148,151 @@ func TestInitOnKeptSettingsAsksToo(t *testing.T) {
 		t.Fatalf("%q %v\n%s", r.webhook(), r.docker.mutated, r.out)
 	}
 	r.must("◆ C'est prêt")
+}
+
+const enablePage = "systemctl enable --now dockbump-page.service"
+
+// La page n'a pas de mot de passe : seul un « oui » l'active, puis son adresse est donnée.
+func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
+	for answer, want := range map[string]bool{"o": true, "": false, "n": false, "peut-être": false} {
+		r := newInitRig(t)
+		r.env.Stdin = lines("tout", "", "o", "", "", "o", answer)
+		var dialed []string
+		r.env.Dial = func(a string) error { dialed = append(dialed, a); return nil }
+		if code := r.run("init"); code != 0 {
+			t.Fatalf("code %d\n%s", code, r.out)
+		}
+		r.must("sans mot de passe : tout votre réseau local pourra la voir")
+		if got := slices.Contains(r.docker.mutated, enablePage); got != want {
+			t.Fatalf("réponse %q : page activée = %v", answer, got)
+		}
+		if want {
+			r.must("✓ page de suivi activée, à ouvrir : https://192.0.2.7:8095/\n")
+			if !slices.Contains(dialed, "192.0.2.7:8095") {
+				t.Errorf("la page doit être essayée avant d'être annoncée : %q", dialed)
+			}
+		} else {
+			r.must("page de suivi : plus tard, en relançant sudo dockbump init")
+		}
+	}
+	r := newInitRig(t)
+	r.env.Stdin = lines("tout", "", "o", "", "", "o") // plus de réponse
+	if r.run("init"); slices.Contains(r.docker.mutated, enablePage) {
+		t.Fatal("sans réponse, rien n'est activé")
+	}
+	r = newInitRig(t)
+	r.env.Stdin = lines("o", "o", "o")
+	if r.run("init", "--yes"); slices.Contains(r.docker.mutated, enablePage) {
+		t.Fatal("--yes n'active rien")
+	}
+}
+
+func TestInitPageProblems(t *testing.T) {
+	answers := func(r *rig) { r.env.Stdin = lines("tout", "", "o", "", "", "o", "o") }
+	r := newInitRig(t) // la page démarre après quelques essais, sur le port choisi dans l'unité
+	unit := filepath.Join(r.env.UnitDir, pageUnit)
+	b, _ := os.ReadFile(unit)
+	os.WriteFile(unit, []byte(strings.Replace(string(b), " page\n", " page --port 9000\n", 1)), 0o644)
+	tries := 0
+	r.env.Dial = func(a string) error {
+		if a == "192.0.2.7:9000" {
+			if tries++; tries < 3 {
+				return errors.New("refusé")
+			}
+		}
+		return nil
+	}
+	answers(r)
+	r.run("init")
+	r.must("https://192.0.2.7:9000/")
+	r = newInitRig(t)
+	r.env.Dial = func(a string) error {
+		if strings.HasSuffix(a, ":8095") {
+			return errors.New("refusé")
+		}
+		return nil
+	}
+	answers(r)
+	r.run("init")
+	r.must("mais elle ne répond pas")
+	r.must("sudo journalctl -u dockbump-page")
+	r.mustNot("https://192")
+	r = newInitRig(t)
+	r.docker.reply[enablePage] = dockerx.Result{RC: 1, Err: "Failed to enable unit"}
+	answers(r)
+	r.run("init")
+	r.must("⚠ page de suivi non activée : Failed to enable unit")
+	r.mustNot("https://192")
+	r = newInitRig(t)
+	r.env.PageIP = func() (net.IP, error) { return nil, errors.New("adresse publique") }
+	answers(r)
+	r.run("init")
+	r.mustNot("◆ Page de suivi")
+}
+
+// Relancer init repose seulement ce qui avait été laissé pour plus tard ; les choix ne changent pas.
+func TestInitAgainOffersWhatWasLeft(t *testing.T) {
+	r := newInitRig(t)
+	r.writeCfg("[edge]\n")
+	r.run("init", "--passage", "run")
+	r.fresh()
+	url, _ := hookServer(t)
+	r.env.Stdin = lines(url, "o", "o")
+	if code := r.run("init"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	if r.webhook() != url+"\n" || !slices.Contains(r.docker.mutated, enableTimer) || !slices.Contains(r.docker.mutated, enablePage) || r.read() != "[edge]\n" {
+		t.Fatalf("%q %v", r.webhook(), r.docker.mutated)
+	}
+	r.must("◆ C'est prêt")
+	r.mustNot("existe déjà")
+	r.docker.reply["systemctl is-active "+pageUnit] = dockerx.Result{Out: "active\n"}
+	r.fresh()
+	before := len(r.docker.mutated)
+	if code := r.run("init"); code != 1 || len(r.docker.mutated) != before { // tout est réglé : comme avant
+		t.Fatalf("code %d, %v", code, r.docker.mutated)
+	}
+	r.must("existe déjà   rien n'est changé")
+	r.mustNot("◆ Alertes")
+	r = newInitRig(t)
+	r.writeCfg("[edge]\n")
+	r.env.Stdin = lines("1", url, "o", "o")
+	if r.run("--dry-run", "init"); r.webhook() != "" || len(r.docker.mutated) != 0 {
+		t.Fatal("simulation : rien n'est demandé ni changé")
+	}
+}
+
+// Le premier passage part tout de suite sur une installation neuve ; avec un historique, une version déjà prête pourrait
+// s'installer : il attend l'heure du minuteur.
+func TestInitStartsTheFirstPassOnlyWithoutHistory(t *testing.T) {
+	const start = "systemctl start --no-block dockbump.service"
+	for name, c := range map[string]struct {
+		history bool
+		timer   string
+		want    bool
+	}{"neuve": {false, "o", true}, "historique": {true, "o", false}, "minuteur refusé": {false, "n", false}} {
+		r := newInitRig(t)
+		if c.history {
+			os.WriteFile(filepath.Join(r.stateDir, "state.json"), []byte("{}"), 0o600)
+		}
+		r.env.Stdin = lines("tout", "auto", "o", "", "", c.timer, "o")
+		r.run("init")
+		if got := slices.Contains(r.docker.mutated, start); got != c.want {
+			t.Errorf("%s : premier passage lancé = %v", name, got)
+		}
+	}
+}
+
+func TestInitSaysThatWatchtowerIsRunning(t *testing.T) {
+	r := newInitRig(t)
+	installEverything(r)
+	r.docker.reply["docker ps -q --no-trunc"] = dockerx.Result{Out: "a1\nb2\n"}
+	r.docker.reply["docker inspect --format {{.Name}} {{.Config.Image}} a1 b2"] = dockerx.Result{Out: "/tower ghcr.io/nicholas-fedor/watchtower:latest\n/web nginx:1\n"}
+	if code := r.run("init", "--yes"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	r.must("1. Choisir entre Watchtower et dockbump")
+	r.must("\n │       sudo docker stop tower\n")
+	r.mustNot("Faire un premier passage") // le minuteur tourne : il s'en charge
+	r.mustNot("C'est prêt")
 }

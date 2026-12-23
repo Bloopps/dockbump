@@ -464,8 +464,8 @@ func exclusion(image string, built bool) string {
 	return roleExclusion(image)
 }
 
-// roleExclusion : bases de données, Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
-func roleExclusion(image string) string {
+// shortImage : le nom de l'image seul, sans registre, étiquette ni empreinte.
+func shortImage(image string) string {
 	ref := image
 	if i := strings.Index(ref, "@"); i >= 0 {
 		ref = ref[:i]
@@ -473,7 +473,30 @@ func roleExclusion(image string) string {
 	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
 		ref = ref[:i]
 	}
-	last := strings.ToLower(ref[strings.LastIndex(ref, "/")+1:])
+	return strings.ToLower(ref[strings.LastIndex(ref, "/")+1:])
+}
+
+// Watchtowers : noms des conteneurs Watchtower en marche, triés, même lancés sans Compose. Vide si Docker ne répond pas.
+func Watchtowers(run dockerx.Runner) []string {
+	ps := run.Run([]string{"docker", "ps", "-q", "--no-trunc"}, false, dockerx.DefaultRunTimeout)
+	ids := textutil.Fields(ps.Out)
+	if ps.RC != 0 || len(ids) == 0 {
+		return nil
+	}
+	in := run.Run(append([]string{"docker", "inspect", "--format", "{{.Name}} {{.Config.Image}}"}, ids[:min(len(ids), maxContainers)]...), false, dockerx.DefaultRunTimeout)
+	var out []string
+	for _, l := range strings.Split(in.Out, "\n") {
+		if f := strings.Fields(l); len(f) == 2 && shortImage(f[1]) == "watchtower" {
+			out = append(out, textutil.CleanText(strings.TrimPrefix(f[0], "/"), 128))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// roleExclusion : bases de données, Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
+func roleExclusion(image string) string {
+	last := shortImage(image)
 	switch {
 	case last == "watchtower":
 		return "Watchtower : met à jour les conteneurs lui-même, à ne pas mélanger"

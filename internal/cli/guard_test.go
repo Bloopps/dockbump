@@ -214,7 +214,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		cands := pickCands()
 		cands[0].chosen, cands[2].chosen, cands[2].mode = true, true, "auto"
 		previewSection(pal, "/etc/dockbump/config.toml", []*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", false, log)
-		todoSection(pal, []check{{label: "Webhook de notification", detail: "x absent"}, {label: "Minuteur"}}, passText(passRun, true), log)
+		todoSection(pal, []check{{label: "Webhook de notification", detail: "x absent"}, {label: "Minuteur"}}, passText(passRun, true), nil, log)
 		for _, l := range out {
 			if visible(l) >= w && !strings.Contains(l, "sudo ") {
 				t.Errorf("%d colonnes : ligne de %d : %q", w, visible(l), l)

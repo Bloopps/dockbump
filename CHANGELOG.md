@@ -11,6 +11,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   mise à jour faite.
 - `init` demande l'adresse des alertes (Entrée : plus tard) et propose de vérifier toutes les heures : plus rien à taper ensuite. `--yes` ne
   pose pas ces questions et n'active rien.
+- `init` propose d'activer la page de suivi et donne son adresse. Relancé, il repose les questions laissées pour plus tard.
+- `init` signale un Watchtower en marche : deux outils ne doivent pas mettre à jour les mêmes conteneurs.
 
 ### Corrigé
 

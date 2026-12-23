@@ -39,6 +39,7 @@ func installEverything(r *rig) {
 	os.WriteFile(filepath.Join(r.stateDir, "docker", "config.json"), []byte("{}"), 0o600)
 	r.docker.reply["systemctl is-enabled dockbump.timer"] = dockerx.Result{Out: "enabled\n"}
 	r.docker.reply["systemctl is-active dockbump.timer"] = dockerx.Result{Out: "active\n"}
+	r.docker.reply["systemctl is-active "+pageUnit] = dockerx.Result{Out: "active\n"}
 }
 
 func lines(l ...string) *strings.Reader { return strings.NewReader(strings.Join(l, "\n") + "\n") }
@@ -367,7 +368,7 @@ func TestInitInstallsEverythingItself(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(r.stateDir, "page")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("dossier page/ : %v %v", err, fi)
 	}
-	r.must("• installer l'unité systemd " + pageUnit + " (page de suivi, facultative ; pas activée, à faire ensuite si elle vous sert) :\n │       sudo systemctl enable --now " + pageUnit + "\n")
+	r.must("• installer l'unité systemd " + pageUnit + " (page de suivi, facultative ; jamais activée sans votre accord)\n")
 	if _, there := exists(r.cfg); !there {
 		t.Fatal("la configuration doit être écrite ensuite")
 	}

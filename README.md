@@ -68,7 +68,8 @@ sudo dockbump init
 ```
 
 `init` trouve vos applications, vous demande lesquelles suivre, où envoyer les alertes (Discord, ntfy…) et s'il doit vérifier
-toutes les heures. Les alertes peuvent attendre : appuyez sur Entrée, puis lancez `sudo dockbump set-webhook` plus tard.
+toutes les heures. Il propose aussi la page de suivi et vous donne son adresse. Tout peut attendre : relancez `sudo dockbump init`,
+il repose les questions restées sans réponse.
 
 C'est tout : dockbump vous prévient des nouvelles versions et n'installe rien sans votre accord. Si un autre outil
 met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.

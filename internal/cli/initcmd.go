@@ -198,7 +198,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 				checks = ck.all(sub.flags["--skip-checks"])
 			}
 			mode, _ := schedule(env)
-			todoSection(pal, checks, passText(mode, auto), log)
+			todoSection(pal, checks, passText(mode, auto), stacks.Watchtowers(run), log)
 			return code, nil
 		}
 		mode, override := schedule(env)
@@ -209,6 +209,17 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			}
 			if code, err := scheduleStep(env, pal, pr, run, passage, yes, false, anyAuto(ch), log); err != nil || code != 0 || passage != "" {
 				return code, err
+			}
+		}
+		if !g.dryRun && !yes { // ce qui avait été laissé pour plus tard
+			ch, err := env.LoadChoices(p.Config)
+			if err != nil {
+				return 0, err
+			}
+			now, _ := schedule(env)
+			if finishSetup(env, pal, pr, run, p, log) || now != mode {
+				todoSection(pal, ck.all(sub.flags["--skip-checks"]), passText(now, anyAuto(ch)), stacks.Watchtowers(run), log)
+				return 0, nil
 			}
 		}
 		log("")
@@ -311,7 +322,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			checks = ck.all(sub.flags["--skip-checks"])
 		}
 		mode, _ := schedule(env)
-		todoSection(pal, checks, passText(mode, auto), log)
+		todoSection(pal, checks, passText(mode, auto), stacks.Watchtowers(run), log)
 		return code, nil
 	}
 	if fileThere { // --force : même chemin que add / delete (aperçu, sauvegarde, relecture)

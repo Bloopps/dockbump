@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,6 +38,7 @@ func newFakeDocker(t *testing.T) *fakeDocker {
 		"docker buildx version":                       {Out: "github.com/docker/buildx v0.16\n"},
 		"systemctl is-enabled dockbump.timer":         {RC: 1},
 		"systemctl is-active dockbump.timer":          {RC: 3},
+		"systemctl is-active dockbump-page.service":   {RC: 3},
 	}}
 }
 
@@ -130,6 +132,8 @@ func newRig(t *testing.T, cfgText string) *rig {
 		CacheDir: filepath.Join(dir, "cache"),
 		Euid:     func() int { return 0 },
 		Dial:     func(string) error { return nil },
+		PageIP:   func() (net.IP, error) { return net.IPv4(192, 0, 2, 7), nil },
+		Pause:    func(time.Duration) {},
 		Now:      func() time.Time { return time.Date(2026, 10, 19, 15, 4, 5, 0, time.Local) },
 		GHGet: func(string, string, string) (int, any, string) {
 			r.t.Fatal("aucun appel GitHub attendu")
