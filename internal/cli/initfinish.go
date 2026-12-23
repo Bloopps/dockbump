@@ -71,14 +71,14 @@ func pageStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, log func(
 	addr := net.JoinHostPort(ip.String(), pagePort(env))
 	for range 20 { // systemd rend la main avant que la page écoute (certificat à créer)
 		if env.Dial(addr) == nil {
-			log(" " + pal.ok("✓") + " page de suivi activée, à ouvrir : " + pal.cyan("https://"+addr+"/"))
+			log(" " + pal.ok("✓") + " page de suivi activée, à ouvrir : " + pal.strong("https://"+addr+"/"))
 			log("   " + pal.dim("à la première visite, le navigateur avertit : le certificat est propre à cette page"))
 			return true
 		}
 		env.Pause(300 * time.Millisecond)
 	}
 	log(" " + pal.warn("⚠") + " page de suivi activée, mais elle ne répond pas. Pour voir pourquoi :")
-	log("     " + pal.cyan("sudo journalctl -u dockbump-page -n 20 --no-pager"))
+	log("     " + pal.strong("sudo journalctl -u dockbump-page -n 20 --no-pager"))
 	return true
 }
 

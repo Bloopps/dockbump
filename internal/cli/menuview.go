@@ -134,7 +134,7 @@ func (m *menu) lines(p palette, width int) []string {
 		shown := "  " + value + "  "
 		if i == sc.cur && r.pick {
 			cur, curLine = r, len(out)
-			ptr, label = p.wrap("1;36", "> "), p.wrap("1;36", label)
+			ptr, label = p.strong("> "), p.strong(label)
 			if changeable && sc.kind != screenHome {
 				shown = "‹ " + value + " ›"
 			}
@@ -165,7 +165,7 @@ func (m *menu) lines(p palette, width int) []string {
 		}
 	}
 	if in := m.input; in != nil {
-		wrap(in.ask+" :", p.cyan)
+		wrap(in.ask+" :", p.accent)
 		foot = append(foot, p.bar(tail(textutil.CleanText(in.buf, 500), inner-3)+p.wrap("7", " ")))
 		if in.err != "" {
 			wrap("✗ "+in.err, p.bad)
@@ -179,7 +179,7 @@ func (m *menu) lines(p palette, width int) []string {
 		} else {
 			wrap(h+" ("+cur.set.key+" dans le fichier)", p.dim)
 			if o := cur.set.optionHelp(m.value(m.cur, cur.t.scopes()[0], cur.set)); o != h {
-				wrap("→ "+cur.value+" : "+lowerFirst(o), p.cyan)
+				wrap("→ "+cur.value+" : "+lowerFirst(o), p.accent)
 			}
 			if why := m.blocked(cur.t, cur.set, "auto"); why != "" && m.msg != why {
 				wrap(why, p.dim)
@@ -218,7 +218,7 @@ func tail(s string, width int) string {
 func (p palette) valueColor(s, value string) string {
 	switch value {
 	case "prévenir", "prévenir, sans contrôles":
-		return p.wrap("34", s)
+		return p.accent(s)
 	case "auto":
 		return p.warn(s)
 	}

@@ -128,7 +128,7 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 		return 0, nil
 	default: // unité déjà là, en observation : on ne la change pas sans le demander
 		log(" " + pal.warn("⚠") + " passage automatique : " + passText(mode, auto) + ". Pour qu'il suive vos choix :")
-		log("     " + pal.cyan(runModeCmd))
+		log("     " + pal.strong(runModeCmd))
 		return 0, nil
 	}
 	if err := setSchedule(env, run, wanted); err != nil {
@@ -161,11 +161,11 @@ func scheduleHint(env *Env, run dockerx.Runner, pal palette, log func(string)) {
 			fix = "sudo systemctl edit " + serviceUnit
 		}
 		log(pal.warn("⚠") + " le passage automatique observe seulement : ni message, ni installation. Pour qu'il suive vos choix :")
-		log("    " + pal.cyan(fix))
+		log("    " + pal.strong(fix))
 	}
 	if !timerActive(run) {
 		log(pal.warn("⚠") + " le passage automatique n'est pas en marche. Pour le lancer toutes les heures :")
-		log("    " + pal.cyan(timerOnCmd))
+		log("    " + pal.strong(timerOnCmd))
 	}
 }
 

@@ -127,7 +127,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		return 1, nil
 	}
 	pal := newPalette(env)
-	log(" " + pal.wrap("1;36", "dockbump") + pal.dim(" · installation"))
+	log(" " + pal.strong("dockbump") + pal.dim(" · installation"))
 	log("")
 	var steps []installStep
 	reload := false
@@ -143,7 +143,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		for _, l := range pal.wrapped("Elle écrit dans "+filepath.Dir(env.InstallBin)+", "+filepath.Dir(p.Config)+" et systemd, et l'outil pilote Docker. À relancer :", 3) {
 			log(pal.bar(l))
 		}
-		log(pal.bar("     " + pal.cyan(again)))
+		log(pal.bar("     " + pal.strong(again)))
 		log(pal.end("rien n'est changé"))
 		return 1, nil
 	}
@@ -224,9 +224,9 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		log(pal.title(p.Config+" existe déjà", "rien n'est changé"))
 		log(pal.bar(""))
 		log(pal.bar("Pour suivre une pile de plus :"))
-		log(pal.bar("     " + pal.cyan("sudo dockbump add PILE")))
+		log(pal.bar("     " + pal.strong("sudo dockbump add PILE")))
 		log(pal.bar("Pour tout refaire (l'ancien fichier est gardé en copie) :"))
-		log(pal.bar("     " + pal.cyan("sudo dockbump init --force")))
+		log(pal.bar("     " + pal.strong("sudo dockbump init --force")))
 		log(pal.end(""))
 		return 1, nil
 	}

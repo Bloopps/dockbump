@@ -82,7 +82,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 		return
 	}
 
-	head := " " + pal.wrap("1;36", "dockbump") + pal.dim(" · "+cmd) + "   " + pal.dim(fmt.Sprintf("%d %s · %s", v.Services, plural(v.Services, "service", "services"), when))
+	head := " " + pal.strong("dockbump") + pal.dim(" · "+cmd) + "   " + pal.dim(fmt.Sprintf("%d %s · %s", v.Services, plural(v.Services, "service", "services"), when))
 	if len(v.Scope) > 0 {
 		head += pal.dim(" · limité à " + strings.Join(v.Scope, ", "))
 	}
@@ -174,10 +174,10 @@ func factLines(pal palette, f updater.Fact, whoW, width int, log func(string)) {
 	}
 }
 
-// moreColor : liens et commandes en cyan (à copier), le reste en gris.
+// moreColor : liens et commandes en bleu gras (à copier), le reste en gris.
 func moreColor(pal palette, whole, part string) string {
 	if strings.HasPrefix(whole, "http") || strings.HasPrefix(whole, "sudo ") {
-		return pal.cyan(part)
+		return pal.strong(part)
 	}
 	return pal.dim(part)
 }

@@ -542,6 +542,13 @@ func TestShortTexts(t *testing.T) {
 	if p := (palette{on: true}); p.ok("✓") != "\x1b[32m✓\x1b[0m" || (palette{}).ok("✓") != "✓" {
 		t.Error("couleurs")
 	}
+	// le bleu de Docker, nulle part le cyan ni le violet du terminal
+	p := palette{on: true}
+	for _, got := range []string{p.title("Serveur", ""), p.bar("x"), p.end(""), p.delay("1 jour"), p.modeName("notify"), p.accent("x"), p.strong("x")} {
+		if !strings.Contains(got, "38;5;27m") {
+			t.Errorf("bleu attendu : %q", got)
+		}
+	}
 }
 
 // Une Entrée pressée pendant une attente n'est pas une réponse : sur un terminal, ce qui a été tapé avant la question est

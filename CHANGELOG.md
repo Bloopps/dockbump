@@ -10,6 +10,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` : une seule question pour le passage automatique (avant : ce qu'il fait, puis faut-il l'activer), résumé des choix plus court. Pour
   observer seulement, sans message : `sudo dockbump init --passage check`.
 
+- Dans le terminal, le cyan et le violet laissent la place au bleu de Docker.
 - `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé

@@ -66,11 +66,19 @@ func (p palette) ok(s string) string   { return p.wrap("32", s) }
 func (p palette) warn(s string) string { return p.wrap("33", s) }
 func (p palette) bad(s string) string  { return p.wrap("31", s) }
 func (p palette) dim(s string) string  { return p.wrap("2", s) }
-func (p palette) cyan(s string) string { return p.wrap("36", s) }
+
+// dockerBlue : le bleu de Docker (#1D63ED), au plus près dans la palette de 256 couleurs. Tous les terminaux la connaissent, et sudo
+// efface COLORTERM, qui annoncerait les couleurs exactes. Vert, orange et rouge gardent leur sens : réussi, attention, échec.
+const dockerBlue = "38;5;27"
+
+func (p palette) accent(s string) string { return p.wrap(dockerBlue, s) }
+
+// strong : titres, ligne choisie, commandes et liens à copier (le gras les garde lisibles sur fond noir).
+func (p palette) strong(s string) string { return p.wrap("1;"+dockerBlue, s) }
 
 // Bandeau : chaque section commence par « ◆ Titre », ses lignes sont précédées d'une barre, une note éventuelle la ferme.
 func (p palette) title(t, aside string) string {
-	l := " " + p.wrap("1;36", "◆ "+t)
+	l := " " + p.strong("◆ "+t)
 	if aside != "" {
 		l += "   " + p.dim(aside)
 	}
@@ -79,16 +87,16 @@ func (p palette) title(t, aside string) string {
 
 func (p palette) bar(s string) string {
 	if s == "" {
-		return " " + p.cyan("│")
+		return " " + p.accent("│")
 	}
-	return " " + p.cyan("│") + "  " + s
+	return " " + p.accent("│") + "  " + s
 }
 
 func (p palette) end(s string) string {
 	if s == "" {
-		return " " + p.cyan("╰─")
+		return " " + p.accent("╰─")
 	}
-	return " " + p.cyan("╰─") + " " + s
+	return " " + p.accent("╰─") + " " + s
 }
 
 // modeWord : le nom d'un mode pour l'utilisateur, le même partout (init, edit, list, page) ; notify, auto et manual restent les
@@ -106,14 +114,14 @@ func modeWord(m string) string {
 func (p palette) modeName(m string) string {
 	switch m {
 	case "notify":
-		return p.wrap("34", modeWord(m))
+		return p.accent(modeWord(m))
 	case "auto":
 		return p.warn(modeWord(m))
 	}
 	return p.dim(modeWord(m))
 }
 
-func (p palette) delay(s string) string { return p.wrap("35", s) }
+func (p palette) delay(s string) string { return p.accent(s) }
 
 // delayChoices : les délais proposés par init (d les fait tourner) ; tout autre se règle avec edit.
 var delayChoices = []string{"1d", "3d", "7d", "14d"}
@@ -159,7 +167,7 @@ func (p palette) mark(k check) string {
 func problemLines(p palette, k check, log func(string)) {
 	p.para(p.mark(k)+" ", k.label+" — "+k.detail, nil, log)
 	if k.fix != "" {
-		log(p.bar("    " + p.dim("→ ") + p.cyan(k.fix)))
+		log(p.bar("    " + p.dim("→ ") + p.strong(k.fix)))
 	}
 }
 
@@ -341,7 +349,7 @@ func stacksTable(p palette, cands []*candidate, log func(string)) {
 		for _, s := range pbs {
 			cols = append(cols, p.bad("✗ "+strings.Join(byPb[s], ", ")+" : "+s))
 		}
-		log(p.bar(strings.TrimRight(fmt.Sprintf("%*d  %s   %s", numW, i+1, p.cyan(name), strings.Join(cols, "   ")), " ")))
+		log(p.bar(strings.TrimRight(fmt.Sprintf("%*d  %s   %s", numW, i+1, name, strings.Join(cols, "   ")), " ")))
 	}
 	log(p.end(""))
 }
@@ -421,7 +429,7 @@ func todoSection(p palette, checks []check, pass string, watchtowers []string, l
 		log(p.title("C'est prêt", "plus rien à faire"))
 		log(p.bar(""))
 		p.para("", "Pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
-		log(p.bar("     " + p.cyan("sudo dockbump check")))
+		log(p.bar("     " + p.strong("sudo dockbump check")))
 		log(p.end(""))
 		return
 	}
@@ -444,7 +452,7 @@ func todoSection(p palette, checks []check, pass string, watchtowers []string, l
 				p.para("   ", t, p.dim, log)
 			}
 		}
-		log(p.bar("     " + p.cyan(st.cmd)))
+		log(p.bar("     " + p.strong(st.cmd)))
 	}
 	log(p.bar(""))
 	if timerOff {
@@ -455,7 +463,7 @@ func todoSection(p palette, checks []check, pass string, watchtowers []string, l
 				log("    " + l)
 			}
 		}
-		log("        " + p.cyan(timerOnCmd))
+		log("        " + p.strong(timerOnCmd))
 	} else {
 		log(p.end(""))
 	}
@@ -521,7 +529,7 @@ func previewSection(p palette, path string, chosen []*candidate, def, window str
 				log(prefix + line)
 				line, prefix, sep = "", indent, ""
 			}
-			line += sep + p.cyan(it)
+			line += sep + p.accent(it)
 		}
 		log(prefix + line)
 	}

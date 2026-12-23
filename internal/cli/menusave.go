@@ -186,7 +186,7 @@ func (m *menu) summary(p palette) []string {
 		if len(lines) == 0 {
 			return
 		}
-		out = append(out, p.bar(p.cyan(name)))
+		out = append(out, p.bar(p.accent(name)))
 		for _, l := range lines {
 			out = append(out, p.bar("  "+textutil.CleanText(l, 300)))
 		}

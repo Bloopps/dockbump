@@ -285,7 +285,7 @@ func (l *pickList) lines(p palette, width int) []string {
 		c := it.c
 		ptr := "  "
 		if i == l.cur {
-			ptr = p.wrap("1;36", "> ")
+			ptr = p.strong("> ")
 			curLine = len(out)
 		}
 		if it.sub != nil {
@@ -320,11 +320,11 @@ func (l *pickList) lines(p palette, width int) []string {
 			label += map[bool]string{true: " ▾", false: " ▸"}[c.open]
 		}
 		name := pad(label, nameW)
-		if c.chosen {
-			name = p.cyan(name)
+		if !c.chosen {
+			name = p.dim(name)
 		}
 		if i == l.cur {
-			name = p.wrap("1;36", pad(label, nameW))
+			name = p.strong(pad(label, nameW))
 		}
 		count := fmt.Sprintf("%d %s", len(c.follow), plural(len(c.follow), "service ", "services"))
 		head := fmt.Sprintf("%s%s %s   %s   %s", ptr, box, name, count, cols)
@@ -617,7 +617,7 @@ func (d *delayPick) lines(p palette, width int) []string {
 	var opts []string
 	for i, c := range delayChoices {
 		if i == d.cur {
-			opts = append(opts, p.wrap("1;35", "‹ "+humanDelay(c)+" ›"))
+			opts = append(opts, p.strong("‹ "+humanDelay(c)+" ›"))
 		} else {
 			opts = append(opts, p.dim("  "+humanDelay(c)+"  "))
 		}
