@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Bloopps/dockbump/internal/config"
+	"github.com/Bloopps/dockbump/internal/page"
 	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
@@ -103,6 +104,9 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 		return 0, err
 	}
 	partial := len(services) != len(u.cfg.Services)
+	if !partial && u.pageDir != "" && u.persist {
+		defer page.Begin(u.pageDir)()
+	}
 	start := u.now()
 	u.startOfPass = start
 	u.view = &View{Apply: apply, Services: len(services)}

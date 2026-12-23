@@ -442,10 +442,48 @@ func TestLockPreventsConcurrentRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls, _ := r.record()
-	if rc := r.run("run"); rc != 0 {
-		t.Errorf("code %d, attendu 0", rc)
+	waits := 0
+	r.env.Pause = func(time.Duration) { waits++ }
+	if rc := r.run("run"); rc != 0 || waits != 0 { // le minuteur n'attend pas : l'heure suivante vient
+		t.Errorf("code %d, attendu 0 ; %d attentes", rc, waits)
 	}
 	r.must("autre passage")
+	// check attend : il part dès que le verrou est rendu, et renonce s'il ne l'est jamais
+	r.fresh()
+	if rc := r.run("check"); rc != 0 || len(*calls) != 0 || waits != busyTries {
+		t.Errorf("verrou jamais rendu : code %d, appels %v, %d attentes", rc, *calls, waits)
+	}
+	r.must("déjà en cours")
+	r.must("rien n'est fait")
+	r.fresh()
+	waits = 0
+	r.env.Pause = func(time.Duration) {
+		if waits++; waits == 3 {
+			_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+		}
+	}
+	if rc := r.run("check"); rc != 0 || len(*calls) != 1 || waits != 3 {
+		t.Errorf("verrou rendu : code %d, appels %v, %d attentes", rc, *calls, waits)
+	}
+	r.mustNot("rien n'est fait")
+	*calls = nil
+	relock := func() {
+		if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// les réglages sont relus après l'attente : ceux d'avant ne valent plus
+	relock()
+	r.fresh()
+	r.env.Pause = func(time.Duration) {
+		r.writeCfg("delai = \"n'importe quoi\"\n[app]\n")
+		_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+	}
+	if rc := r.run("check"); rc == 0 || len(*calls) != 0 {
+		t.Errorf("réglages devenus invalides pendant l'attente : code %d, appels %v", rc, *calls)
+	}
+	r.writeCfg("[app]\n")
+	relock() // rendu malgré l'erreur
 	if len(*calls) != 0 {
 		t.Errorf("le cœur ne doit pas tourner quand le verrou est pris : %+v", *calls)
 	}

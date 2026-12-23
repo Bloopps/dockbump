@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
@@ -378,6 +379,24 @@ func Write(dir string, s *Snapshot) error {
 		return err
 	}
 	return os.Rename(name, filepath.Join(dir, File))
+}
+
+// runningFile est présent pendant un passage complet : sans instantané, la page dit alors qu'il arrive.
+const runningFile = "en-cours"
+
+// Begin dit à la page qu'un passage complet commence ; la fonction rendue dit qu'il est fini. Un échec ne prive que de ce message.
+func Begin(dir string) func() {
+	file := filepath.Join(dir, runningFile)
+	if os.MkdirAll(dir, 0o755) != nil || os.WriteFile(file, nil, 0o644) != nil {
+		return func() {}
+	}
+	return func() { os.Remove(file) }
+}
+
+// Running dit si un passage complet est en cours. Au-delà de max, il a été tué sans pouvoir le dire.
+func Running(dir string, now time.Time, max time.Duration) bool {
+	info, err := os.Stat(filepath.Join(dir, runningFile))
+	return err == nil && now.Sub(info.ModTime()) < max
 }
 
 // ErrSchema : l'instantané a un format plus récent que cette version : l'outil a été mis à jour, pas ce processus. ErrOld :

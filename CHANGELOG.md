@@ -10,6 +10,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` : une seule question pour le passage automatique (avant : ce qu'il fait, puis faut-il l'activer), résumé des choix plus court. Pour
   observer seulement, sans message : `sudo dockbump init --passage check`.
 
+- `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
+
+### Corrigé
+
+- Page de suivi : pendant le tout premier passage, elle dit « Passage en cours » et se remplit toute seule en quelques secondes. Avant, elle
+  disait « Aucun passage enregistré » et proposait d'en lancer un.
+
 ## 0.2.1 (23/12/2026)
 
 ### Ajouté

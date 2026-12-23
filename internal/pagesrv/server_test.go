@@ -208,6 +208,35 @@ func TestServer_StateErrors(t *testing.T) {
 	if st = decode(t, get(s, "GET", "/etat.json", testHost)); st.Snapshot != nil || !reflect.DeepEqual(st.Screen, screenOld) {
 		t.Errorf("format plus ancien : %+v", st)
 	}
+	// un passage est en cours : son résultat arrive, rien à lancer ; sauf si c'est la page qu'il faut redémarrer
+	mark := func(age time.Duration) func() {
+		end := page.Begin(dir)
+		at := fixedNow.Add(-age)
+		if err := os.Chtimes(filepath.Join(dir, "en-cours"), at, at); err != nil {
+			t.Fatal(err)
+		}
+		return end
+	}
+	for _, c := range []struct {
+		body string
+		age  time.Duration
+		want *Screen
+	}{
+		{"", time.Minute, screenRuns}, {"{pas du json", time.Minute, screenRuns}, {`{"schema": 1}`, time.Minute, screenRuns},
+		{`{"schema": 99}`, time.Minute, screenNewer}, {"", time.Hour, screenEmpty},
+	} {
+		os.Remove(filepath.Join(dir, page.File))
+		if c.body != "" {
+			if err := os.WriteFile(filepath.Join(dir, page.File), []byte(c.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := mark(c.age)
+		if st = decode(t, get(s, "GET", "/etat.json", testHost)); !reflect.DeepEqual(st.Screen, c.want) {
+			t.Errorf("passage en cours depuis %v, instantané %q : %+v", c.age, c.body, st.Screen)
+		}
+		end()
+	}
 	// l'erreur ne recopie ni le chemin ni le contenu du fichier
 	if strings.Contains(get(s, "GET", "/etat.json", testHost).Body.String(), dir) {
 		t.Error("le chemin du dossier d'état fuit dans /etat.json")

@@ -351,6 +351,7 @@ async function load() {
     // l'heure du serveur change à chaque réponse : seul le reste décide d'un nouveau dessin
     const text = JSON.stringify([d.snapshot, d.screen, d.down]), back = offline > 1;
     offline = 0;
+    if (d.screen) wait = RETRY;                              // rien à montrer encore : l'instantané peut arriver d'un instant à l'autre
     if (data) data.now = d.now;
     if (text !== raw) { raw = text; data = d; markNew(); render(); } else if (back) render(); else tick();
   } catch (e) {                                              // un essai manqué n'est rien ; deux de suite, la page le dit

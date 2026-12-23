@@ -420,14 +420,14 @@ func todoSection(p palette, checks []check, pass string, watchtowers []string, l
 		log("")
 		log(p.title("C'est prêt", "plus rien à faire"))
 		log(p.bar(""))
-		p.para("", "Dans quelques minutes, pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
+		p.para("", "Pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
 		log(p.bar("     " + p.cyan("sudo dockbump check")))
 		log(p.end(""))
 		return
 	}
 	look := "Faire un premier passage : il dit ce qui a une mise à jour, sans rien installer."
 	if !timerOff { // le passage automatique s'en charge
-		look = "Dans quelques minutes, voir ce qui a une mise à jour, sans rien installer."
+		look = "Voir ce qui a une mise à jour, sans rien installer."
 	}
 	steps = append(steps, step{[]string{look}, "sudo dockbump check"})
 	if creds != nil {

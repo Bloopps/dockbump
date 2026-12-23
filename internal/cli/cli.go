@@ -381,9 +381,21 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	}
 	configOK(env, l.paths, cmd)
 	unlock, err := lock(l.paths.Lock)
+	if errors.Is(err, errBusy) && cmd == "check" { // demandé à la main, souvent juste après init : le résultat est attendu
+		log("un passage est déjà en cours, la vérification commence dès qu'il est fini (souvent moins d'une minute)")
+		for i := 0; i < busyTries && errors.Is(err, errBusy); i++ {
+			env.Pause(time.Second)
+			unlock, err = lock(l.paths.Lock)
+		}
+		if err == nil { // ce passage a pu changer des conteneurs
+			if l, err = load(env, g, runner, false); err != nil {
+				unlock()
+			}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, errBusy) {
-			log("un autre passage est en cours, rien à faire")
+			log("un autre passage est en cours : rien n'est fait, relancez la commande quand il sera fini")
 			return 0, nil
 		}
 		return 0, err
@@ -447,6 +459,9 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	}
 	return engine.Hold(sub.names, cmd == "hold")
 }
+
+// busyTries : check attend la fin d'un autre passage, dix minutes au plus.
+const busyTries = 600
 
 var errBusy = errors.New("verrou pris")
 

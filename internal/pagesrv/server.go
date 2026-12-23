@@ -39,22 +39,26 @@ type State struct {
 
 // Screen : un écran sans instantané : ce qui se passe, ce qui va se passer, la commande utile.
 type Screen struct {
-	Tone  string       `json:"tone"`
-	Icon  string       `json:"icon"`
-	Title string       `json:"title"`
-	Text  string       `json:"text"`
-	Act   page.Command `json:"act"`
+	Tone  string        `json:"tone"`
+	Icon  string        `json:"icon"`
+	Title string        `json:"title"`
+	Text  string        `json:"text"`
+	Act   *page.Command `json:"act,omitempty"`
 }
 
 var (
-	checkNow = page.Command{Label: "Lancer une vérification", Cmds: []string{"sudo dockbump check"}}
+	checkNow = &page.Command{Label: "Lancer une vérification", Cmds: []string{"sudo dockbump check"}}
 
 	screenEmpty  = &Screen{"grey", "clock", "Aucun passage enregistré", "La page se remplit au premier passage.", checkNow}
+	screenRuns   = &Screen{"grey", "clock", "Passage en cours", "La page se remplit toute seule, dans une minute ou deux.", nil}
 	screenBroken = &Screen{page.ToneAmber, page.IconWarn, "Dernier passage illisible", "La page revient au prochain passage.", checkNow}
 	screenOld    = &Screen{"grey", "clock", "dockbump a changé de version", "La page revient au prochain passage.", checkNow}
 	screenNewer  = &Screen{page.ToneAmber, page.IconWarn, "Page à redémarrer", "dockbump a changé de version.",
-		page.Command{Label: "Redémarrer la page", Cmds: []string{"sudo systemctl restart dockbump-page"}}}
+		&page.Command{Label: "Redémarrer la page", Cmds: []string{"sudo systemctl restart dockbump-page"}}}
 )
+
+// runMax : un passage commencé depuis plus longtemps, sans instantané, a été interrompu.
+const runMax = 30 * time.Minute
 
 // Options : tout ce qui change entre la production et les tests.
 type Options struct {
@@ -100,6 +104,9 @@ func (s *Server) state() State {
 		st.Screen = screenEmpty
 	default:
 		st.Screen = screenBroken
+	}
+	if st.Screen != nil && st.Screen != screenNewer && page.Running(s.dir, s.now(), runMax) {
+		st.Screen = screenRuns // rien à lancer : le résultat arrive
 	}
 	st.Down = downFor(st.Now, st.Snapshot)
 	return st

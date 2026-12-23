@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLinksAreBuiltOnlyFromValidatedIdentifiers(t *testing.T) {
@@ -131,4 +132,23 @@ func TestRanksFollowTheGravityOrder(t *testing.T) {
 			t.Errorf("%s doit être plus grave que %s", order[i-1], order[i])
 		}
 	}
+}
+
+func TestRunningLastsFromBeginToEndAndExpires(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), Dir)
+	if Running(dir, time.Now(), time.Minute) {
+		t.Error("aucun passage n'a commencé")
+	}
+	end := Begin(dir)
+	if !Running(dir, time.Now(), time.Minute) || Running(dir, time.Now().Add(2*time.Minute), time.Minute) {
+		t.Error("en cours dès le début, plus au-delà de la durée donnée (passage tué)")
+	}
+	if end(); Running(dir, time.Now(), time.Minute) {
+		t.Error("le passage est fini")
+	}
+	blocked := filepath.Join(t.TempDir(), "fichier")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Begin(blocked)() // un dossier impossible à écrire n'arrête pas un passage
 }

@@ -757,7 +757,7 @@ commande la montre. Sans heure prévue (minuteur arrêté ou illisible à la fin
 décide : plus de 2 heures. Le dernier état connu reste affiché dessous, sans aucun décompte. Le code de sortie 1 d'un passage est un
 service en erreur, dit sur sa ligne.
 
-**Rien à montrer** : « Aucun passage enregistré », « Dernier passage illisible », « dockbump a changé de version » (instantané
+**Rien à montrer** : « Passage en cours » (le premier dure une minute ou deux ; la page se remplit alors toute seule), « Aucun passage enregistré », « Dernier passage illisible », « dockbump a changé de version » (instantané
 d'avant la mise à jour : le prochain passage le remplace) et « Page à redémarrer » (l'outil a été mis à jour, pas ce processus) ont
 chacun leur commande.
 

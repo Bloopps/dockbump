@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Bloopps/dockbump/internal/fakeworld"
@@ -1285,4 +1286,28 @@ func TestPage_AnAdvisoryWhoseRangeContradictsItsOwnFixDoesNotFlagTheFixedVersion
 	b.releasesOf("example/traefik", "r")
 	a = appNamed(t, b.snap(u, false), "traefik")
 	b.eq(a.Kind, page.KindSec, "aucune release lisible : la plage écrite fait foi")
+}
+
+func TestPage_AFullPassSaysItIsRunningUntilItsSnapshotIsThere(t *testing.T) {
+	during := func(names []string, opt mk) (seen, after bool) {
+		b := newBase(t)
+		opt.PageDir = b.pageDir()
+		u := b.make([]M{svcN("web", "/stack/web", "", nil), svcN("blog", "/stack/blog", "", nil)}, opt)
+		clock := u.now
+		running := func() bool { return page.Running(b.pageDir(), time.Now(), time.Minute) }
+		u.now = func() int64 { seen = seen || running(); return clock() }
+		if _, err := u.Cycle(false, names, false); err != nil {
+			t.Fatal(err)
+		}
+		return seen, running()
+	}
+	if seen, after := during(nil, mk{}); !seen || after {
+		t.Errorf("passage complet : dit pendant %v, encore après %v", seen, after)
+	}
+	if seen, _ := during([]string{"web"}, mk{}); seen {
+		t.Error("une sélection n'écrit pas l'instantané : rien n'arrive")
+	}
+	if seen, _ := during(nil, mk{NoSave: true}); seen {
+		t.Error("une simulation n'écrit rien")
+	}
 }
