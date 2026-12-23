@@ -37,7 +37,7 @@ sudo dockbump set-webhook                     # collez l'adresse (elle reste inv
 sudo systemctl enable --now dockbump.timer
 ```
 
-Si vous avez Watchtower, arrêtez-le : `docker stop watchtower`.
+Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.
 
 ## Vérifier que tout va bien
 

@@ -78,8 +78,8 @@ sudo dockbump set-webhook                     # paste the webhook address (Disco
 sudo systemctl enable --now dockbump.timer
 ```
 
-That's it: dockbump tells you about new versions and installs nothing without your consent. If you run Watchtower, stop it: the two must
-not update the same services.
+That's it: dockbump tells you about new versions and installs nothing without your consent. If another tool
+already updates your containers, stop it: two tools must not manage the same services.
 
 Private images, automatic installation, status page, troubleshooting: see the [installation guide](docs/DEPLOIEMENT.md) (in French).
 

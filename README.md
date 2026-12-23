@@ -76,8 +76,8 @@ sudo dockbump set-webhook                     # collez l'adresse du webhook (Dis
 sudo systemctl enable --now dockbump.timer
 ```
 
-C'est tout : dockbump vous prévient des nouvelles versions et n'installe rien sans votre accord. Si vous avez Watchtower, arrêtez-le :
-les deux ne doivent pas mettre à jour les mêmes services.
+C'est tout : dockbump vous prévient des nouvelles versions et n'installe rien sans votre accord. Si un autre outil
+met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes services.
 
 Images privées, installation automatique, page de suivi, dépannage : voir le [guide d'installation](docs/DEPLOIEMENT.md).
 
