@@ -15,7 +15,7 @@ func TestVersion(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code = %d, attendu 0 (%s)", code, errb.String())
 	}
-	for _, want := range []string{"dockbump", runtime.GOOS + "/" + runtime.GOARCH, runtime.Version()} {
+	for _, want := range []string{"dockbump", runtime.Version()} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("sortie %q sans %q", out.String(), want)
 		}

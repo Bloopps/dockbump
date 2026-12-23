@@ -13,7 +13,7 @@ import (
 var version = "dev"
 
 func versionString() string {
-	return fmt.Sprintf("%s %s/%s %s", version, runtime.GOOS, runtime.GOARCH, runtime.Version())
+	return fmt.Sprintf("%s (%s)", version, runtime.Version())
 }
 
 func main() {

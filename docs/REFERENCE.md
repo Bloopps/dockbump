@@ -18,7 +18,7 @@ n'importe quel hôte Docker (amd64 ou arm64) sans qu'on lui donne un seul chemin
 
 Le binaire est statique (aucune dépendance) pour Linux **amd64** et **arm64**. Il lui faut seulement `docker` avec le plugin
 `compose` (le binaire séparé `docker-compose` n'est pas géré), et `docker buildx` ou `regctl` pour lire les registres (détecté : `buildx` s'il répond, sinon
-`regctl`). Paquets : `docker-compose-plugin` et `docker-buildx-plugin` (dépôt de Docker), `docker-compose-v2` et `docker-buildx` (Ubuntu). Chaque release GitHub contient les binaires `dockbump-linux-amd64` et `-arm64`, `SHA256SUMS`, une
+`regctl`). Paquets : `docker-compose-plugin` et `docker-buildx-plugin` (dépôt de Docker), `docker-compose-v2` et `docker-buildx` (Ubuntu). Chaque release GitHub contient `dockbump`, `dockbump-arm64` (machines ARM), `SHA256SUMS`, une
 attestation d'origine (`gh attestation verify`) et des notes, les changements qui demandent une migration en tête. Sinon on compile (`CGO_ENABLED=0 go build -trimpath -o dockbump ./cmd/dockbump`, Go 1.27 ou plus récent).
 
 **`sudo ./dockbump init`** installe et configure tout :
@@ -84,7 +84,7 @@ sudo systemctl disable --now docker-update.timer
 sudo systemctl disable --now docker-update-page.service   # seulement si vous aviez la page de suivi
 sudo mv /etc/docker-update /etc/dockbump
 sudo mv /var/lib/docker-update /var/lib/dockbump
-sudo ./dockbump-linux-amd64 init                          # pose le binaire et les nouvelles unités
+sudo dockbump init                                        # pose les nouvelles unités (dockbump déjà téléchargé : voir le README)
 sudo dockbump validate
 sudo systemctl enable --now dockbump.timer                # et dockbump-page.service si vous aviez la page
 ```
@@ -235,7 +235,7 @@ Les autres commandes (`now`, `hold`, `pending`…) gardent leur journal ligne à
 
 ### Mise à jour de l'outil : `update`
 
-`dockbump update` lit la dernière release de `Bloopps/dockbump`, télécharge `dockbump-linux-<arch>` et `SHA256SUMS` (https
+`dockbump update` lit la dernière release de `Bloopps/dockbump`, télécharge le programme de cette machine et `SHA256SUMS` (https
 seulement), refuse tout fichier dont la somme SHA256 diffère ou qui n'est pas un ELF de la bonne architecture, essaie le programme
 téléchargé (`version`), puis remplace le binaire en cours par un renommage atomique (en cas d'échec, l'ancien reste en place). Il
 demande les droits d'écriture sur le dossier du binaire (en général `sudo`), et relance la page de suivi si elle tourne. Il ne lit

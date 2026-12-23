@@ -5,24 +5,24 @@ Le détail de chaque réglage est dans [REFERENCE.md](REFERENCE.md).
 
 ## Installer
 
-**1. Télécharger** (sur une machine ARM, comme un Raspberry Pi, remplacez `amd64` par `arm64`)
+**1. Télécharger**
 
 ```sh
-curl -fsSLO https://github.com/Bloopps/dockbump/releases/latest/download/dockbump-linux-amd64
-chmod +x dockbump-linux-amd64
+sudo curl -fsSL -o /usr/local/sbin/dockbump https://github.com/Bloopps/dockbump/releases/latest/download/dockbump
+sudo chmod +x /usr/local/sbin/dockbump
 ```
 
 **2. Installer**
 
 ```sh
-sudo ./dockbump-linux-amd64 init
+sudo dockbump init
 ```
 
 `init` pose cinq questions. Les réponses conseillées pour commencer :
 
 | Question | Réponse |
 | --- | --- |
-| Continuer ? | `o` : il installe le programme et ses unités `systemd` |
+| Continuer ? | `o` : il installe ses unités `systemd` et crée ses dossiers |
 | Le délai avant une installation automatique | Entrée : 3 jours |
 | Les applications à suivre | Entrée : toutes, en « prévenir » |
 | Écrire ce fichier ? | `o` : il enregistre vos choix |
@@ -37,7 +37,7 @@ sudo dockbump set-webhook                     # collez l'adresse (elle reste inv
 sudo systemctl enable --now dockbump.timer
 ```
 
-Si vous avez Watchtower, arrêtez-le : `docker stop watchtower`. Le fichier téléchargé peut être supprimé.
+Si vous avez Watchtower, arrêtez-le : `docker stop watchtower`.
 
 ## Vérifier que tout va bien
 
@@ -82,15 +82,14 @@ publiez jamais sur Internet.
 
 ## Pour les prudents
 
-**Vérifier le fichier téléchargé**, avant de le lancer :
+**Vérifier le programme téléchargé**, avant `init` :
 
 ```sh
-curl -fsSLO https://github.com/Bloopps/dockbump/releases/latest/download/SHA256SUMS
-sha256sum -c SHA256SUMS --ignore-missing                              # doit répondre OK (ou « Réussi »)
-gh attestation verify dockbump-linux-amd64 -R Bloopps/dockbump        # facultatif : construit par ce dépôt
+cd /usr/local/sbin && curl -fsSL https://github.com/Bloopps/dockbump/releases/latest/download/SHA256SUMS | sha256sum -c --ignore-missing     # OK ou « Réussi »
+gh attestation verify dockbump -R Bloopps/dockbump                       # facultatif : construit par ce dépôt
 ```
 
-**Voir ce que `init` ferait**, sans rien installer : `sudo ./dockbump-linux-amd64 --dry-run init --yes`.
+**Voir ce que `init` ferait**, sans rien installer de plus : `sudo dockbump --dry-run init --yes`.
 
 ### Essayer sur une pile sans importance
 
@@ -158,6 +157,7 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 
 | Message | Cause probable | Que faire |
 | --- | --- | --- |
+| « Exec format error », « cannot execute binary file » | machine ARM (Raspberry Pi…) | à l'étape 1, télécharger `dockbump-arm64` à la place de `dockbump` (sans changer le reste) ; `update` choisit ensuite tout seul |
 | « … doit appartenir à root » | fichier modifiable par d'autres | `sudo chown root:root` et `sudo chmod 644` sur le fichier |
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
 | « pile suivie introuvable » | pile arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete PILE` |

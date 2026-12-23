@@ -111,7 +111,7 @@ func (u *Updater) toolRelease(fresh bool) *state.ToolRelease {
 		u.state.Tool = nil
 		return nil
 	case code == 200:
-		tag, ready, err := parseToolRelease(body, "dockbump-linux-"+u.tool.Arch)
+		tag, ready, err := parseToolRelease(body, selfupdate.Asset(u.tool.Arch))
 		if err != nil {
 			u.state.Tool = nil
 			u.add(secCheck, Fact{Mark: MarkWarn, Who: "dockbump", Text: "dernière version illisible (" + err.Error() + ")"})

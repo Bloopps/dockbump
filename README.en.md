@@ -56,17 +56,17 @@ delai = "1d"
 
 You need a Linux server with `systemd`, and Docker with its `compose` and `buildx` plugins.
 
-**1. Download** (on an ARM machine, such as a Raspberry Pi, replace `amd64` with `arm64`)
+**1. Download**
 
 ```sh
-curl -fsSLO https://github.com/Bloopps/dockbump/releases/latest/download/dockbump-linux-amd64
-chmod +x dockbump-linux-amd64
+sudo curl -fsSL -o /usr/local/sbin/dockbump https://github.com/Bloopps/dockbump/releases/latest/download/dockbump
+sudo chmod +x /usr/local/sbin/dockbump
 ```
 
 **2. Install**
 
 ```sh
-sudo ./dockbump-linux-amd64 init
+sudo dockbump init
 ```
 
 `init` finds your applications and asks which ones to follow (its messages are in French). It updates nothing.

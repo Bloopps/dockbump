@@ -24,7 +24,7 @@ func updateRig(t *testing.T, cfg string) *rig {
 	bin := append([]byte("\x7fELF\x02\x01"), make([]byte, 58)...)
 	bin[18] = 0x3e
 	base := "https://dl.test/o/r/releases/download/v0.2.1/"
-	files := map[string]string{base + "dockbump-linux-amd64": string(bin), base + "SHA256SUMS": fmt.Sprintf("%x  dockbump-linux-amd64\n", sha256.Sum256(bin)),
+	files := map[string]string{base + "dockbump": string(bin), base + "SHA256SUMS": fmt.Sprintf("%x  dockbump\n", sha256.Sum256(bin)),
 		"https://api.test/repos/o/r/releases/latest": `{"tag_name":"v0.2.1"}`}
 	target := r.env.InstallBin
 	r.env.UpdateDeps = func() selfupdate.Deps {
@@ -97,7 +97,7 @@ func TestUpdateRestartsThePage(t *testing.T) {
 
 func TestDownloadedBinaryMustAnswerItsVersion(t *testing.T) {
 	r := newRig(t, "[app]\n")
-	for out, ok := range map[string]bool{"dockbump v0.2.1 linux/amd64 go1.27.5\n": true, "dockbump v0.2.10 linux/amd64\n": false, "autre v0.2.1\n": false, "": false} {
+	for out, ok := range map[string]bool{"dockbump v0.2.1 (go1.27.5)\n": true, "dockbump v0.2.10 (go1.27.5)\n": false, "autre v0.2.1\n": false, "": false} {
 		r.docker.reply["/x/new version"] = dockerx.Result{Out: out}
 		if err := r.env.runsAs("/x/new", "v0.2.1"); (err == nil) != ok {
 			t.Errorf("%q : %v", out, err)

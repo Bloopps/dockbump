@@ -41,12 +41,13 @@ jobs:
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
               -ldflags "-s -w -X main.version=${version}" \
-              -o "dist/dockbump-linux-${arch}" ./cmd/dockbump
+              -o "dist/dockbump-${arch}" ./cmd/dockbump
           done
-          (cd dist && sha256sum dockbump-linux-* | tee SHA256SUMS)
+          mv dist/dockbump-amd64 dist/dockbump   # le nom que tout le monde télécharge
+          (cd dist && sha256sum dockbump dockbump-arm64 | tee SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dockbump-linux
+          name: dockbump
           path: dist/
           if-no-files-found: error
 

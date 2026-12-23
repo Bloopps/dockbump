@@ -32,7 +32,7 @@ func iso(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02T1
 func (r *toolRig) publish(tag string, changed int64) {
 	at := r.clock.t
 	r.toolRel = ghReply{code: 200, etag: tag + iso(at+changed), body: M{"tag_name": tag, "published_at": iso(at), "assets": []any{
-		M{"name": "dockbump-linux-amd64", "updated_at": iso(at + changed)}, M{"name": "SHA256SUMS", "updated_at": iso(at)}}}}
+		M{"name": "dockbump", "updated_at": iso(at + changed)}, M{"name": "SHA256SUMS", "updated_at": iso(at)}}}}
 }
 
 func (r *toolRig) pass(apply bool, o ...mk) int {

@@ -9,6 +9,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - `uninstall` prévient que le programme lui-même est supprimé et comment le réinstaller, cite le certificat de la page dans son aperçu, et sa
   question dit si les réglages sont gardés.
+- Le fichier à télécharger s'appelle `dockbump` (`dockbump-arm64` pour une machine ARM). La 0.2.0 cherche l'ancien nom : pour la
+  quitter, `sudo dockbump uninstall --keep-data` puis l'installation du README, une seule fois.
 - README en français par défaut (anglais dans `README.en.md`), installation expliquée en trois étapes, guide raccourci.
 
 ## 0.2.0 (23/12/2026)

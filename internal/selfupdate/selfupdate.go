@@ -95,6 +95,14 @@ func newer(a, b [3]int) bool { // a strictement plus récent que b
 	return false
 }
 
+// Asset est le nom du programme dans une release : « dockbump » pour un serveur ordinaire, « dockbump-arm64 » pour une machine ARM.
+func Asset(arch string) string {
+	if arch == "amd64" {
+		return "dockbump"
+	}
+	return "dockbump-" + arch
+}
+
 // Newer dit si l'étiquette tag est strictement plus récente que current. Une étiquette illisible ne l'est jamais.
 func Newer(tag, current string) bool {
 	a, okA := ParseTag(tag)
@@ -170,7 +178,7 @@ func Install(d Deps, tag string) error {
 	if _, ok := ParseTag(d.Current); ok && !Newer(tag, d.Current) {
 		return fmt.Errorf("%s n'est pas plus récente que %s : refusée", tag, d.Current)
 	}
-	asset := "dockbump-linux-" + d.GOARCH
+	asset := Asset(d.GOARCH)
 	base := fmt.Sprintf("%s/%s/releases/download/%s/", d.DownloadBase, d.Repo, tag)
 	sums, err := d.Fetch(base+"SHA256SUMS", maxSmall)
 	if err != nil {

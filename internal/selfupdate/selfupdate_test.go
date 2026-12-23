@@ -47,8 +47,8 @@ func newWorld(t *testing.T, current, latest string) *world {
 	w.files["https://api.test/repos/o/r/releases/latest"] = []byte(fmt.Sprintf(`{"tag_name":%q}`, latest))
 	bin := elf("amd64", "nouveau")
 	base := "https://dl.test/o/r/releases/download/" + latest + "/"
-	w.files[base+"dockbump-linux-amd64"] = bin
-	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  dockbump-linux-amd64\n" + sum(elf("arm64", "x")) + "  dockbump-linux-arm64\n")
+	w.files[base+"dockbump"] = bin
+	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  dockbump\n" + sum(elf("arm64", "x")) + "  dockbump-arm64\n")
 	w.d.Fetch = func(url string, limit int64) ([]byte, error) {
 		w.calls = append(w.calls, url)
 		b, ok := w.files[url]
@@ -93,7 +93,7 @@ func TestUpdateReplacesBinaryAndKeepsMode(t *testing.T) {
 
 func TestUpdateRefusesWrongChecksum(t *testing.T) {
 	w := newWorld(t, "v0.1.0", "v0.2.0")
-	w.files["https://dl.test/o/r/releases/download/v0.2.0/SHA256SUMS"] = []byte(strings.Repeat("0", 64) + "  dockbump-linux-amd64\n")
+	w.files["https://dl.test/o/r/releases/download/v0.2.0/SHA256SUMS"] = []byte(strings.Repeat("0", 64) + "  dockbump\n")
 	if _, err := w.run(false); err == nil || !strings.Contains(err.Error(), "SHA256") {
 		t.Fatalf("err=%v", err)
 	}
@@ -117,8 +117,8 @@ func TestUpdateRefusesWrongArchitectureAndNonELF(t *testing.T) {
 	for name, bin := range map[string][]byte{"arm64": elf("arm64", "x"), "texte": []byte("#!/bin/sh\nrm -rf /\n")} {
 		w := newWorld(t, "v0.1.0", "v0.2.0")
 		base := "https://dl.test/o/r/releases/download/v0.2.0/"
-		w.files[base+"dockbump-linux-amd64"] = bin
-		w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  dockbump-linux-amd64\n")
+		w.files[base+"dockbump"] = bin
+		w.files[base+"SHA256SUMS"] = []byte(sum(bin) + "  dockbump\n")
 		if _, err := w.run(false); err == nil {
 			t.Fatalf("%s accepté", name)
 		}
@@ -133,8 +133,8 @@ func TestUpdateUsesArm64Asset(t *testing.T) {
 	w.d.GOARCH = "arm64"
 	bin := elf("arm64", "arm")
 	base := "https://dl.test/o/r/releases/download/v0.2.0/"
-	w.files[base+"dockbump-linux-arm64"] = bin
-	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + " *dockbump-linux-arm64\n")
+	w.files[base+"dockbump-arm64"] = bin
+	w.files[base+"SHA256SUMS"] = []byte(sum(bin) + " *dockbump-arm64\n")
 	if _, err := w.run(false); err != nil || !strings.HasSuffix(w.target(), "arm") {
 		t.Fatalf("err=%v", err)
 	}
@@ -198,7 +198,7 @@ func TestRejectsOddTagsAndPlatforms(t *testing.T) {
 
 func TestFailedFetchLeavesBinary(t *testing.T) {
 	w := newWorld(t, "v0.1.0", "v0.2.0")
-	delete(w.files, "https://dl.test/o/r/releases/download/v0.2.0/dockbump-linux-amd64")
+	delete(w.files, "https://dl.test/o/r/releases/download/v0.2.0/dockbump")
 	if _, err := w.run(false); err == nil || w.target() != "ancien" {
 		t.Fatalf("err=%v", err)
 	}
@@ -251,7 +251,7 @@ func TestNetworkFailureIsADownloadError(t *testing.T) {
 	if err := Install(w.d, "v0.9.0"); !errors.As(err, &dl) {
 		t.Fatalf("err %v", err)
 	}
-	w.files["https://dl.test/o/r/releases/download/v0.2.0/dockbump-linux-amd64"] = elf("amd64", "autre")
+	w.files["https://dl.test/o/r/releases/download/v0.2.0/dockbump"] = elf("amd64", "autre")
 	if err := Install(w.d, "v0.2.0"); err == nil || errors.As(err, &dl) {
 		t.Fatalf("une somme différente n'est pas une panne de réseau : %v", err)
 	}
