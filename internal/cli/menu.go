@@ -298,7 +298,7 @@ func (m *menu) set(t target, s *setting, v []string) {
 func (m *menu) blocked(t target, s *setting, v string) string {
 	if s.key == keyPlugins && v == "auto" {
 		if st := m.stackOf(t.stack); st != nil && st.noAPI != "" {
-			return "Auto impossible pour l'instant : l'API de Traefik ne répond pas (" + st.noAPI + "). Préparation : README, « Plugins Traefik »."
+			return "Auto impossible pour l'instant : l'API de Traefik ne répond pas (" + st.noAPI + "). Préparation : docs/DEPLOIEMENT.md, « Plugins Traefik »."
 		}
 	}
 	return ""

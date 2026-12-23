@@ -6,45 +6,43 @@
 </h1>
 
 <p align="center">
-  Careful updates for your <strong>Docker Compose</strong> stacks: it waits, checks, installs, verifies, and tells you.<br>
-  <strong>English</strong> · <a href="README.fr.md">Français</a>
+  Des mises à jour prudentes pour vos piles <strong>Docker Compose</strong> : il attend, contrôle, installe, vérifie, et vous le dit.<br>
+  <strong>Français</strong> · <a href="README.en.md">English</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/Bloopps/dockbump/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Bloopps/dockbump/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/Bloopps/dockbump/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Bloopps/dockbump"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Bloopps/dockbump"></a>
+  <a href="https://github.com/Bloopps/dockbump/releases/latest"><img alt="Dernière version" src="https://img.shields.io/github/v/release/Bloopps/dockbump"></a>
+  <a href="LICENSE"><img alt="Licence MIT" src="https://img.shields.io/github/license/Bloopps/dockbump"></a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-sombre.png">
-    <img src="docs/images/page-claire.png" alt="The status page: what needs attention first, then planned installations and new versions" width="640">
+    <img src="docs/images/page-claire.png" alt="La page de suivi : d'abord ce qui demande votre attention, puis les installations prévues et les nouvelles versions" width="640">
   </picture>
 </p>
 
-> [!NOTE]
-> The program, its messages and the detailed documentation are **in French**. This page is the only one in English for now.
+## Pourquoi
 
-## Why
+Installer une image dès sa publication, c'est être le premier à rencontrer ses bugs, ou une version compromise. Ne jamais mettre à
+jour, c'est garder des failles connues. dockbump se place entre les deux :
 
-Installing an image the minute it is published means being the first to meet its bugs, or a compromised release. Never updating means
-keeping known vulnerabilities. dockbump sits in between:
-
-- **It waits.** A new image is installed only after staying unchanged for 3 days (your choice), or 6 hours when it fixes a serious
-  security advisory that affects the version you run.
-- **You decide.** Every stack starts in `notify` mode: dockbump tells you, you install. `auto` is always an explicit choice.
-- **It verifies.** After an update it checks the container, its Docker health, the ports that answered before, and a URL if you give one.
-- **It stays out of the way.** One static binary, started by a `systemd` timer. No container holds the Docker socket, and there is no
-  third-party dependency.
-- **You configure choices, not facts.** Compose files, services, update order, GitHub repositories and versions are detected at every run.
+- **Il attend.** Une nouvelle image n'est installée qu'après 3 jours sans changement (à votre choix), ou 6 heures si elle corrige un
+  avis de sécurité grave qui touche votre version.
+- **Vous décidez.** Chaque pile commence en mode `notify` : dockbump vous prévient, vous installez. `auto` est toujours un choix explicite.
+- **Il vérifie.** Après une mise à jour, il contrôle le conteneur, sa santé Docker, les ports qui répondaient avant, et une adresse si
+  vous en donnez une.
+- **Il reste discret.** Un seul binaire statique, lancé par un minuteur `systemd`. Aucun conteneur n'a accès au socket Docker, et il
+  n'y a aucune dépendance tierce.
+- **Vous donnez des choix, pas des faits.** Fichiers compose, services, ordre, dépôts GitHub et versions sont détectés à chaque passage.
 
 ```toml
 # /etc/dockbump/config.toml
-delai   = "3d"             # delay
-fenetre = "02:00-05:00"    # installation window
+delai   = "3d"
+fenetre = "02:00-05:00"    # quand installer
 
-[traefik]                  # one table per Compose stack to follow; all its services are followed
+[traefik]                  # une table par pile Compose à suivre ; tous ses services sont suivis
 
 [immich]
 
@@ -54,89 +52,96 @@ delai = "1d"
 
 ## Installation
 
-You need Linux (amd64 or arm64) with `systemd`, and Docker with its `compose` and `buildx` plugins.
+Il faut un serveur Linux avec `systemd`, et Docker avec ses plugins `compose` et `buildx`.
+
+**1. Télécharger** (sur une machine ARM, comme un Raspberry Pi, remplacez `amd64` par `arm64`)
 
 ```sh
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-url=https://github.com/Bloopps/dockbump/releases/latest/download
-curl -fsSLO "$url/dockbump-linux-$arch" && curl -fsSLO "$url/SHA256SUMS"
-sha256sum -c SHA256SUMS --ignore-missing      # must say OK
-chmod +x "dockbump-linux-$arch" && sudo "./dockbump-linux-$arch" init
+curl -fsSLO https://github.com/Bloopps/dockbump/releases/latest/download/dockbump-linux-amd64
+chmod +x dockbump-linux-amd64
 ```
 
-With the GitHub CLI you can also check that the binary was built by this repository:
-`gh attestation verify "dockbump-linux-$arch" -R Bloopps/dockbump`.
-
-`init` checks the server, installs the binary and its `systemd` units, lists the stacks it found and asks which ones to follow. It
-asks before every change and updates none of your services. Two commands are left, and it prints them at the end:
+**2. Installer**
 
 ```sh
-sudo dockbump set-webhook                     # where to send messages (Discord, ntfy or JSON)
-sudo systemctl enable --now dockbump.timer    # the automatic run, every hour
+sudo ./dockbump-linux-amd64 init
 ```
 
-Coming from Watchtower? Stop it first: the two must not update the same services.
-The [deployment guide](docs/DEPLOIEMENT.md) (French) goes step by step.
+`init` trouve vos applications et vous demande lesquelles suivre. Il ne met rien à jour.
 
-## Everyday use
+**3. Recevoir les alertes, et vérifier toutes les heures**
 
 ```sh
-sudo dockbump check                  # what has an update; installs nothing
-sudo dockbump now blog --yes         # install now (a stack, or a service: blog/web)
-sudo dockbump revert blog/web        # back to the version before the last update made by dockbump
-sudo dockbump hold blog              # pause; unhold to resume
-sudo dockbump edit                   # change every setting in a menu
-sudo dockbump list                   # what is followed, and everything that was detected
-sudo dockbump validate               # run every detection again and report what is wrong
-sudo dockbump update                 # update dockbump itself (checksums verified)
+sudo dockbump set-webhook                     # collez l'adresse du webhook (Discord, ntfy…) : elle reste invisible
+sudo systemctl enable --now dockbump.timer
 ```
 
-## Updates of dockbump itself
+C'est tout : dockbump vous prévient des nouvelles versions et n'installe rien sans votre accord. Si vous avez Watchtower, arrêtez-le :
+les deux ne doivent pas mettre à jour les mêmes services.
 
-dockbump tells you once when a new version of itself is out; `sudo dockbump update` installs it. To let it install fixes alone, write
-this at the top of `config.toml` (or use `sudo dockbump edit`):
+Images privées, installation automatique, page de suivi, dépannage : voir le [guide d'installation](docs/DEPLOIEMENT.md).
+
+## Au quotidien
+
+```sh
+sudo dockbump check                  # ce qui a une mise à jour ; n'installe rien
+sudo dockbump now blog --yes         # installer maintenant (une pile, ou un service : blog/web)
+sudo dockbump revert blog/web        # revenir à la version d'avant la dernière mise à jour faite par dockbump
+sudo dockbump hold blog              # mettre en pause ; unhold pour reprendre
+sudo dockbump edit                   # changer tous les réglages dans un menu
+sudo dockbump list                   # ce qui est suivi, et tout ce qui a été détecté
+sudo dockbump validate               # refaire toutes les détections et dire ce qui ne va pas
+sudo dockbump update                 # mettre à jour dockbump lui-même (sommes vérifiées)
+```
+
+## Mises à jour de dockbump lui-même
+
+dockbump vous prévient une fois quand une nouvelle version de lui-même sort ; `sudo dockbump update` l'installe. Pour qu'il installe
+seul les corrections, écrivez ceci en haut de `config.toml` (ou passez par `sudo dockbump edit`) :
 
 ```toml
-maj_dockbump = "auto"      # default: "notify"; "manual": never look
+maj_dockbump = "auto"      # par défaut : "notify" ; "manual" : ne jamais regarder
 ```
 
-It then waits for the same delay as your images. Only versions that need nothing from you are installed this way (0.2.1 → 0.2.2);
-the others are announced. The downloaded program is checked and started once before it replaces the old one.
+Il attend alors le même délai que pour vos images. Seules les versions qui ne vous demandent rien s'installent ainsi (0.2.1 → 0.2.2) ;
+les autres sont annoncées. Le programme téléchargé est vérifié et essayé une fois avant de remplacer l'ancien.
 
-## Uninstall
+## Désinstallation
 
 ```sh
-sudo dockbump uninstall              # shows the list of what will be removed, then asks
+sudo dockbump uninstall              # montre la liste de ce qui sera supprimé, puis demande
 ```
 
-It stops the automatic run and the status page, then removes the program itself (the `dockbump` command is gone), its `systemd`
-units, settings, history and stored credentials. Your containers, images and compose files are not touched. Files that dockbump
-did not create are left in place and listed. Add `--keep-data` to keep settings and history for a later `init`.
+La commande arrête le passage automatique et la page de suivi, puis supprime le programme lui-même (la commande `dockbump`
+n'existe plus), ses unités `systemd`, les réglages, l'historique et les identifiants enregistrés. Vos conteneurs, vos images et
+vos fichiers compose ne sont pas touchés. Les fichiers que dockbump n'a pas créés sont laissés en place et cités. Ajoutez
+`--keep-data` pour garder réglages et historique en vue d'un prochain `init`.
 
-## Also included
+## Aussi inclus
 
-- **Status page** (optional): read-only, for your local network, without any privilege. It has no login: anyone on that network can see
-  your applications, their versions and their known vulnerabilities.
-- **Security watch**: GitHub advisories and release notes of the projects you run.
-- **Traefik plugins**: compared with their releases. Installed only if you write `plugins = "auto"`, and put back if Traefik no
-  longer works as before.
+- **Page de suivi** (facultative) : en lecture seule, pour votre réseau local, sans aucun droit. Elle n'a pas de mot de passe : toute
+  personne sur ce réseau voit vos applications, leurs versions et leurs failles connues.
+- **Veille de sécurité** : avis GitHub et notes de version des projets que vous utilisez.
+- **Plugins Traefik** : comparés à leurs dernières versions. Installés seulement si vous écrivez `plugins = "auto"`, et remis comme
+  avant si Traefik ne marche plus pareil.
 
-## Good to know
+## Bon à savoir
 
-- **Back up your data.** dockbump updates images, it does not back anything up. An application that migrated its database may refuse
-  to start on the previous image.
-- When an update fails, dockbump alerts you and **does not roll back by itself**: `revert` is one command, and the decision is yours.
-- Databases, images built on the host and images pinned by digest are never followed.
-- Podman and the separate `docker-compose` binary are not supported.
+- **Sauvegardez vos données.** dockbump met à jour des images, il ne sauvegarde rien. Une application qui a migré sa base peut
+  refuser de démarrer sur l'image précédente.
+- Quand une mise à jour échoue, dockbump vous alerte et **ne revient pas en arrière tout seul** : `revert` tient en une commande, et la
+  décision est à vous.
+- Les bases de données, les images construites sur l'hôte et les images épinglées par digest ne sont jamais suivies.
+- Podman et le binaire séparé `docker-compose` ne sont pas gérés.
 
-Every setting, the threat model and the known limits are in [`docs/REFERENCE.md`](docs/REFERENCE.md) (French).
+Tous les réglages, le modèle de menace et les limites connues sont dans [`docs/REFERENCE.md`](docs/REFERENCE.md).
 
-## Contributing
+## Contribuer
 
-Bug reports, ideas and pull requests are welcome, in English or in French: see [CONTRIBUTING.md](CONTRIBUTING.md). Report
-vulnerabilities [privately](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+Bugs, idées et pull requests sont les bienvenus, en français ou en anglais : voir [CONTRIBUTING.md](CONTRIBUTING.md). Les failles se
+signalent [en privé](SECURITY.md). Les changements sont dans [CHANGELOG.md](CHANGELOG.md).
 
-## License
+## Licence
 
-[MIT](LICENSE). dockbump is an independent project, not affiliated with, endorsed or sponsored by Docker, Inc. Docker is a trademark
-of Docker, Inc.
+[MIT](LICENSE). dockbump est un projet indépendant, ni affilié à Docker, Inc., ni approuvé ou financé par elle. Docker est une marque de
+Docker, Inc.

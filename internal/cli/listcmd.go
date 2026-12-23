@@ -291,7 +291,7 @@ func validate(env *Env, g globals, run dockerx.Runner, online bool, log func(str
 			}
 			if s.PluginsMode == "auto" {
 				if why := updater.TraefikAPIProblem(run, s); why != "" {
-					errorf("%s : plugins = \"auto\" sans API de Traefik lisible dans le conteneur (%s) : ajouter l'entrée locale 127.0.0.1:8080 (README, « Plugins Traefik »)", s.Name, why)
+					errorf("%s : plugins = \"auto\" sans API de Traefik lisible dans le conteneur (%s) : ajouter l'entrée locale 127.0.0.1:8080 (docs/DEPLOIEMENT.md, « Plugins Traefik »)", s.Name, why)
 				} else {
 					log(fmt.Sprintf("%s : plugins en auto, API de Traefik lisible", s.Name))
 				}

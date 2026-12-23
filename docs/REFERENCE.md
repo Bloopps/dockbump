@@ -100,7 +100,7 @@ l'ancien fichier reste en place. Les piles sont reconnues par leur dossier compo
 **Configuration absente ou invalide.** Un passage automatique qui ne peut pas la lire s'arrête (code 2) et envoie **une**
 notification par erreur, pas une par heure (l'erreur annoncée est retenue dans `config-error`, dossier d'état).
 
-La mise en service pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIEMENT.md`](DEPLOIEMENT.md).
+L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIEMENT.md`](DEPLOIEMENT.md).
 
 ## Ce qu'il fait
 
@@ -608,7 +608,7 @@ donnée dans l'alerte et sur la page) ; `unignore-issue` annule. Seuls les dép�
 
 ### Installation (`plugins = "auto"`)
 
-Prérequis : l'API de Traefik sur `127.0.0.1:8080` dans le conteneur (README, « Plugins Traefik »), et le **dossier** de la
+Prérequis : l'API de Traefik sur `127.0.0.1:8080` dans le conteneur ([guide](DEPLOIEMENT.md#plugins-traefik-en-auto)), et le **dossier** de la
 configuration statique monté dans le conteneur (un fichier monté seul est refusé : Traefik ne verrait pas le changement). Les plugins
 passés en arguments ne sont pas installés : il n'y a pas de fichier à modifier.
 
@@ -787,7 +787,7 @@ leurs versions et les failles connues. La page ne donne pas l'adresse des applic
 
 - **Projet jeune.** La mise à jour, l'échec et `revert` ont été essayés avec un vrai Docker (29.10, piles d'essai à un et deux fichiers
   compose), le reste des cas avec un faux `docker`. Commencez par `check`, puis par une pile sans importance
-  ([guide](DEPLOIEMENT.md#5-essayer-sur-une-pile-sans-importance)).
+  ([guide](DEPLOIEMENT.md#essayer-sur-une-pile-sans-importance)).
 - Pas de retour arrière automatique pour les images (`revert` le fait à la demande) : après un échec, le service reste dans l'état où il est (éventuellement arrêté ou en boucle)
   jusqu'à votre intervention. Surveillez les alertes « Échec ».
 - Le digest comparé est celui de l'index de l'étiquette ; si `check` annonce « nouvelle image » pour **tous** les services dès la

@@ -9,6 +9,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - `uninstall` prévient que le programme lui-même est supprimé et comment le réinstaller, cite le certificat de la page dans son aperçu, et sa
   question dit si les réglages sont gardés.
+- README en français par défaut (anglais dans `README.en.md`), installation expliquée en trois étapes, guide raccourci.
 
 ## 0.2.0 (23/12/2026)
 

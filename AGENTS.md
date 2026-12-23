@@ -20,7 +20,7 @@ exécuté sur l'hôte. Voir README.md (installation, usage), docs/REFERENCE.md (
 - Une fonctionnalité qui peut accélérer ou appliquer une mise à jour doit avoir un test qui échoue quand on la casse
   (test de mutation manuel : introduire le défaut, vérifier que la suite le détecte).
 - Aucun service en `auto` dans un exemple sans l'accord explicite du propriétaire.
-- La documentation et les messages sont en français ; README.md est en anglais, README.fr.md dit la même chose en français :
+- La documentation et les messages sont en français ; README.md est en français, README.en.md dit la même chose en anglais :
   toujours modifier les deux.
 - Jamais de donnée réelle d'un serveur dans le dépôt (domaine, adresse, nom d'application privée, version vulnérable en place) :
   exemples et jeux d'essai neutres.

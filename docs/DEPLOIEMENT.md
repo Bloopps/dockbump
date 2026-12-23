@@ -1,71 +1,100 @@
-# Mise en service, pas à pas
+# Guide d'installation
 
-Ce guide installe dockbump prudemment sur un serveur qui sert déjà : regarder d'abord, prévenir ensuite, installer seul en dernier.
-Pour l'essentiel en deux minutes, le [README](../README.fr.md) suffit. Pour le détail de chaque réglage : [REFERENCE.md](REFERENCE.md).
+L'installation elle-même tient en trois étapes. Tout ce qui vient après est facultatif.
+Le détail de chaque réglage est dans [REFERENCE.md](REFERENCE.md).
 
-## 1. Avant de commencer
+## Installer
 
-```sh
-docker --version ; docker compose version ; docker buildx version
-docker compose ls          # les piles que dockbump verra
-```
-
-- Vérifiez que vos données sont sauvegardées, et que vous savez les restaurer.
-- Une pile dont le fichier compose a été déplacé ou supprimé ne pourra pas être suivie : relancez-la depuis son dossier actuel.
-
-## 2. Regarder sans rien installer
-
-Téléchargez et vérifiez le binaire (voir le README), puis lancez-le avec des dossiers temporaires :
+**1. Télécharger** (sur une machine ARM, comme un Raspberry Pi, remplacez `amd64` par `arm64`)
 
 ```sh
-mkdir -p /tmp/essai/conf /tmp/essai/etat
-docker compose ls -q | sed 's/.*/[&]/' > /tmp/essai/conf/config.toml     # toutes les piles, en « prévenir »
-export CONFIGURATION_DIRECTORY=/tmp/essai/conf STATE_DIRECTORY=/tmp/essai/etat
-./dockbump-linux-amd64 --allow-untrusted-config validate
-./dockbump-linux-amd64 --allow-untrusted-config list
-rm -r /tmp/essai ; unset CONFIGURATION_DIRECTORY STATE_DIRECTORY
+curl -fsSLO https://github.com/Bloopps/dockbump/releases/latest/download/dockbump-linux-amd64
+chmod +x dockbump-linux-amd64
 ```
 
-`list` montre les services suivis, ceux écartés d'office et pourquoi (bases de données, Watchtower, proxys du socket Docker, images
-construites sur l'hôte ou épinglées par digest), et le dépôt GitHub trouvé pour chacun.
-
-## 3. Installer
+**2. Installer**
 
 ```sh
 sudo ./dockbump-linux-amd64 init
 ```
 
-`init` contrôle le serveur, installe, puis propose les piles dans une liste à cocher. Laissez-les en « prévenir » (`notify`) et, à la
-question du passage automatique, choisissez **observer seulement** (`check`) pour les premiers jours.
+`init` pose cinq questions. Les réponses conseillées pour commencer :
+
+| Question | Réponse |
+| --- | --- |
+| Continuer ? | `o` : il installe le programme et ses unités `systemd` |
+| Le délai avant une installation automatique | Entrée : 3 jours |
+| Les applications à suivre | Entrée : toutes, en « prévenir » |
+| Écrire ce fichier ? | `o` : il enregistre vos choix |
+| Ce que fait le passage automatique | Entrée : suivre vos choix |
+
+Il ne met rien à jour et ne touche à aucun conteneur.
+
+**3. Recevoir les alertes, et vérifier toutes les heures**
 
 ```sh
-sudo dockbump set-webhook      # l'adresse n'est ni affichée ni journalisée ; un message de test part
-sudo dockbump validate         # aucune ERREUR attendue
+sudo dockbump set-webhook                     # collez l'adresse (elle reste invisible) ; un message de test arrive
+sudo systemctl enable --now dockbump.timer
 ```
 
-**Image privée** (ghcr.io par exemple) : créez un jeton en lecture seule (`read:packages`), réservé à dockbump :
+Si vous avez Watchtower, arrêtez-le : `docker stop watchtower`. Le fichier téléchargé peut être supprimé.
+
+## Vérifier que tout va bien
 
 ```sh
-sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte> --password-stdin
+sudo dockbump check      # n'installe rien, n'envoie rien
+```
+
+- Les services sans nouveauté sont sous « À jour ». S'ils sont **tous** sous « Nouvelles versions », arrêtez-vous et
+  [ouvrez une issue](https://github.com/Bloopps/dockbump/issues).
+- Sous « À vérifier », chaque ligne donne la commande ou le réglage qui la corrige.
+
+## Images privées
+
+Seulement si `check` dit « privée sans identifiants lisibles ». Créez un jeton en lecture seule (`read:packages` pour ghcr.io), puis :
+
+```sh
+sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte>
 sudo chmod 600 /var/lib/dockbump/docker/config.json
 ```
 
-## 4. Premier passage
+## Laisser dockbump installer seul
+
+Par défaut, il prévient et c'est vous qui installez, avec `sudo dockbump now PILE --yes`. Pour une installation automatique après le délai :
 
 ```sh
-sudo dockbump check
+sudo dockbump edit       # choisissez l'application, puis le mode « auto »
 ```
 
-Rien n'est installé ni envoyé. À vérifier :
+- Vérifiez d'abord que vos données sont sauvegardées, et que vous savez les restaurer.
+- Commencez par les applications les moins importantes.
+- Laissez en « prévenir » ce qui vous couperait l'accès en cas de problème : proxy inverse, authentification.
 
-- les services sans nouveauté sont sous « À jour ». S'ils sont **tous** sous « Nouvelles versions », la comparaison ne correspond pas
-  à votre moteur Docker : arrêtez-vous et [ouvrez une issue](https://github.com/Bloopps/dockbump/issues) ;
-- sous « À vérifier », chaque ligne donne la commande ou le réglage qui la corrige ;
-- un dépôt « deviné » est à confirmer : écrivez `depot = "propriétaire/nom"` avec `sudo dockbump edit`.
+## Page de suivi
 
-## 5. Essayer sur une pile sans importance
+```sh
+sudo systemctl enable --now dockbump-page.service
+```
 
-Avant de confier vos vrais services à dockbump, voyez-le faire une mise à jour. Créez `/srv/essai/compose.yml` :
+Ouvrez `https://<adresse du serveur>:8095/` et acceptez une fois l'avertissement : la page a son propre certificat, dont l'empreinte se lit
+avec `sudo journalctl -u dockbump-page -n 20 --no-pager`. Elle n'a **pas de mot de passe** et montre vos versions et vos failles connues : ne la
+publiez jamais sur Internet.
+
+## Pour les prudents
+
+**Vérifier le fichier téléchargé**, avant de le lancer :
+
+```sh
+curl -fsSLO https://github.com/Bloopps/dockbump/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing                              # doit répondre OK (ou « Réussi »)
+gh attestation verify dockbump-linux-amd64 -R Bloopps/dockbump        # facultatif : construit par ce dépôt
+```
+
+**Voir ce que `init` ferait**, sans rien installer : `sudo ./dockbump-linux-amd64 --dry-run init --yes`.
+
+### Essayer sur une pile sans importance
+
+Créez `/srv/essai/compose.yml` :
 
 ```yaml
 name: essai
@@ -74,7 +103,7 @@ services:
     image: nginx:1.27-alpine
 ```
 
-Faites-la démarrer sur une version ancienne, puis suivez-la :
+Faites-la démarrer sur une version ancienne, puis laissez dockbump la mettre à jour :
 
 ```sh
 docker pull nginx:1.27.0-alpine && docker tag nginx:1.27.0-alpine nginx:1.27-alpine
@@ -87,29 +116,7 @@ sudo dockbump revert essai/web        # et retour
 
 Ensuite : `sudo dockbump delete essai`, `docker compose down`, et supprimez le dossier.
 
-## 6. Observer, puis laisser faire
-
-1. `sudo systemctl enable --now dockbump.timer` : un passage toutes les heures, qui observe seulement.
-2. Après un jour ou deux, regardez `journalctl -u dockbump --since "2 days ago"` : pas d'erreur répétée.
-3. **Si vous utilisez Watchtower, arrêtez-le maintenant** : `docker stop watchtower`. Gardez-le quelques jours avant de le supprimer.
-4. `sudo dockbump init --passage run` : le passage automatique suit vos choix. En `notify`, il prévient ; en `auto`, il installe.
-5. Passez en `auto` pile par pile avec `sudo dockbump edit`, en commençant par les moins importantes. Gardez en `notify` ce qui vous
-   couperait l'accès en cas de problème (proxy inverse, authentification).
-
-## 7. Page de suivi (facultative)
-
-`init` pose l'unité sans l'activer :
-
-```sh
-sudo systemctl enable --now dockbump-page.service
-sudo journalctl -u dockbump-page -n 20 --no-pager      # l'adresse à ouvrir, et l'empreinte du certificat
-```
-
-Ouvrez `https://<adresse du serveur>:8095/` et acceptez une fois l'avertissement : la page a son propre certificat. Elle n'a **pas de mot de
-passe** et montre vos versions et vos failles connues : ne la publiez jamais sur Internet. Après une mise à jour de dockbump :
-`sudo systemctl restart dockbump-page`.
-
-## 8. Plugins Traefik en `auto` (facultatif)
+## Plugins Traefik en `auto`
 
 Par défaut, dockbump prévient seulement. Pour qu'il installe, il doit lire l'API de Traefik depuis l'intérieur du conteneur. Ajoutez à la
 configuration statique, puis redémarrez Traefik (courte coupure de tous les sites) :
@@ -128,7 +135,7 @@ api:
 Écrivez ensuite `plugins = "auto"` dans la table de la pile (`sudo dockbump edit`), puis `sudo dockbump validate` : il refuse tant que l'API
 ne répond pas.
 
-## 9. Tout arrêter
+## Mettre en pause, désinstaller
 
 Pour une pause (rien n'est supprimé) :
 
@@ -147,7 +154,7 @@ sudo dockbump uninstall               # la même liste, puis une question avant 
 Avec `--keep-data`, les réglages et l'historique restent : un prochain `init` les reprend. Dans tous les cas vos services continuent de
 tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstallation--uninstall).
 
-## 10. Dépannage
+## Dépannage
 
 | Message | Cause probable | Que faire |
 | --- | --- | --- |
@@ -155,11 +162,11 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
 | « pile suivie introuvable » | pile arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete PILE` |
 | « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de la pile |
-| « image introuvable sur son registre » | image construite sur l'hôte, ou privée sans identifiants | identifiants (étape 3) ; sinon rien à surveiller |
+| « image introuvable sur son registre » | image construite sur l'hôte, ou privée sans identifiants | identifiants (« Images privées ») ; sinon rien à surveiller |
 | « digest distant introuvable » | limite de Docker Hub atteinte, ou `buildx` absent | attendre, ou installer `buildx` ou `regctl` |
 | « … partagent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[pile]` |
 | `verifier_url` « INATTENDU » | code attendu à corriger, ou le serveur n'atteint pas son propre nom | adapter `codes_attendus` ou l'adresse |
-| « plugins = "auto" sans API de Traefik lisible » | entrée locale ou `api.insecure` absente, Traefik pas redémarré | étape 8 ; sinon `plugins = "notify"` |
+| « plugins = "auto" sans API de Traefik lisible » | entrée locale ou `api.insecure` absente, Traefik pas redémarré | voir « Plugins Traefik en `auto` » ; sinon `plugins = "notify"` |
 | plugin « non installé : fichier monté seul » | la configuration de Traefik est montée comme fichier | monter son dossier |
 | la page ne démarre pas : « refus d'écouter » | pas d'adresse privée sur l'interface principale | la page n'écoute jamais sur une adresse publique : corriger le réseau |
 | la page refuse l'adresse (421) | nom de domaine ou autre adresse que celle annoncée | ouvrir l'adresse exacte du journal |
