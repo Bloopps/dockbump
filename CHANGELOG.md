@@ -5,6 +5,15 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 ## Non publié
 
+### Ajouté
+
+- La page de suivi montre les nouvelles versions de dockbump lui-même : disponible (avec la commande), installation prévue, échec, ou
+  mise à jour faite.
+
+### Corrigé
+
+- Page de suivi : point parasite entre les noms des applications à jour.
+
 ### Changé
 
 - `uninstall` prévient que le programme lui-même est supprimé et comment le réinstaller, cite le certificat de la page dans son aperçu, et sa

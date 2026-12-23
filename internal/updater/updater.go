@@ -176,6 +176,7 @@ type Updater struct {
 	// dockerConfig : voir Deps.DockerConfig.
 	dockerConfig string
 	tool         *Tool
+	toolError    string // pourquoi ce passage n'a pas pu installer la nouvelle version de l'outil ("" : pas d'échec)
 
 	alertsOn bool
 	// Alertes et « prêt » du rapport en cours : inscrits dans l'état seulement si l'envoi réussit.

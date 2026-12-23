@@ -89,7 +89,7 @@ summary.row:focus-visible { outline-offset: -3px; border-radius: 14px; }
 .ver b { color: var(--text); font-weight: 650; }
 .say { display: flex; flex-wrap: wrap; column-gap: 1.05em; overflow: hidden; font-size: .9375rem; line-height: 1.4; color: var(--muted); margin-top: 1px; }
 .say > span { position: relative; } .say > span + span::before { content: "·"; position: absolute; left: -.68em; font-weight: 400; color: var(--faint); }
-.say.names { display: block; }
+.say.names { display: block; } .say.names > span::before { content: none; }
 .c-red { color: var(--red); font-weight: 600; } .c-amber { color: var(--amber); font-weight: 600; } .c-green { color: var(--green); font-weight: 600; }
 .chev { width: 20px; height: 20px; color: var(--faint); transition: transform .16s; }
 [open] > summary > .chev, [aria-expanded="true"] .chev { transform: rotate(180deg); }

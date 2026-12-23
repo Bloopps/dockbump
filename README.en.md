@@ -98,7 +98,7 @@ sudo dockbump update                 # update dockbump itself (checksums verifie
 
 ## Updates of dockbump itself
 
-dockbump tells you once when a new version of itself is out; `sudo dockbump update` installs it. To let it install fixes alone, write
+dockbump tells you once when a new version of itself is out, and the status page shows it; `sudo dockbump update` installs it. To let it install fixes alone, write
 this at the top of `config.toml` (or use `sudo dockbump edit`):
 
 ```toml

@@ -81,6 +81,9 @@ func (u *Updater) pageSnapshot(cmd string, start int64, exit int, evals []*Eval)
 	}
 	u.lastEvals = evals
 	apps := c.apps(evals)
+	if a := c.tool(apps); a != nil {
+		apps = append(apps, a)
+	}
 	sort.SliceStable(apps, func(i, j int) bool { return lessApp(apps[i], apps[j]) })
 	for _, a := range apps {
 		if len(a.units) > 0 { // une application entièrement arrêtée est dans « Non suivis »

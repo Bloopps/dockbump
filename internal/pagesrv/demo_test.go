@@ -17,7 +17,7 @@ import (
 //
 // écrit un dossier par jeu contenant page/page.json, prêt pour `dockbump page`.
 
-var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret"}
+var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret", "outil"}
 
 func ep(now time.Time, d time.Duration) int64 { return now.Add(d).Unix() }
 
@@ -60,6 +60,13 @@ func demoAuto(now time.Time, name, from, to string, d time.Duration) (page.App, 
 			Rows: []page.Row{row("Étiquette", tag("latest"))}}}, page.Event{App: name, Name: name, At: t, Ver: ver(from, to)}
 }
 
+// demoTool : une nouvelle version de dockbump lui-même.
+func demoTool(now time.Time) page.App {
+	return page.App{Name: "dockbump", Kind: page.KindNew, Ver: ver("0.2.0", "0.2.1"), Sig: "new|dockbump,v0.2.1",
+		Say: say(f(txt("Disponible depuis "), at(page.PartSince, ep(now, -5*time.Hour)))), Sheet: &page.Sheet{
+			Acts: []page.Command{act("Installer", "sudo dockbump update")}, Rows: []page.Row{row("Notes", link("0.2.1", page.ReleaseURL("Bloopps/dockbump", "v0.2.1")))}}}
+}
+
 func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 	s := &page.Snapshot{Schema: page.Schema, Start: ep(now, -4*time.Minute), End: ep(now, -3*time.Minute), Cmd: "run",
 		Settings: []string{"Installation : automatique après 3 jours, 6 h pour un correctif grave", "Alertes : Discord"},
@@ -82,6 +89,10 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 	case "calme":
 		calm("blog", "cloud", "dns", "photos", "rss")
 		s.Verdict, s.Off = green("Tout est à jour"), nil
+	case "outil":
+		calm("blog", "cloud", "dns", "photos", "rss")
+		s.Apps, s.Off = append([]page.App{demoTool(now)}, s.Apps...), nil
+		s.Verdict = page.Verdict{Tone: page.ToneBlue, Icon: page.IconUp, Title: "Nouvelle version de dockbump", Count: 1}
 	case "charge":
 		for i, h := range []float64{0.5, 1.2, 1.4, 1.6, 2.2, 3.1, 3.3, 5.5, 5.6, 5.7, 5.8, 5.9, 6, 8, 11, 15, 21} {
 			soon(fmt.Sprintf("service-%02d", i+1), "1.0.0", "1.1.0", time.Duration(h*float64(time.Hour)))

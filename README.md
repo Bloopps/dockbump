@@ -96,8 +96,8 @@ sudo dockbump update                 # mettre à jour dockbump lui-même (sommes
 
 ## Mises à jour de dockbump lui-même
 
-dockbump vous prévient une fois quand une nouvelle version de lui-même sort ; `sudo dockbump update` l'installe. Pour qu'il installe
-seul les corrections, écrivez ceci en haut de `config.toml` (ou passez par `sudo dockbump edit`) :
+dockbump vous prévient une fois quand une nouvelle version de lui-même sort, et la page de suivi l'affiche ; `sudo dockbump update`
+l'installe. Pour qu'il installe seul les corrections, écrivez ceci en haut de `config.toml` (ou passez par `sudo dockbump edit`) :
 
 ```toml
 maj_dockbump = "auto"      # par défaut : "notify" ; "manual" : ne jamais regarder

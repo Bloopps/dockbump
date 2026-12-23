@@ -167,6 +167,13 @@ type ToolRelease struct {
 	Tag     string `json:"tag"`
 }
 
+// ToolDone est la dernière installation de l'outil par lui-même : la page la dit pendant 24 h.
+type ToolDone struct {
+	At   int64  `json:"at"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // State est l'état complet. Les champs sont dans l'ordre alphabétique de leurs clés JSON.
 type State struct {
 	Advisories map[string]*Feed[textutil.Advisory] `json:"advisories"`
@@ -199,6 +206,8 @@ type State struct {
 	Stacks map[string]*Stack `json:"stacks,omitempty"`
 	// Tool : dernière version publiée de l'outil lui-même (omis quand elle n'a pas été lue).
 	Tool *ToolRelease `json:"tool,omitempty"`
+	// ToolDone : dernière installation de l'outil par lui-même (omis s'il n'y en a pas eu).
+	ToolDone *ToolDone `json:"tool_done,omitempty"`
 	// Versions : image@empreinte -> version retrouvée (omis quand vide : un état sans ce cache reste identique).
 	Versions map[string]*Version `json:"versions,omitempty"`
 
@@ -322,7 +331,7 @@ func Load(path string) (*State, error) {
 	for _, f := range []struct {
 		key string
 		dst any
-	}{{"images", &s.Images}, {"issues", &s.Issues}, {"holds", &s.Holds}, {"errors", &s.Errors}, {"advisories", &s.Advisories}, {"global_advisories", &s.GlobalAdvisories}, {"alerts", &s.Alerts}, {"releases", &s.Releases}, {"versions", &s.Versions}, {"repos", &s.Repos}, {"stacks", &s.Stacks}, {"journal", &s.Journal}, {"ignored_issues", &s.IgnoredIssues}, {"plugin_failed", &s.PluginFailed}, {"plugin_journal", &s.PluginJournal}, {"seen_images", &s.Seen}, {"tool", &s.Tool}} {
+	}{{"images", &s.Images}, {"issues", &s.Issues}, {"holds", &s.Holds}, {"errors", &s.Errors}, {"advisories", &s.Advisories}, {"global_advisories", &s.GlobalAdvisories}, {"alerts", &s.Alerts}, {"releases", &s.Releases}, {"versions", &s.Versions}, {"repos", &s.Repos}, {"stacks", &s.Stacks}, {"journal", &s.Journal}, {"ignored_issues", &s.IgnoredIssues}, {"plugin_failed", &s.PluginFailed}, {"plugin_journal", &s.PluginJournal}, {"seen_images", &s.Seen}, {"tool", &s.Tool}, {"tool_done", &s.ToolDone}} {
 		raw, ok := top[f.key]
 		if !ok {
 			continue

@@ -31,6 +31,7 @@ type Tool struct {
 // toolUpdate annonce ou installe une nouvelle version de l'outil. Renvoie faux si une installation a été refusée ou a échoué.
 func (u *Updater) toolUpdate(apply bool) bool {
 	t := u.tool
+	u.toolError = ""
 	if t == nil || t.Mode == "manual" {
 		return true
 	}
@@ -49,7 +50,7 @@ func (u *Updater) toolUpdate(apply bool) bool {
 		return true
 	}
 	switch {
-	case t.Mode != "auto" || t.Install == nil || (!apply && u.passage == "check"): // minuteur en observation : rien ne s'installera seul
+	case !t.installs() || (!apply && u.passage == "check"): // minuteur en observation : rien ne s'installera seul
 		return announce("")
 	case !selfupdate.SameLine(rel.Tag, t.Current):
 		return announce(" (à installer à la main : lisez d'abord ses notes)")
@@ -80,11 +81,13 @@ func (u *Updater) toolUpdate(apply bool) bool {
 		return true
 	case err != nil:
 		text := textutil.CleanText(err.Error(), 300)
+		u.toolError = text
 		u.done(MarkFail, "dockbump", move+" : non installée, l'ancienne version reste en place ("+text+")", nil)
 		u.alert(false, []string{"dockbump-echec:" + rel.Tag + ":" + text}, "dockbump "+move+" : non installée",
 			"L'ancienne version reste en place.\n"+text+"\n"+link, "error", "dockbump", "echec")
 		return false
 	}
+	u.state.ToolDone = &state.ToolDone{At: u.now(), From: t.Current, To: rel.Tag}
 	u.report.Add("maj", "dockbump : "+move, link, "ok")
 	u.done(MarkOK, "dockbump", move, []string{link})
 	return true

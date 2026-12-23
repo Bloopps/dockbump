@@ -22,6 +22,7 @@ type pageApp struct {
 	units   []*unit // services (réunis quand ils disent la même chose), puis plugins
 	stopped int     // services arrêtés
 	out     page.App
+	tool    bool // dockbump lui-même (aucun service)
 	todo    bool // une action attend le propriétaire
 }
 

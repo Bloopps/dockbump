@@ -264,6 +264,9 @@ En `auto`, une version est installée seulement si :
 - l'heure est dans la `fenetre` de la racine ;
 - le passage est lancé par le programme installé (`/usr/local/sbin/dockbump`), en `run` et non en `check`.
 
+La page de suivi montre la nouvelle version sur une ligne « dockbump », avec la commande et le lien des notes : disponible, prévue (et
+placée dans « Installations prévues »), ou refusée. Une installation automatique y est dite pendant 24 h.
+
 Les contrôles sont ceux de `update`. Une panne de réseau est réessayée sans message. Un refus (somme différente, programme qui ne démarre
 pas…) est annoncé une fois, et l'ancienne version reste en place. La page de suivi est relancée si elle tourne. Il n'y a pas de retour
 automatique : pour revenir, passez en `notify`, puis posez le binaire d'une ancienne release avec `sudo install -m 755`.
@@ -675,6 +678,8 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 - **Commandes** : elles n'apparaissent que quand l'outil les accepterait. `now` nomme la pile, le groupe ou les services, sans
   jamais entraîner une image déjà tentée sans succès ailleurs dans la pile ; un groupe est toujours nommé en entier.
 - **Mise à jour faite** : dite pendant 24 h sur la ligne (« 8 failles corrigées » si elle en corrigeait), puis dans l'historique.
+- **dockbump lui-même** : une ligne comme celle d'une application, seulement s'il y a une nouvelle version, un échec, ou une mise à
+  jour automatique de moins de 24 h. Rien avec `maj_dockbump = "manual"`. Si GitHub ne répond pas, la version déjà vue reste affichée.
 - **Plugins Traefik** : un plugin bloqué donne chaque raison, et chaque issue avec la commande pour l'ignorer ; un échec reste 24 h ;
   une issue trouvée par la surveillance est un problème, avec la commande pour revenir.
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités

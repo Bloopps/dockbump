@@ -45,7 +45,7 @@ func verdict(apps []*pageApp) page.Verdict {
 	number := len(fail) + len(todo) + len(watched)
 	appsWord := func(n int) string { return some(n, "application", "applications") }
 	switch {
-	case len(apps) == 0 || !slices.ContainsFunc(apps, func(a *pageApp) bool { return len(a.units) > 0 }):
+	case len(apps) == 0 || !slices.ContainsFunc(apps, func(a *pageApp) bool { return len(a.svcs) > 0 }):
 		return page.Verdict{Tone: page.ToneAmber, Icon: page.IconWarn, Title: "Aucune application suivie"}
 	case len(fail) > 0:
 		v := page.Verdict{Tone: page.ToneRed, Icon: page.IconFail, Title: failedTitle(apps), Count: number}
@@ -55,6 +55,9 @@ func verdict(apps []*pageApp) page.Verdict {
 		return v
 	case len(todo) > 0:
 		v := page.Verdict{Tone: page.ToneBlue, Icon: page.IconUp, Title: appsWord(len(todo)) + " à mettre à jour", Count: number}
+		if len(todo) == 1 && todo[0].tool {
+			v.Title = "Nouvelle version de dockbump"
+		}
 		if len(secTodo) > 0 {
 			v.Tone, v.Icon = page.ToneSec, page.IconShield
 			if slices.ContainsFunc(secTodo, has(func(n *unit) bool { return secFix(n) && graveCount(n.flaws) > 0 })) {
@@ -159,7 +162,7 @@ func plan(apps []*pageApp) []page.Event {
 		for _, n := range a.units {
 			in := n.image
 			name := a.name
-			if n.plug != nil {
+			if n.plug != nil || a.tool {
 				in, name = n.inst, n.name
 			} else if imgs > 1 {
 				name = n.name
