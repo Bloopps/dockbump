@@ -3,7 +3,7 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les numéros suivent le
 [versionnage sémantique](https://semver.org/lang/fr/). Avant la version 1.0, une version mineure peut changer la configuration.
 
-## Non publié
+## 0.2.1 (23/12/2026)
 
 ### Ajouté
 
