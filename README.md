@@ -109,9 +109,9 @@ the others are announced. The downloaded program is checked and started once bef
 sudo dockbump uninstall              # shows the list of what will be removed, then asks
 ```
 
-It stops the automatic run and the status page, then removes the program, its `systemd` units, settings, history and stored
-credentials. Your containers, images and compose files are not touched. Files that dockbump did not create are left in place and
-listed. Add `--keep-data` to keep settings and history for a later `init`.
+It stops the automatic run and the status page, then removes the program itself (the `dockbump` command is gone), its `systemd`
+units, settings, history and stored credentials. Your containers, images and compose files are not touched. Files that dockbump
+did not create are left in place and listed. Add `--keep-data` to keep settings and history for a later `init`.
 
 ## Also included
 

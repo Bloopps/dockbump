@@ -107,10 +107,10 @@ les autres sont annoncées. Le programme téléchargé est vérifié et essayé 
 sudo dockbump uninstall              # montre la liste de ce qui sera supprimé, puis demande
 ```
 
-La commande arrête le passage automatique et la page de suivi, puis supprime le programme, ses unités `systemd`, les réglages,
-l'historique et les identifiants enregistrés. Vos conteneurs, vos images et vos fichiers compose ne sont pas touchés. Les fichiers
-que dockbump n'a pas créés sont laissés en place et cités. Ajoutez `--keep-data` pour garder réglages et historique en vue d'un
-prochain `init`.
+La commande arrête le passage automatique et la page de suivi, puis supprime le programme lui-même (la commande `dockbump`
+n'existe plus), ses unités `systemd`, les réglages, l'historique et les identifiants enregistrés. Vos conteneurs, vos images et
+vos fichiers compose ne sont pas touchés. Les fichiers que dockbump n'a pas créés sont laissés en place et cités. Ajoutez
+`--keep-data` pour garder réglages et historique en vue d'un prochain `init`.
 
 ## Aussi inclus
 

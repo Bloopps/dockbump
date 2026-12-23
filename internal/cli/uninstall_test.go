@@ -123,6 +123,31 @@ func TestUninstallAsksAndSimulates(t *testing.T) {
 	}
 }
 
+// Avant la question, on sait que la commande elle-même va disparaître, si les réglages restent, et ce que systemd effacera.
+func TestUninstallWarnsThatTheProgramGoesToo(t *testing.T) {
+	const gone = "la commande « dockbump » n'existera plus"
+	r := uninstallRig(t)
+	cert := filepath.Join(r.env.CacheDir, "dockbump-page")
+	write(t, filepath.Join(cert, "certificat.pem"))
+	for _, c := range []struct {
+		args     []string
+		question string
+	}{{[]string{"uninstall"}, "ses réglages et son historique ? C'est définitif."}, {[]string{"uninstall", "--keep-data"}, "Les réglages et l'historique sont gardés."}} {
+		r.fresh()
+		r.env.Stdin = strings.NewReader("n\n")
+		r.run(c.args...)
+		for _, s := range []string{"le programme dockbump lui-même", gone, cert, c.question} {
+			r.must(s)
+		}
+		if out := r.out.String(); strings.Index(out, gone) > strings.Index(out, c.question) {
+			t.Error("l'avertissement doit venir avant la question")
+		}
+	}
+	r.fresh()
+	r.run("uninstall", "--yes")
+	r.must("pour le réinstaller : https://github.com/Bloopps/dockbump#installation")
+}
+
 func TestUninstallKeepData(t *testing.T) {
 	r := uninstallRig(t)
 	data := func() (out []string) {

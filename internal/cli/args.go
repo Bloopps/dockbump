@@ -251,7 +251,7 @@ Commandes :
   delete PILE...      ne suit plus ces piles (fichier et état) ; ne touche à aucun conteneur ni image
   update [--check]    se met à jour depuis la dernière release GitHub (SHA256SUMS vérifié, remplacement atomique)
   migrate [--yes]     met à jour les unités systemd installées (aperçu, confirmation, sauvegarde)
-  uninstall           retire tout ce que l'outil a installé, après un aperçu ; ne touche à aucun conteneur ni image
+  uninstall           retire tout ce que l'outil a installé, programme compris, après un aperçu ; aucun conteneur ni image touché
                       (--keep-data : garde les réglages et l'historique ; --yes : sans question)
   page [--port N]     sert la page de suivi des mises à jour sur le réseau local (lecture seule ; port 8095 par défaut)
   version             affiche la version

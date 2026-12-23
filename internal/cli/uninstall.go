@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Bloopps/dockbump/internal/dockerx"
 	"github.com/Bloopps/dockbump/internal/page"
 	"github.com/Bloopps/dockbump/internal/paths"
+	"github.com/Bloopps/dockbump/internal/selfupdate"
 )
 
 // `uninstall` retire tout ce que l'outil a posé : minuteur, page, unités systemd, binaire, réglages, état. Il ne supprime que
@@ -37,6 +39,7 @@ type removal struct {
 
 type uninstallPlan struct {
 	units  []string // unités présentes, à arrêter et désactiver
+	cache  []string // dossier du certificat de la page : effacé par systemd (stopUnits), cité dans l'aperçu
 	groups []removal
 	binary []string
 	kept   []string // laissé en place, avec la raison
@@ -112,6 +115,9 @@ func planUninstall(env *Env, p paths.Paths, keepData bool) (uninstallPlan, error
 		}
 	}
 	pl.add(units)
+	if dir := filepath.Join(env.CacheDir, "dockbump-page"); slices.Contains(pl.units, pageUnit) && present(dir) {
+		pl.cache = []string{dir}
+	}
 	for _, d := range []struct {
 		what, dir   string
 		files, dirs []string
@@ -162,10 +168,13 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 		}
 	}
 	if len(pl.binary) > 0 {
-		section("programme", pl.binary, nil)
+		section("le programme dockbump lui-même", pl.binary, nil)
 	}
 	for _, g := range pl.groups {
 		section(g.what, g.paths, g.dirs)
+	}
+	if len(pl.cache) > 0 {
+		section("certificat de la page de suivi", pl.cache, nil)
 	}
 	log(pal.end(""))
 	if len(pl.kept) > 0 {
@@ -176,6 +185,9 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 		log(pal.end(""))
 	}
 	log("Vos conteneurs, vos images et vos fichiers compose ne sont pas touchés.")
+	if len(pl.binary) > 0 {
+		log(pal.warn("⚠") + " Le programme est supprimé aussi : la commande « dockbump » n'existera plus. Pour la retrouver, il faudra réinstaller.")
+	}
 }
 
 // stopUnits arrête et désactive ce qui tourne, puis fait effacer par systemd ce qu'il garde pour ces unités : le certificat de la
@@ -230,7 +242,11 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 		log("[simulation] rien n'est supprimé")
 		return 0, nil
 	}
-	if !sub.flags["--yes"] && !newPrompter(env).yes("Tout supprimer ? C'est définitif.") {
+	question := "Supprimer dockbump, ses réglages et son historique ? C'est définitif."
+	if keepData {
+		question = "Supprimer dockbump ? Les réglages et l'historique sont gardés."
+	}
+	if !sub.flags["--yes"] && !newPrompter(env).yes(question) {
 		log("rien n'est supprimé")
 		return 0, nil
 	}
@@ -284,7 +300,7 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 		return 1, nil
 	}
 	if len(pl.binary) > 0 {
-		log("✓ programme")
+		log("✓ le programme dockbump lui-même")
 	}
 	if env.Binary != "" && env.Binary != env.InstallBin && present(env.Binary) {
 		log("le fichier que vous venez de lancer reste à supprimer : " + env.Binary)
@@ -294,5 +310,6 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 		done += " (laissé en place : " + strings.Join(pl.kept, ", ") + ")"
 	}
 	log(done)
+	log("pour le réinstaller : https://github.com/" + selfupdate.Repo + "#installation")
 	return 0, nil
 }

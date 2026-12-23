@@ -85,6 +85,8 @@ type Env struct {
 	// Euid, UnitDir, Binary, Getenv, Dial : ce que les contrôles d'installation lisent (remplacés dans les tests).
 	Euid    func() int
 	UnitDir string
+	// CacheDir : là où systemd range le certificat de la page (défaut : /var/cache).
+	CacheDir string
 	// Binary est l'exécutable en cours ; InstallBin l'endroit où `init` le pose (celui que lance l'unité systemd).
 	Binary     string
 	InstallBin string
@@ -213,6 +215,9 @@ func (e *Env) fill() {
 	}
 	if e.UnitDir == "" {
 		e.UnitDir = "/etc/systemd/system"
+	}
+	if e.CacheDir == "" {
+		e.CacheDir = "/var/cache"
 	}
 	if e.InstallBin == "" {
 		e.InstallBin = "/usr/local/sbin/dockbump"

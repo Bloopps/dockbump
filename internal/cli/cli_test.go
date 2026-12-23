@@ -119,11 +119,12 @@ func newRig(t *testing.T, cfgText string) *rig {
 			}
 			return out, nil
 		},
-		Traefik: func(_ dockerx.Runner, id string) stacks.TraefikInfo { return r.traefik[id] },
-		UnitDir: filepath.Join(dir, "systemd"),
-		Euid:    func() int { return 0 },
-		Dial:    func(string) error { return nil },
-		Now:     func() time.Time { return time.Date(2026, 10, 19, 15, 4, 5, 0, time.Local) },
+		Traefik:  func(_ dockerx.Runner, id string) stacks.TraefikInfo { return r.traefik[id] },
+		UnitDir:  filepath.Join(dir, "systemd"),
+		CacheDir: filepath.Join(dir, "cache"),
+		Euid:     func() int { return 0 },
+		Dial:     func(string) error { return nil },
+		Now:      func() time.Time { return time.Date(2026, 10, 19, 15, 4, 5, 0, time.Local) },
 		GHGet: func(string, string, string) (int, any, string) {
 			r.t.Fatal("aucun appel GitHub attendu")
 			return 0, nil, ""
