@@ -7,9 +7,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 ### Changé
 
-- `init` : une seule question pour le passage automatique (avant : ce qu'il fait, puis faut-il l'activer), résumé des choix plus court. Pour
-  observer seulement, sans message : `sudo dockbump init --passage check`.
-
+- `init` refait : quatre questions numérotées, en mots simples, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
+  seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
+  vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+- `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.
 - Dans le terminal, le cyan et le violet laissent la place au bleu de Docker.
 - `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 

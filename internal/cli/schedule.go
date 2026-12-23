@@ -127,8 +127,8 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 	case mode == passRun || !yes:
 		return 0, nil
 	default: // unité déjà là, en observation : on ne la change pas sans le demander
-		log(" " + pal.warn("⚠") + " passage automatique : " + passText(mode, auto) + ". Pour qu'il suive vos choix :")
-		log("     " + pal.strong(runModeCmd))
+		pal.para(pal.warn("⚠")+" ", "passage automatique : "+passText(mode, auto)+". Pour qu'il suive vos choix :", nil, log)
+		log(pal.bar("  " + pal.strong(runModeCmd)))
 		return 0, nil
 	}
 	if err := setSchedule(env, run, wanted); err != nil {
@@ -137,9 +137,7 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 	if quiet {
 		return 0, nil
 	}
-	for i, l := range pal.wrapped("passage automatique : "+passText(wanted, auto), 0) {
-		log(" " + map[bool]string{true: pal.ok("✓"), false: " "}[i == 0] + " " + l)
-	}
+	pal.para(pal.ok("✓")+" ", "passage automatique : "+passText(wanted, auto), nil, log)
 	return 0, nil
 }
 
@@ -206,4 +204,9 @@ func withHint(env *Env, g globals, before []byte, path string, log func(string))
 		}
 		return code, err
 	}
+}
+
+// timerOn dit si le minuteur tourne, et tournera encore après un redémarrage.
+func timerOn(run dockerx.Runner) bool {
+	return timerActive(run) && run.Run([]string{"systemctl", "is-enabled", timerUnit}, false, 30*time.Second).RC == 0
 }

@@ -64,8 +64,8 @@ type Env struct {
 	// PickStacks fait choisir les piles dans une liste à cocher (défaut : au terminal si l'entrée et la sortie en sont
 	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte.
 	PickStacks func(p palette, l *pickList) error
-	// PickDelay fait choisir le délai commun avant la liste (défaut : au terminal, comme PickStacks ; nil : 3 jours).
-	PickDelay func(p palette, def string) (string, error)
+	// Choose pose une question à réponse unique (défaut : au terminal, comme PickStacks ; nil : par numéro).
+	Choose func(p palette, c *choice) error
 	// EditMenu fait vivre le menu de `edit` jusqu'à l'enregistrement (nil) ou l'abandon (errQuit). Défaut : au terminal,
 	// comme PickStacks ; nil hors terminal : edit ouvre le fichier dans l'éditeur.
 	EditMenu func(p palette, m *menu) error
@@ -157,15 +157,11 @@ func (e *Env) fill() {
 				_, _ = e.reader().Discard(e.reader().Buffered())
 				return runChecklist(in, out, p, l)
 			}
-			if e.PickDelay == nil {
-				e.PickDelay = func(p palette, def string) (string, error) {
+			if e.Choose == nil {
+				e.Choose = func(p palette, c *choice) error {
 					flushInput(in)
 					_, _ = e.reader().Discard(e.reader().Buffered())
-					d := newDelayPick(def)
-					if err := runDelayPick(in, out, p, d); err != nil {
-						return "", err
-					}
-					return d.value(), nil
+					return runScreen(in, out, func(w int) []string { return c.lines(p, w) }, c.key)
 				}
 			}
 		}
@@ -488,8 +484,12 @@ func saveWebhook(env *Env, p paths.Paths, dry bool, read func() (string, error),
 	if err != nil || dry {
 		return format, false, err
 	}
-	n := notify.New(p.Webhook, format, fail, false)
-	return format, n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info"), nil
+	return format, sendTest(notify.New(p.Webhook, format, fail, false)), nil
+}
+
+// sendTest envoie le message de test ; vrai s'il est parti.
+func sendTest(n *notify.Notifier) bool {
+	return n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info")
 }
 
 // setWebhook enregistre l'URL de notification (saisie masquée au clavier, ou première ligne de l'entrée standard),

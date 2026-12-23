@@ -186,7 +186,7 @@ func TestInitAfterUninstallKeepData(t *testing.T) {
 		t.Fatalf("code %d : %s%s", code, r.out, r.errOut)
 	}
 	r.must("vos réglages sont repris de " + r.cfg)
-	r.must("Reste à faire")
+	r.must("dockbump est en place")
 	r.must(timerOnCmd)
 	r.mustNot("rien n'est changé")
 	if mode, _ := schedule(r.env); mode != passRun {

@@ -49,8 +49,9 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` asks you a few questions: which applications to follow, where to send the alerts, and whether you want the status page. It updates
-nothing. A question can wait: run `sudo dockbump init` again later.
+`init` asks you four questions: which applications to follow, what to do with a new version, where to alert you, and whether you want the
+status page. It shows a summary before installing, and updates nothing. The alerts and the page can wait: run `sudo dockbump init` again
+later.
 
 > [!IMPORTANT]
 > If another tool already updates your containers, stop it: two tools must not manage the same applications.

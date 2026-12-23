@@ -55,30 +55,18 @@ func TestModeOf(t *testing.T) {
 	}
 }
 
-// Une seule question : la réponse fait suivre les choix à l'unité et démarre le minuteur ; sans réponse, une unité déjà là
-// reste en observation.
-func TestInitAsksOnceForTheAutomaticPass(t *testing.T) {
-	for answer, want := range map[string]string{"": passRun, "o": passRun, "n": passCheck, "3\no": passRun} {
+// L'accord final fait suivre les choix à l'unité et démarre le minuteur ; sans lui, une unité déjà là reste en observation.
+func TestInitSetsTheAutomaticPass(t *testing.T) {
+	for answer, want := range map[string]string{"": passRun, "o": passRun, "n": passCheck} {
 		r := newInitRig(t)
-		r.env.Stdin = lines("tout", "", "o", "", answer)
-		if code := r.run("init"); code != 0 {
-			t.Fatalf("code %d\n%s", code, r.out)
-		}
-		r.must("◆ Passage automatique\n │\n │  Toutes les heures, dockbump cherche les nouvelles versions et vous prévient. Il n'installe rien.\n")
+		r.env.Stdin = lines("", "", "", "", answer)
+		r.run("init")
+		r.must("Vérification         toutes les heures\n")
 		r.wantPass(want, "réponse "+answer)
-		r.mustNot(runModeCmd) // dit une seule fois, par la question
+		r.mustNot(runModeCmd)
 		if on := slices.Contains(r.docker.mutated, enableTimer); on != (want == passRun) {
 			t.Fatalf("réponse %q : minuteur activé = %v", answer, on)
 		}
-	}
-	fresh := newBareRig(t) // unité que init vient d'écrire : elle suit les choix, mais rien ne tourne sans « oui »
-	fresh.env.Stdin = lines("o", "tout", "auto", "o", "", "n")
-	fresh.run("init")
-	fresh.wantPass(passRun, "installation neuve")
-	fresh.mustNot("✓ passage automatique")
-	fresh.must("et installe celles des piles en auto après leur délai")
-	if slices.Contains(fresh.docker.mutated, enableTimer) {
-		t.Fatal("refusé : le minuteur reste arrêté")
 	}
 	seen := newInitRig(t) // il tourne déjà en observation
 	installEverything(seen)
@@ -86,14 +74,20 @@ func TestInitAsksOnceForTheAutomaticPass(t *testing.T) {
 	os.Remove(filepath.Join(seen.cfgDir, "webhook"))
 	seen.env.Stdin = lines("", "o")
 	seen.run("init")
-	seen.must("◆ Alertes")
-	seen.must("Il tourne déjà, mais observe seulement")
+	seen.must("◆ 1/2  Où vous prévenir ?")
+	seen.must("◆ 2/2  Suivre vos choix ?")
+	seen.must("observe seulement")
 	seen.wantPass(passRun, "suivre les choix")
+	late := newInitRig(t) // relancé : le minuteur laissé pour plus tard est proposé, et peut attendre encore
+	late.writeCfg("[edge]\nmode = \"auto\"\n")
+	late.env.Stdin = lines("", "n", "")
+	late.run("init")
+	late.must("installe celles des")
+	late.wantPass(passCheck, "refusé")
+	if slices.Contains(late.docker.mutated, enableTimer) {
+		t.Fatal("refusé : le minuteur reste arrêté")
+	}
 	r := newInitRig(t)
-	r.env.Stdin = lines("tout", "", "o") // plus de réponse
-	r.run("init")
-	r.wantPass(passCheck, "sans réponse")
-	r = newInitRig(t)
 	r.run("init", "--yes")
 	r.wantPass(passCheck, "--yes sur une unité déjà là")
 	r.must(runModeCmd)
@@ -129,6 +123,9 @@ func TestInitPassageOnAnInstalledTool(t *testing.T) {
 	r.wantPass(passCheck, "check")
 	r.env.Stdin = lines("", "o")
 	r.run("init")
+	r.wantPass(passCheck, "arrêté à la question suivante : aucune réponse n'est appliquée")
+	r.env.Stdin = lines("", "o", "")
+	r.run("init")
 	r.wantPass(passRun, "question posée quand l'outil observe seulement")
 }
 
@@ -137,22 +134,21 @@ func TestScheduleOverrideIsReadAndNeverChanged(t *testing.T) {
 	r := newInitRig(t)
 	r.dropIn("[Service]\nExecStart=\nExecStart=/usr/local/sbin/dockbump run\n")
 	r.wantPass(passRun, "surcharge")
-	r.env.Stdin = lines("tout", "", "o", "")
+	r.env.Stdin = lines("", "", "", "", "")
 	r.run("init")
-	if strings.Contains(r.unit(), " run\n") {
+	if strings.Contains(r.unit(), " run\n") || !slices.Contains(r.docker.mutated, enableTimer) {
 		t.Fatal("l'unité ne change pas : la surcharge décide")
 	}
-	r.must("(il prévient, n'installe rien : aucune application n'est en auto)")
 	before := r.unit()
 	if code := r.run("init", "--passage", "check"); code != 1 || r.unit() != before {
 		t.Fatalf("code %d", code)
 	}
 	r.must("refusé : une surcharge systemd")
 	r.wantPass(passRun, "toujours la surcharge")
-	r = newInitRig(t) // surcharge en observation : un « oui » démarre le minuteur, sans toucher à l'unité ni promettre de message
+	r = newInitRig(t) // surcharge en observation : l'accord démarre le minuteur, sans toucher à l'unité ni promettre de message
 	r.dropIn("[Service]\nExecStart=\nExecStart=/usr/local/sbin/dockbump check\n")
 	before = r.unit()
-	r.env.Stdin = lines("tout", "", "o", "o")
+	r.env.Stdin = lines("", "", "", "")
 	r.run("init")
 	r.must("sans message ni installation")
 	if r.unit() != before || !slices.Contains(r.docker.mutated, enableTimer) {

@@ -41,11 +41,19 @@ type Notifier struct {
 	DryRun  bool
 	Log     func(string)
 	Post    PostFunc
+	address string // adresse pas encore enregistrée (NewFor) ; vide : celle de URLFile
 }
 
 // New crée un Notifier qui envoie réellement en HTTP (délai de 10 s).
 func New(urlFile, format string, log func(string), dryRun bool) *Notifier {
 	return &Notifier{URLFile: urlFile, Format: format, DryRun: dryRun, Log: log, Post: httpPost}
+}
+
+// NewFor : comme New, pour une adresse validée mais pas encore enregistrée.
+func NewFor(address, format string, log func(string)) *Notifier {
+	n := New("", format, log, false)
+	n.address = address
+	return n
 }
 
 // HTTPStatusError est l'erreur d'un POST refusé par le serveur (équivalent de HTTPError en Python).
@@ -96,6 +104,9 @@ func ErrorKind(err error) string {
 
 // URL lit l'URL du webhook dans son fichier ; vide si le fichier est absent ou illisible.
 func (n *Notifier) URL() string {
+	if n.address != "" {
+		return n.address
+	}
 	if n.URLFile == "" {
 		return ""
 	}

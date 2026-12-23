@@ -18,6 +18,7 @@ import (
 // règle : un contrôle en échec que l'installation corrige n'est pas affiché comme un problème). path : le dossier créé.
 type installStep struct {
 	what, kind, path string
+	replaces         bool // une unité plus ancienne, gardée en copie
 	do               func() error
 }
 
@@ -77,7 +78,7 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 			if errB == nil {
 				what += " (remplace la version en place)"
 			}
-			steps = append(steps, installStep{what: what, kind: "bin", do: func() error { return copyExecutable(self, target) }})
+			steps = append(steps, installStep{what: what, kind: "bin", path: target, do: func() error { return copyExecutable(self, target) }})
 		}
 	}
 	for _, u := range providedUnits() {
@@ -91,7 +92,7 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 		if u.name == pageUnit {
 			what += " (page de suivi, facultative ; jamais activée sans votre accord)"
 		}
-		steps = append(steps, installStep{what: what, kind: "unit", do: func() error {
+		steps = append(steps, installStep{what: what, kind: "unit", path: path, do: func() error {
 			if err := os.MkdirAll(env.UnitDir, 0o755); err != nil {
 				return err
 			}
@@ -103,7 +104,7 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 		c := c
 		reload = true
 		steps = append(steps, installStep{what: "mettre à jour l'unité systemd " + c.name + " (ancienne version, sauvegardée)",
-			kind: "unit", do: func() error {
+			kind: "unit", path: filepath.Join(env.UnitDir, c.name), replaces: true, do: func() error {
 				_, err := replaceUnit(env, c)
 				return err
 			}})

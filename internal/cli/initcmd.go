@@ -81,17 +81,10 @@ func firstClause(s string) string {
 	return s
 }
 
-// initCmd vérifie l'installation, installe ce qui manque, puis propose les piles détectées : on choisit lesquelles
-// suivre et en quel mode. Il n'exécute aucune commande qui modifie quoi que ce soit côté Docker et ne lance aucune
-// mise à jour.
+// initCmd vérifie le serveur, puis installe et règle l'outil (wizard.go). Il ne modifie rien côté Docker et ne lance aucune mise
+// à jour.
 func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
-	yes := sub.flags["--yes"]
-	mode, passage := "notify", ""
-	_, modeGiven := sub.values["--mode"]
-	if v := sub.values["--mode"]; len(v) > 0 {
-		mode = v[len(v)-1]
-	}
-	if !slices.Contains(config.Modes, mode) {
+	if v := sub.values["--mode"]; len(v) > 0 && !slices.Contains(config.Modes, v[len(v)-1]) {
 		return 0, usagef("init : --mode doit être l'un de : %s", strings.Join(config.Modes, ", "))
 	}
 	delay := defaultDelay
@@ -127,235 +120,53 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		return 1, nil
 	}
 	pal := newPalette(env)
+	pal.flat = true
+	s := &setup{env: env, g: g, sub: sub, pal: pal, pr: newPrompter(env), run: run, p: p, ck: ck, log: log, yes: sub.flags["--yes"], passage: passage}
 	log(" " + pal.strong("dockbump") + pal.dim(" · installation"))
 	log("")
-	var steps []installStep
-	reload := false
 	if !sub.flags["--no-install"] {
-		steps, reload = installPlan(env, p)
+		s.steps, s.reload = installPlan(env, p)
 	}
-	if can, _ := writableDir(filepath.Dir(p.Config)); env.Euid() != 0 && !g.dryRun && (len(steps) > 0 || !can) {
+	if can, _ := writableDir(filepath.Dir(p.Config)); env.Euid() != 0 && !g.dryRun && (len(s.steps) > 0 || !can) {
 		again := "sudo dockbump init"
 		if env.Binary != env.InstallBin { // pas encore installé : sudo ne le trouverait pas par son nom
 			again = "sudo " + env.Binary + " init"
 		}
-		log(pal.title("L'installation demande les droits root", ""))
-		for _, l := range pal.wrapped("Elle écrit dans "+filepath.Dir(env.InstallBin)+", "+filepath.Dir(p.Config)+" et systemd, et l'outil pilote Docker. À relancer :", 3) {
-			log(pal.bar(l))
-		}
-		log(pal.bar("     " + pal.strong(again)))
-		log(pal.end("rien n'est changé"))
+		log(pal.bar("L'installation demande les droits d'administrateur. À relancer :"))
+		log("")
+		log(pal.bar("  " + pal.strong(again)))
 		return 1, nil
+	}
+	if blocked := serverSection(pal, checks, s.steps, log); blocked > 0 {
+		log("")
+		log(pal.bar(pal.bad("Installation arrêtée") + " : corrigez les points ✗, puis relancez."))
+		return 1, nil
+	}
+	_, there := exists(p.Config)
+	if there && !sub.flags["--force"] {
+		return s.again()
 	}
 	_, hadUnit := exists(filepath.Join(env.UnitDir, serviceUnit))
-	if blocked := serverSection(pal, checks, steps, log); blocked > 0 {
-		log("")
-		log(pal.bad("init s'arrête") + " : corrigez les points ✗ ci-dessus puis relancez (init --check donne le détail).")
-		return 1, nil
-	}
-	pr := newPrompter(env)
-	if len(steps) > 0 {
-		planSection(pal, steps, log)
-		log("")
-		switch {
-		case g.dryRun:
-			log("[simulation] rien n'est installé")
-		case !yes && !pr.yes("Continuer ?"):
-			log("installation ignorée (relancez init pour la refaire)")
-		default:
-			if err := runInstall(run, steps, reload, func(string) {}); err != nil {
-				log(pal.bad("installation interrompue") + " : " + err.Error())
-				return 1, nil
-			}
-			log(" " + pal.ok("✓") + " installé")
-			after := ck.all(sub.flags["--skip-checks"])
-			for _, k := range after {
-				if !k.ok && k.level == blocking {
-					problemLines(pal, k, log)
-					log("init s'arrête : corrigez les points ✗ ci-dessus puis relancez.")
-					return 1, nil
-				}
-			}
-			checks = after
-		}
-	}
-	_, fileThere := exists(p.Config)
-	if fileThere && !sub.flags["--force"] {
-		if _, hasUnit := exists(filepath.Join(env.UnitDir, serviceUnit)); hasUnit && !hadUnit {
-			// réinstallation sur des réglages gardés (uninstall --keep-data, passage depuis docker-update) : elle finit comme
-			// une première installation, sinon rien ne dirait que le minuteur est arrêté
-			ch, err := env.LoadChoices(p.Config)
-			if err != nil {
-				return 0, err
-			}
-			log(" " + pal.ok("✓") + " vos réglages sont repris de " + p.Config)
-			auto := anyAuto(ch)
-			code, err := scheduleStep(env, pal, run, passage, yes, true, auto, log)
-			if err != nil {
-				return code, err
-			}
-			if !yes && finishSetup(env, pal, pr, run, p, passage, auto, log) {
-				checks = ck.all(sub.flags["--skip-checks"])
-			}
-			mode, _ := schedule(env)
-			todoSection(pal, checks, passText(mode, auto), stacks.Watchtowers(run), log)
-			return code, nil
-		}
-		if !g.dryRun && passage != "" { // le seul réglage d'init hors du fichier
-			ch, err := env.LoadChoices(p.Config)
-			if err != nil {
-				return 0, err
-			}
-			return scheduleStep(env, pal, run, passage, yes, false, anyAuto(ch), log)
-		}
-		if !g.dryRun && !yes { // ce qui avait été laissé pour plus tard
-			ch, err := env.LoadChoices(p.Config)
-			if err != nil {
-				return 0, err
-			}
-			auto := anyAuto(ch)
-			if finishSetup(env, pal, pr, run, p, passage, auto, log) {
-				mode, _ := schedule(env)
-				todoSection(pal, ck.all(sub.flags["--skip-checks"]), passText(mode, auto), stacks.Watchtowers(run), log)
-				return 0, nil
-			}
-		}
-		log("")
-		log(pal.title(p.Config+" existe déjà", "rien n'est changé"))
-		log(pal.bar(""))
-		log(pal.bar("Pour suivre une pile de plus :"))
-		log(pal.bar("     " + pal.strong("sudo dockbump add PILE")))
-		log(pal.bar("Pour tout refaire (l'ancien fichier est gardé en copie) :"))
-		log(pal.bar("     " + pal.strong("sudo dockbump init --force")))
-		log(pal.end(""))
-		return 1, nil
-	}
+	s.fresh = !hadUnit
+	return s.first(there, delay, delayGiven)
+}
 
-	detected, err := env.Detect(run, nil)
-	if err != nil {
-		return 0, err
+// pickByFlags : --yes : toutes les piles qui ont quelque chose à suivre, ou celles de --include, moins --exclude ; en notify sauf --mode.
+func (s *setup) pickByFlags(cands []*candidate) {
+	mode, given := "notify", false
+	if v := s.sub.values["--mode"]; len(v) > 0 {
+		mode, given = v[len(v)-1], true
 	}
-	cands := describeCandidates(detected)
-	old := legacyChoices(config.OldFile(p.Config), cands)
-	window := ""
-	if old != nil {
-		window = old.window
-		if !delayGiven {
-			delay = old.delay
-		}
-		log("")
-		log(" " + pal.ok("✓") + " vos choix de la version 0.1 sont repris de " + config.OldFile(p.Config))
-	}
-	if len(cands) == 0 {
-		log("aucune pile Docker Compose sur cet hôte : rien à proposer.")
-		return 1, nil
-	}
-	switch {
-	case yes:
-		stacksTable(pal, cands, log)
-	case env.PickStacks != nil:
-		log("")
-		if env.PickDelay != nil && !delayGiven {
-			d, err := env.PickDelay(pal, delay)
-			if err != nil {
-				log("init interrompu : " + err.Error() + " ; rien n'est écrit.")
-				return 1, nil
-			}
-			delay = d
-			log("")
-		}
-		if err := env.PickStacks(pal, newPickList(cands, delay)); err != nil {
-			log("init interrompu : " + err.Error() + " ; rien n'est écrit.")
-			return 1, nil
-		}
-		log("")
-	default:
-		stacksTable(pal, cands, log)
-	}
-	if yes {
-		include, exclude := splitValues(sub.values["--include"]), splitValues(sub.values["--exclude"])
-		for _, c := range cands {
-			c.chosen = (len(include) == 0 && len(c.follow) > 0 && (!c.preset || c.chosen)) || slices.Contains(include, c.st.Name)
-			if slices.Contains(exclude, c.st.Name) {
-				c.chosen = false
-			}
-			if modeGiven || !c.preset {
-				c.mode = mode
-			}
-		}
-	} else if env.PickStacks == nil {
-		if err := chooseInteractive(pr, cands, log); err != nil {
-			log("init interrompu : " + err.Error() + " ; rien n'est écrit.")
-			return 1, nil
-		}
-	}
-	var chosen []*candidate
+	include, exclude := splitValues(s.sub.values["--include"]), splitValues(s.sub.values["--exclude"])
 	for _, c := range cands {
-		if c.following() {
-			chosen = append(chosen, c)
+		c.chosen = (len(include) == 0 && len(c.follow) > 0 && (!c.preset || c.chosen)) || slices.Contains(include, c.st.Name)
+		if slices.Contains(exclude, c.st.Name) {
+			c.chosen = false
+		}
+		if given || !c.preset {
+			c.mode = mode
 		}
 	}
-	if len(chosen) == 0 {
-		log("aucune pile retenue : rien n'est écrit.")
-		return 1, nil
-	}
-	text := initText(chosen, env.Now().Format("2006-01-02"), delay, window)
-	if _, err := checkChoices([]byte(text)); err != nil {
-		log("erreur interne : la configuration produite est invalide, rien n'est écrit : " + err.Error())
-		return 1, nil
-	}
-	done := func() (int, error) {
-		auto := false
-		for _, c := range chosen {
-			auto = auto || c.hasAuto()
-		}
-		log(" " + pal.ok("✓") + " vos choix sont enregistrés, aucun conteneur n'a été touché")
-		legacyWebhook(env, p, pal, log)
-		legacyNotice(pal, p, old, log)
-		code, err := scheduleStep(env, pal, run, passage, yes, !hadUnit, auto, log)
-		if err != nil {
-			return code, err
-		}
-		if asked := !yes && finishSetup(env, pal, pr, run, p, passage, auto, log); asked || old != nil { // réglé à l'instant, ou webhook repris : « Reste à faire » ne doit plus le demander
-			checks = ck.all(sub.flags["--skip-checks"])
-		}
-		mode, _ := schedule(env)
-		todoSection(pal, checks, passText(mode, auto), stacks.Watchtowers(run), log)
-		return code, nil
-	}
-	if fileThere { // --force : même chemin que add / delete (aperçu, sauvegarde, relecture)
-		old, err := os.ReadFile(p.Config)
-		if err != nil {
-			return 0, err
-		}
-		show := func() {
-			previewSection(pal, p.Config, chosen, delay, window, true, log)
-			log("")
-		}
-		code, err := applyEditShown(env, g, p.Config, pr, yes, old, []byte(text), log, show, "Remplacer le fichier actuel ?")
-		if err != nil || code != 0 || g.dryRun {
-			return code, err
-		}
-		return done()
-	}
-	previewSection(pal, p.Config, chosen, delay, window, false, log)
-	log("")
-	if g.dryRun {
-		log("[simulation] rien n'est écrit")
-		return 0, nil
-	}
-	if !yes && !pr.yes("Enregistrer ces choix ?") {
-		log("annulé, rien n'est écrit")
-		return 1, nil
-	}
-	if err := writeNew(p.Config, []byte(text)); err != nil {
-		return 0, fmt.Errorf("écriture impossible : %w", err)
-	}
-	if _, err := env.LoadChoices(p.Config); err != nil {
-		os.Remove(p.Config)
-		return 0, fmt.Errorf("le fichier écrit est invalide, il a été retiré : %w", err)
-	}
-	return done()
 }
 
 func splitValues(vals []string) []string {
@@ -370,63 +181,71 @@ func splitValues(vals []string) []string {
 	return out
 }
 
-// chooseInteractive : numéros des piles à suivre, puis une seule question pour les modes (Entrée : notify partout ;
-// « auto » doit être tapé en toutes lettres, pour toutes ou pour un numéro).
-func chooseInteractive(pr *prompter, cands []*candidate, log func(string)) error {
-	var picked []int
-	question := "Piles à suivre (ex. 1,2,4 · « tout » · q : quitter) : "
-	if slices.ContainsFunc(cands, func(c *candidate) bool { return c.preset && c.chosen }) {
-		question = "Piles à suivre (Entrée : celles de la version 0.1 · ex. 1,2,4 · « tout » · q : quitter) : "
+// askStacks : les applications à suivre : une liste à cocher au terminal, sinon leurs numéros. Celles qui ont quelque chose à suivre
+// sont prises d'office : Entrée suffit.
+func (s *setup) askStacks(cands []*candidate, delay string) error {
+	title := s.head("Quelles applications suivre ?")
+	l := newPickList(cands, delay)
+	l.simple, l.title = true, title
+	if s.env.PickStacks != nil {
+		return s.env.PickStacks(s.pal, l)
+	}
+	log := s.log
+	log(s.pal.title(title, ""))
+	log("")
+	stacksTable(s.pal, cands, log)
+	what := "toutes"
+	if slices.ContainsFunc(cands, func(c *candidate) bool { return c.preset }) {
+		what = "celles de la version 0.1"
 	}
 	for {
-		a, err := pr.ask(question)
+		a, err := s.pr.ask("   Numéros, séparés par des virgules (Entrée : " + what + ", q : quitter) : ")
 		if err != nil {
 			return err
 		}
 		switch strings.ToLower(a) {
 		case "":
-			if slices.ContainsFunc(cands, func(c *candidate) bool { return c.preset && c.chosen }) {
-				return nil // les choix de la version 0.1, tels quels
-			}
-			log("tapez les numéros des piles à suivre, « tout », ou q pour quitter sans rien écrire")
-			continue
-		case "q", "quitter", "aucune":
-			for _, c := range cands {
-				c.chosen = false
-			}
+			log(s.pal.answer(l.answer()))
 			return nil
+		case "q", "quitter", "aucune":
+			return errQuit
 		}
-		var ok bool
-		if picked, ok = parsePicks(a, len(cands)); ok {
-			break
+		picked, ok := parsePicks(a, len(cands))
+		if !ok {
+			log("   Réponse non comprise : des numéros entre 1 et " + strconv.Itoa(len(cands)) + ".")
+			continue
 		}
-		log("réponse non comprise : des numéros entre 1 et " + strconv.Itoa(len(cands)) + ", séparés par des virgules, ou « tout »")
-	}
-	if len(picked) == 0 {
+		for i, c := range cands {
+			c.chosen = slices.Contains(picked, i)
+		}
+		log(s.pal.answer(l.answer()))
 		return nil
 	}
-	for _, c := range cands {
-		c.chosen = false
-	}
-	for _, i := range picked {
-		cands[i].chosen = true
+}
+
+// askEach : le réglage de chaque application, par numéro, hors terminal.
+func (s *setup) askEach(cands []*candidate) error {
+	var picked []int
+	for i, c := range cands {
+		if c.following() {
+			picked = append(picked, i)
+			s.log(s.pal.bar(fmt.Sprintf("%d. %s", i+1, c.st.Name)))
+		}
 	}
 	for {
-		a, err := pr.ask("Mode (Entrée : prévenir · « auto » : tout installer seul · pile par pile : « 2=auto, 5=manual », manual ne fait rien) : ")
+		a, err := s.pr.ask("   Réglages, ex. « 2=auto, 5=manual » (manual ne fait rien ; Entrée : prévenir partout) : ")
 		if err != nil {
 			return err
 		}
 		modes, all, ok := parseModes(a, picked)
 		if !ok {
-			log("réponse non comprise : Entrée, un mode (notify, auto, manual), ou numéro=mode pour les piles choisies")
+			s.log("   Réponse non comprise : numéro=notify, numéro=auto ou numéro=manual, séparés par des virgules.")
 			continue
 		}
 		for _, i := range picked {
-			if all != "" {
-				cands[i].mode = all
-			}
-			if m, there := modes[i]; there {
-				cands[i].mode = m
+			cands[i].mode = cmp.Or(modes[i], all, "notify")
+			for _, sr := range cands[i].subs {
+				sr.mode = ""
 			}
 		}
 		return nil

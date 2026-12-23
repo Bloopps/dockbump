@@ -18,21 +18,19 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` pose sept questions. Les réponses conseillées pour commencer :
+`init` pose quatre questions. On répond avec les flèches et Entrée ; la réponse conseillée est déjà sélectionnée :
 
 | Question | Réponse |
 | --- | --- |
-| Continuer ? | `o` : il installe ses unités `systemd` et crée ses dossiers |
-| Le délai avant une installation automatique | Entrée : 3 jours |
-| Les applications à suivre | Entrée : toutes, en « prévenir » |
-| Enregistrer ces choix ? | `o` : il enregistre vos choix |
-| L'adresse des alertes | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
-| Activer le passage automatique, toutes les heures ? | Entrée : oui |
-| Activer la page de suivi ? | `o` si vous la voulez : `init` donne son adresse. Entrée : non, car elle n'a pas de mot de passe |
+| Quelles applications suivre ? | Entrée : toutes. Espace pour en décocher une |
+| Quand une nouvelle version sort ? | Entrée : vous prévenir, sans rien installer |
+| Où vous prévenir ? | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
+| Voir l'état dans une page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |
 
-Il ne met rien à jour et ne touche à aucun conteneur.
+Il montre ensuite un récapitulatif et demande « Installer ? ». Avant cet accord, rien n'est écrit sur le serveur ; `q` annule. Après, dockbump
+vérifie toutes les heures. Il ne met rien à jour et ne touche à aucun conteneur pendant l'installation.
 
-Tout peut attendre : relancez `sudo dockbump init`, il repose seulement les questions restées sans réponse.
+Les alertes et la page peuvent attendre : relancez `sudo dockbump init`, il repose seulement les questions restées sans réponse.
 
 Si un autre outil met déjà vos conteneurs à jour, arrêtez-le (`init` le signale si c'est Watchtower) : deux outils ne doivent pas gérer les mêmes services.
 

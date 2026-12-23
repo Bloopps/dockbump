@@ -81,19 +81,33 @@ func DetectFormat(url string, probe func(string) int) string {
 	return FormatJSON
 }
 
+// ReadWebhook lit une URL de webhook par read et la valide, sans rien écrire. Renvoie l'URL et son format détecté.
+func ReadWebhook(read func() (string, error), probe func(string) int) (url, format string, err error) {
+	raw, err := read()
+	if err != nil {
+		return "", "", &config.Error{Msg: "URL de notification vide ou trop longue"}
+	}
+	format = DetectFormat(raw, probe)
+	if format != FormatDiscord && discordLikeRE.MatchString(strings.TrimSpace(raw)) {
+		return "", "", &config.Error{Msg: "cette adresse ressemble à un webhook Discord mais n'en a pas la forme (attendu : https://discord.com/api/webhooks/<id>/<jeton>)"}
+	}
+	url, err = CheckWebhookURL(raw, format)
+	return url, format, err
+}
+
+// SaveWebhook enregistre une URL validée et son format, en 600.
+func SaveWebhook(path, fmtPath, url, format string) error {
+	if err := WriteSecretFile(path, url+"\n"); err != nil {
+		return err
+	}
+	return WriteSecretFile(fmtPath, format+"\n")
+}
+
 // SetWebhook enregistre l'URL du webhook dans path (droits 600) et son format détecté dans fmtPath. L'URL est lue par
 // read (saisie masquée ou entrée standard) ; elle n'est JAMAIS un argument de ligne de commande (historique du shell,
 // `ps`) ni affichée. Renvoie le format retenu.
 func SetWebhook(path, fmtPath string, dryRun bool, read func() (string, error), probe func(string) int, log func(string)) (string, error) {
-	raw, err := read()
-	if err != nil {
-		return "", &config.Error{Msg: "URL de notification vide ou trop longue"}
-	}
-	format := DetectFormat(raw, probe)
-	if format != FormatDiscord && discordLikeRE.MatchString(strings.TrimSpace(raw)) {
-		return "", &config.Error{Msg: "cette adresse ressemble à un webhook Discord mais n'en a pas la forme (attendu : https://discord.com/api/webhooks/<id>/<jeton>)"}
-	}
-	url, err := CheckWebhookURL(raw, format)
+	url, format, err := ReadWebhook(read, probe)
 	if err != nil {
 		return "", err
 	}
@@ -101,10 +115,7 @@ func SetWebhook(path, fmtPath string, dryRun bool, read func() (string, error), 
 		log(fmt.Sprintf("[simulation] URL valide (format %s) ; elle serait enregistrée dans %s (droits 600)", format, path))
 		return format, nil
 	}
-	if err := WriteSecretFile(path, url+"\n"); err != nil {
-		return "", err
-	}
-	if err := WriteSecretFile(fmtPath, format+"\n"); err != nil {
+	if err := SaveWebhook(path, fmtPath, url, format); err != nil {
 		return "", err
 	}
 	log(fmt.Sprintf("URL enregistrée dans %s (droits 600, jamais affichée), format détecté : %s", path, format))

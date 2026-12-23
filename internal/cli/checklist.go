@@ -15,9 +15,9 @@ import (
 	"unsafe"
 )
 
-// Liste à cocher de `init` : flèches pour se déplacer, Espace pour cocher, m pour le mode de la ligne, d pour son délai,
-// a pour tout cocher ou tout décocher, Entrée pour valider, q pour quitter. Les piles qui ont quelque chose à suivre sont cochées
-// d'avance en notify : Entrée tout de suite suffit dans le cas courant ; « auto » ne vient que d'un appui sur m.
+// Liste à cocher de `init`, sous deux formes. Simple : quelles applications suivre (Espace, a, Entrée, q) ; celles qui ont quelque
+// chose à suivre sont cochées d'avance. Détaillée, si l'on choisit de régler application par application : en plus, → ouvre les
+// services, m change le mode de la ligne, d son délai. « auto » ne vient que d'un choix.
 // La logique (pickList) est séparée du terminal (runChecklist) pour être testée sans terminal.
 
 // pickList : l'état de la liste. Seules les piles qui ont un service à suivre sont dans la liste ; les autres sont
@@ -28,6 +28,9 @@ type pickList struct {
 	other []*candidate // rien à suivre : affichées, jamais cochables
 	cur   int          // position dans visibleItems() ; -1 : écran final, la liste entière
 	def   string       // délai commun (racine du fichier)
+	title string
+	// simple : seulement suivre ou non. Sinon, avec les services, les modes et les délais.
+	simple bool
 	// height : hauteur du terminal (0 : inconnue). Plus haute que lui, la liste défile autour du curseur : le redessin
 	// remonte d'autant de lignes qu'il en a écrit, ce qu'un terminal ne fait pas au-delà de son bord haut.
 	height int
@@ -71,7 +74,7 @@ func (l *pickList) visibleItems() []pickItem {
 }
 
 func newPickList(cands []*candidate, def string) *pickList {
-	l := &pickList{def: def}
+	l := &pickList{def: def, title: "Piles à suivre"}
 	for _, c := range cands {
 		if len(c.follow) > 0 {
 			if !c.preset {
@@ -122,6 +125,9 @@ func (l *pickList) key(k string) int {
 	l.cur = min(max(l.cur, 0), len(items)-1)
 	it := items[l.cur]
 	c := it.c
+	if l.simple && slices.Contains(detailKeys, k) {
+		return keyContinue
+	}
 	switch k {
 	case "\x1b[A", "\x1bOA", "k":
 		l.cur = (l.cur + len(items) - 1) % len(items)
@@ -204,13 +210,17 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 func visible(s string) int { return utf8.RuneCountInString(ansi.ReplaceAllString(s, "")) }
 
-// fit coupe une ligne trop large pour le terminal (une ligne repliée fausserait le redessin) : les détails d'abord.
+// fit coupe une ligne trop large pour le terminal (une ligne repliée fausserait le redessin) : les détails d'abord, dont il reste
+// le début quand il y a la place.
 func fit(head, extra string, width int) string {
 	if width <= 0 || visible(head+extra) < width {
 		return head + extra
 	}
-	if visible(head) < width {
-		return head
+	if left := width - 1 - visible(head); left > 0 {
+		if left < 20 {
+			return head
+		}
+		return head + string([]rune(ansi.ReplaceAllString(extra, ""))[:left-1]) + "…"
 	}
 	plain := []rune(ansi.ReplaceAllString(head, ""))
 	return string(plain[:max(0, width-1)])
@@ -226,29 +236,40 @@ func customized(c *candidate) bool {
 	return false
 }
 
-// pickKeys : les touches de la liste.
-var pickKeys = []string{"↑↓ bouger", "Espace cocher", "→ services", "m mode", "d délai", "a tout", "Entrée valider", "q quitter"}
+// pickKeys : les touches de la liste détaillée ; simpleKeys : celles de la liste simple ; detailKeys : sans effet dans celle-ci.
+var (
+	pickKeys   = []string{"↑↓ bouger", "Espace cocher", "→ services", "m prévenir ou auto", "d délai", "a tout", "Entrée valider", "q quitter"}
+	simpleKeys = []string{"↑↓ bouger", "Espace cocher", "a tout cocher", "Entrée valider", "q quitter"}
+	detailKeys = []string{"\x1b[C", "\x1bOC", "l", "\x1b[D", "\x1bOD", "h", "m", "M", "d", "D"}
+)
 
-// lines : l'écran de la liste (titre, une ligne par pile et par service ouvert, total), en bandeau, chaque ligne tenant
-// dans width.
+// lines : l'écran de la liste (titre, une ligne par pile et par service ouvert, total), chaque ligne tenant dans width. L'écran
+// final ne garde que la réponse.
 func (l *pickList) lines(p palette, width int) []string {
-	inner := 0 // largeur laissée aux lignes, après la barre du bandeau
+	inner := 0 // largeur laissée aux lignes, après la marge
 	if width > 0 {
 		inner = max(1, width-4)
 	}
-	// les touches : à côté du titre si elles y tiennent, sinon repliées en bas ; plus sur l'écran final
-	out := []string{p.title("Piles à suivre", strings.Join(pickKeys, " · "))}
-	var legend []string
-	switch {
-	case l.cur < 0:
-		out[0] = p.title("Piles à suivre", "")
-	case width > 0 && visible(out[0]) >= width:
-		out[0] = fit(p.title("Piles à suivre", ""), "", width)
-		for _, k := range wrapItems(pickKeys, " · ", width-5) {
-			legend = append(legend, "    "+p.dim(fit(k, "", width-4)))
+	out := []string{fit(p.title(l.title, ""), "", width)}
+	if l.cur < 0 {
+		for i, t := range wrapWords(l.answer(), textWidth(width)-2) {
+			if i == 0 {
+				out = append(out, p.answer(t))
+			} else {
+				out = append(out, p.bar("  "+t))
+			}
 		}
+		return out
 	}
-	out = append(out, p.bar(""))
+	names := pickKeys
+	if l.simple {
+		names = simpleKeys
+	}
+	var legend []string
+	for _, k := range wrapItems(names, " · ", max(0, width-5)) {
+		legend = append(legend, p.bar(p.dim(fit(k, "", inner))))
+	}
+	out = append(out, "")
 	nameW := 0
 	for _, c := range append(append([]*candidate{}, l.rows...), l.other...) {
 		nameW = max(nameW, utf8.RuneCountInString(c.st.Name)+2) // + « ▸ »
@@ -287,6 +308,18 @@ func (l *pickList) lines(p palette, width int) []string {
 		if i == l.cur {
 			ptr = p.strong("> ")
 			curLine = len(out)
+		}
+		if l.simple {
+			box, name := "[ ]", p.dim(c.st.Name)
+			if c.chosen {
+				n++
+				box, name = p.ok("[x]"), c.st.Name
+			}
+			if i == l.cur {
+				name = p.strong(c.st.Name)
+			}
+			out = append(out, p.bar(fit(ptr+box+" "+padRight(name, nameW), aside(p, c), inner)))
+			continue
 		}
 		if it.sub != nil {
 			sr := it.sub
@@ -328,24 +361,48 @@ func (l *pickList) lines(p palette, width int) []string {
 		}
 		count := fmt.Sprintf("%d %s", len(c.follow), plural(len(c.follow), "service ", "services"))
 		head := fmt.Sprintf("%s%s %s   %s   %s", ptr, box, name, count, cols)
-		extra := details(p, c)
+		extra := aside(p, c)
 		if c.chosen && !c.open && customized(c) {
 			extra = p.dim("   réglages par service (→)") + extra
 		}
 		out = append(out, p.bar(fit(head, extra, inner)))
 	}
 	if len(l.other) > 0 {
-		out = append(out, p.bar(""))
+		out = append(out, "", p.bar(p.dim("Rien à suivre ici :")))
 	}
 	for _, c := range l.other {
-		head := p.dim(fmt.Sprintf("      %s   %s", pad(c.st.Name, nameW), "—         "))
-		out = append(out, p.bar(fit(head, details(p, c), inner)))
+		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c), inner)))
 	}
-	total := fmt.Sprintf("%d %s %s · délai commun %s", n, plural(n, "pile", "piles"), plural(n, "cochée", "cochées"), humanDelay(l.def))
+	total := fmt.Sprintf("%d %s", n, plural(n, "application cochée", "applications cochées"))
 	if auto > 0 {
 		total += fmt.Sprintf(" · %d en auto", auto)
 	}
-	return l.window(p, out, curLine, append([]string{p.bar(""), p.end(fit(total, "", inner))}, legend...))
+	return l.window(p, out, curLine, append([]string{"", p.bar(fit(total, "", inner))}, legend...))
+}
+
+// answer : la réponse en une phrase, pour l'écran final.
+func (l *pickList) answer() string {
+	var names []string
+	auto := 0
+	for _, c := range l.rows {
+		if c.following() {
+			names = append(names, c.st.Name)
+			if c.hasAuto() {
+				auto++
+			}
+		}
+	}
+	switch {
+	case len(names) == 0:
+		return "aucune"
+	case l.simple:
+		return strings.Join(names, ", ")
+	}
+	how := "aucune installée automatiquement"
+	if auto > 0 {
+		how = fmt.Sprintf("%d %s automatiquement", auto, plural(auto, "installée", "installées"))
+	}
+	return fmt.Sprintf("%d %s, %s", len(names), plural(len(names), "application", "applications"), how)
 }
 
 // window : l'écran entier s'il tient dans le terminal (ou sur l'écran final), sinon le titre, les lignes autour du
@@ -379,8 +436,8 @@ func scrollWindow(p palette, height int, out []string, curLine int, foot []strin
 	return append(w, foot...)
 }
 
-// details : services écartés (groupés par raison) et erreurs, comme le tableau des piles.
-func details(p palette, c *candidate) string {
+// aside : à côté du nom d'une pile, ce qui n'est pas suivi et pourquoi, en clair, puis les erreurs.
+func aside(p palette, c *candidate) string {
 	var reasons []string
 	byReason := map[string][]string{}
 	for _, ex := range c.excludedRaw {
@@ -391,17 +448,19 @@ func details(p palette, c *candidate) string {
 		byReason[r] = append(byReason[r], ex.name)
 	}
 	var cols []string
-	if len(c.follow) == 0 && len(c.problemsRaw) == 0 {
-		why := "rien à suivre"
-		if len(reasons) > 0 {
-			why += " (" + strings.Join(reasons, ", ") + ")"
+	for _, r := range reasons {
+		n := len(byReason[r])
+		switch {
+		case len(c.follow) == 0 && len(c.problemsRaw) == 0:
+			cols = append(cols, p.dim(r))
+		case r == reasonDB:
+			cols = append(cols, p.dim(plural(n, "sans sa base de données", "sans ses bases de données")))
+		default:
+			cols = append(cols, p.dim("sans "+strings.Join(byReason[r], ", ")+" ("+r+")"))
 		}
-		cols = append(cols, p.dim(why))
-	} else {
-		for _, r := range reasons {
-			names := byReason[r]
-			cols = append(cols, p.dim(fmt.Sprintf("%s %s (%s)", strings.Join(names, ", "), plural(len(names), "écarté", "écartés"), r)))
-		}
+	}
+	if len(cols) == 0 && len(c.follow) == 0 && len(c.problemsRaw) == 0 {
+		cols = append(cols, p.dim("aucun service en marche"))
 	}
 	var pbs []string
 	byPb := map[string][]string{}
@@ -418,7 +477,7 @@ func details(p palette, c *candidate) string {
 	if len(cols) == 0 {
 		return ""
 	}
-	return "   " + strings.Join(cols, "   ")
+	return "   " + strings.Join(cols, " · ")
 }
 
 // termWidth : largeur du terminal (0 : inconnue).
@@ -477,11 +536,6 @@ func runChecklist(in *os.File, out io.Writer, p palette, l *pickList) error {
 		}
 		return r
 	})
-}
-
-// runDelayPick : le choix du délai commun au terminal.
-func runDelayPick(in *os.File, out io.Writer, p palette, d *delayPick) error {
-	return runScreen(in, out, func(w int) []string { return d.lines(p, w) }, d.key)
 }
 
 // runScreen fait vivre un écran au terminal : lines le dessine (à la largeur du terminal), key applique chaque touche,
@@ -580,59 +634,4 @@ func readSoon(fd int, raw *syscall.Termios) []byte {
 		return nil
 	}
 	return buf[:n]
-}
-
-// delayPick : le délai commun, choisi avant la liste parmi delayChoices (← →, Entrée).
-type delayPick struct{ cur int }
-
-func newDelayPick(def string) *delayPick {
-	i := slices.Index(delayChoices, def)
-	if i < 0 {
-		i = slices.Index(delayChoices, defaultDelay)
-	}
-	return &delayPick{cur: i}
-}
-
-func (d *delayPick) value() string { return delayChoices[d.cur] }
-
-func (d *delayPick) key(k string) int {
-	switch k {
-	case "\x1b[D", "\x1bOD", "h":
-		d.cur = max(d.cur-1, 0)
-	case "\x1b[C", "\x1bOC", "l", " ", "\t":
-		d.cur = min(d.cur+1, len(delayChoices)-1)
-	case "\r", "\n":
-		return keyDone
-	case "q", "Q", "\x03", "\x04":
-		return keyQuit
-	}
-	return keyContinue
-}
-
-func (d *delayPick) lines(p palette, width int) []string {
-	inner := 0
-	if width > 0 {
-		inner = max(1, width-4)
-	}
-	var opts []string
-	for i, c := range delayChoices {
-		if i == d.cur {
-			opts = append(opts, p.strong("‹ "+humanDelay(c)+" ›"))
-		} else {
-			opts = append(opts, p.dim("  "+humanDelay(c)+"  "))
-		}
-	}
-	out := []string{fit(p.title("Délai avant d'installer une nouvelle version, en auto", ""), "", width)}
-	for _, l := range wrapWords("Une nouvelle version doit rester identique ce temps-là : retirée ou corrigée entre-temps, "+
-		"elle n'est jamais installée. En mode prévenir, vous êtes prévenu tout de suite.", min(90, cmp.Or(max(0, inner-1), 90))) {
-		out = append(out, p.bar(fit(l, "", inner)))
-	}
-	out = append(out, p.bar(""))
-	keys := "← → choisir · Entrée valider"
-	if row := strings.Join(opts, " "); inner > 0 && visible(row)+3+visible(keys) >= inner {
-		out = append(out, p.bar(fit(row, "", inner)), p.bar(fit(p.dim(keys), "", inner)))
-	} else {
-		out = append(out, p.bar(row+"   "+p.dim(keys)))
-	}
-	return append(out, p.end(fit(p.dim("ensuite, d dans la liste : un autre délai pour une pile ou un service"), "", inner)))
 }

@@ -21,52 +21,50 @@ Le binaire est statique (aucune dépendance) pour Linux **amd64** et **arm64**. 
 `regctl`). Paquets : `docker-compose-plugin` et `docker-buildx-plugin` (dépôt de Docker), `docker-compose-v2` et `docker-buildx` (Ubuntu). Chaque release GitHub contient `dockbump`, `dockbump-arm64` (machines ARM), `SHA256SUMS`, une
 attestation d'origine (`gh attestation verify`) et des notes, les changements qui demandent une migration en tête. Sinon on compile (`CGO_ENABLED=0 go build -trimpath -o dockbump ./cmd/dockbump`, Go 1.27 ou plus récent).
 
-**`sudo ./dockbump init`** installe et configure tout :
+**`sudo ./dockbump init`** installe et configure tout. Il pose d'abord toutes ses questions, montre un récapitulatif, puis demande un seul
+accord : rien n'est écrit, installé ni activé avant. `q`, Ctrl-C ou une réponse absente annule tout. Au terminal, chaque question se répond
+avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors terminal (entrée par un tube), avec le numéro de la réponse.
 
 1. **Contrôles** (lecture seule) : Docker et `compose`, `buildx` ou `regctl`, binaire, dossiers et droits, fichiers du webhook et
-   du jeton, unités systemd et minuteur (avec leur mode `check` ou `run`), accès au registre et à GitHub. Chaque point s'affiche
-   ✓, ✗ (bloquant : `init` s'arrête) ou ⚠ (n'empêche pas) avec la commande qui le corrige. `init --check` rejoue ces contrôles
-   seuls, à tout moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants.
-2. **Installation** (root, après confirmation ou avec `--yes`) : crée les dossiers de l'outil (section « Fichiers de l'outil »),
-   copie le binaire en cours dans `/usr/local/sbin/dockbump` (remplacé s'il diffère), écrit `dockbump.service` et
-   `.timer` dans `/etc/systemd/system`, puis `systemctl daemon-reload`. Une unité déjà présente n'est remplacée que si elle
-   est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité à la
-   version courante, même adaptée, n'est pas touchée. `--no-install` saute cette étape. Sans root, `init` s'arrête aussitôt et donne la commande à relancer ; avec
-   `--dry-run`, il liste seulement ce qu'il ferait.
-3. **Délai commun** (au terminal) : ← → parmi 1, 3, 7 ou 14 jours (3 par défaut), Entrée pour valider ; c'est le `delai` à la
-   racine du fichier, qui ne joue qu'en `auto`. Puis les **piles détectées** (lecture seule, jamais leur environnement), dans une **liste à cocher** : ↑↓ pour se déplacer, Espace
-   pour cocher, `m` pour le mode de la ligne (prévenir → auto → ne rien faire), `d` pour son délai (3 → 7 → 14 → 1 jour ; revenu au
-   délai du dessus, plus de réglage à part), `a` pour tout cocher ou décocher, Entrée pour valider,
-   `q` pour quitter. Les piles qui ont un service à suivre sont cochées d'avance en `notify` : Entrée tout de suite suffit ;
-   `auto` ne vient que d'un appui sur `m`. Une pile de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par
-   service, ou par groupe de services liés (même image : mis à jour ensemble, donc mêmes réglages) ; Espace le suit ou non
-   (`ignorer`), `m` et `d` lui donnent un mode ou un délai à part (table `[pile.service]`). Chaque ligne dit les services écartés d'office et
-   pourquoi, et les erreurs de détection ; les piles sans rien à suivre sont affichées en dessous, non cochables. Hors terminal (entrée par un tube), le
-   choix se fait par numéros (`1,3`, `tout`, `q`), puis les modes en une question (Entrée : notify ; `2=auto`) ; le délai
-   reste à 3 jours (ou `--delai`).
-4. **Écriture** de `config.toml` après un aperçu en clair (piles suivies, mode, délai, services laissés de côté) et
-   confirmation (droits 644). Le fichier est commenté et écrit le `mode` de chaque pile, même `notify`.
-5. **Alertes** : l'adresse du webhook, en saisie masquée, comme `set-webhook` (format détecté, message de test). Une adresse refusée, ou un
-   test qui n'arrive pas, fait reposer la question. Entrée : plus tard. Rien n'est demandé si une adresse est déjà enregistrée, ou si
-   le passage observe seulement (aucun message ne part).
-6. **Passage automatique** : `init` propose de l'activer (Entrée : oui). Il suit alors les choix du fichier (voir ci-dessous). Le minuteur n'est
-   jamais activé sans cette réponse, ni avec `--yes`. Sur une installation neuve, le premier passage part aussitôt (il ne peut rien
-   installer : le délai commence) ; sinon, dans l'heure.
-7. **Page de suivi** : `init` propose de l'activer (Entrée : non, elle n'a pas de mot de passe), attend qu'elle réponde et donne son
-   adresse. Rien n'est proposé si le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
+   du jeton, unités systemd et minuteur, accès au registre et à GitHub. Une seule ligne si tout va bien ; sinon chaque point ✗ (bloquant :
+   `init` s'arrête) ou ⚠ (n'empêche pas), avec la commande qui le corrige. `init --check` rejoue ces contrôles seuls, en détail, à tout
+   moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants. Sans root, `init` s'arrête
+   aussitôt et donne la commande à relancer.
+2. **Quelles applications suivre ?** Les piles détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
+   pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
+   pourquoi, et les erreurs de détection. Hors terminal : les numéros (`1,3`).
+3. **Quand une nouvelle version sort ?** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
+   application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
+   sauf avec `--delai`.
+   Application par application, au terminal : `m` change le mode de la ligne (prévenir → auto → ne rien faire), `d` son délai (3 → 7 → 14 →
+   1 jour ; revenu au délai du dessus, plus de réglage à part). Une pile de plusieurs services s'ouvre avec → (← la referme) : une
+   sous-ligne par service, ou par groupe de services liés (même image : mis à jour ensemble, donc mêmes réglages) ; Espace le suit ou non
+   (`ignorer`), `m` et `d` lui donnent un mode ou un délai à part (table `[pile.service]`). Hors terminal : `2=auto, 5=manual`.
+4. **Où vous prévenir ?** L'adresse du webhook, en saisie masquée (format détecté). Un message de test part aussitôt ; s'il n'arrive pas,
+   ou si l'adresse est refusée, la question est reposée. L'adresse n'est enregistrée qu'avec le reste. Entrée : plus tard. Rien n'est
+   demandé si une adresse est déjà enregistrée, ou si le passage observe seulement (aucun message ne part).
+5. **Voir l'état dans une page web ?** Non d'avance : elle n'a pas de mot de passe. Rien n'est demandé si elle est déjà en marche, ou si
+   le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
+6. **Récapitulatif**, puis « Installer ? » (Entrée : oui). `init` fait alors, dans l'ordre :
+   - il crée les dossiers de l'outil (section « Fichiers de l'outil »), copie le binaire en cours dans `/usr/local/sbin/dockbump`
+     (remplacé s'il diffère), écrit ses unités dans `/etc/systemd/system`, puis `systemctl daemon-reload`. Une unité déjà présente n'est
+     remplacée que si elle est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité
+     à la version courante, même adaptée, n'est pas touchée. `--no-install` saute cette étape ;
+   - il écrit `config.toml` (droits 644), commenté, avec le `mode` de chaque pile, même `notify` ;
+   - il enregistre l'adresse des alertes, active le passage de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
+     page si vous l'avez voulue. Sans historique, le premier passage part aussitôt : il ne peut rien installer, le délai commence.
 
-Relancer `init` sur une installation déjà faite repose seulement les questions 5 à 7 encore sans réponse ; le fichier de choix ne change pas.
+L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : alertes laissées pour plus tard, minuteur arrêté.
+Il signale un Watchtower en marche, sans l'arrêter.
 
-À la fin, `init` dit « C'est prêt », ou **ce qui reste à faire, dans l'ordre** (une phrase par étape, la commande seule sur sa ligne) :
-choisir entre dockbump et Watchtower si un conteneur Watchtower est en marche (`init` ne l'arrête pas), `set-webhook`, premier `check`, puis les identifiants du registre seulement si ce `check` signale une image « privée sans identifiants
-lisibles », et le minuteur s'il est arrêté.
+Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.
 
-L'affichage tient en une ligne par groupe quand tout va bien et ne signale pas ce que l'installation règle elle-même ;
-`init --check` donne le détail de chaque contrôle.
+Relancé sur une installation déjà faite, `init` complète le programme et ses unités s'il le faut (après accord), puis pose seulement les
+questions encore sans réponse : alertes, passage automatique, page. Le fichier de choix ne change pas.
 
-**`init` ne lance aucune mise à jour et ne touche à aucun conteneur.** Version non interactive :
+**`init` ne lance aucune mise à jour et ne touche à aucun conteneur.** Version non interactive, qui n'active ni le minuteur ni la page :
 `init --yes [--mode notify|manual|auto] [--delai 3d] [--passage run|check] [--include pile,…] [--exclude pile,…]` (sans `--include`, toutes les piles
-détectées ; `--delai` prend toute durée valide, `1d`, `12h`…, et remplace la question au terminal). Un
+détectées ; `--delai` prend toute durée valide, `1d`, `12h`…, et remplace la question). Un
 fichier existant n'est jamais écrasé : `init --force` le remplace après sauvegarde.
 
 ### Le passage automatique : `run` ou `check`
@@ -79,7 +77,7 @@ Le minuteur lance chaque heure la commande écrite dans `dockbump.service` :
 | `check` | observe seulement : ni message, ni installation ; le résultat se lit avec `journalctl -u dockbump` et sur la page |
 
 Une unité que `init` vient d'installer est en `run`. `sudo dockbump init --passage check` ou `--passage run` la change, sans toucher au fichier
-de choix. Une unité déjà là en `check` n'est changée que par cette option ou par un « oui » à la question d'`init`, jamais par `init --yes`. Une surcharge systemd (`systemctl edit dockbump.service`) qui donne sa propre commande l'emporte :
+de choix. Une unité déjà là en `check` n'est changée que par cette option ou par un accord donné à `init`, jamais par `init --yes`. Une surcharge systemd (`systemctl edit dockbump.service`) qui donne sa propre commande l'emporte :
 l'outil la lit, le dit, et ne la modifie jamais. Après `edit` ou `add`, l'outil avertit si le passage automatique ne suivra pas
 les choix (observation seulement, ou minuteur arrêté).
 
@@ -98,8 +96,8 @@ sudo dockbump validate
 sudo systemctl enable --now dockbump.timer                # et dockbump-page.service si vous aviez la page
 ```
 
-Une surcharge écrite avec `systemctl edit docker-update.service` n'est pas reprise : répondez à la question d'`init` sur le passage
-automatique. Une fois `validate` sans erreur, supprimez `/usr/local/sbin/docker-update` et les unités `docker-update*` de
+Une surcharge écrite avec `systemctl edit docker-update.service` n'est pas reprise : `init` règle le passage
+automatique sur vos choix. Une fois `validate` sans erreur, supprimez `/usr/local/sbin/docker-update` et les unités `docker-update*` de
 `/etc/systemd/system`.
 
 La configuration de la version 0.1 (`updates.toml`, une table `[[service]]` par service) n'est plus lue. `init` en reprend les piles,

@@ -51,6 +51,17 @@ func (p *prompter) ask(question string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
+// hidden lit une réponse sans l'afficher au terminal ; hors terminal, la ligne suivante de l'entrée standard.
+func (p *prompter) hidden(env *Env, question string) (string, error) {
+	if !env.IsTerminal(env.Stdin) {
+		return p.ask(question)
+	}
+	if p.drop != nil && p.drop() {
+		_, _ = p.r.Discard(p.r.Buffered()) // ne peut pas échouer : on ne jette que ce qui est déjà en mémoire
+	}
+	return env.ReadHidden(question)
+}
+
 func (p *prompter) yes(question string) bool {
 	a, err := p.ask(question + " [o/N] ")
 	if err != nil {

@@ -140,8 +140,8 @@ func TestInitStopsOnABlockingFailureBeforeLookingAtStacks(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	r.must("✗ Docker")
-	r.must("init s'arrête")
-	r.mustNot("Ce que je vais faire")
+	r.must("Installation arrêtée")
+	r.mustNot("Récapitulatif")
 	if len(r.detected) != 0 {
 		t.Fatal("aucune détection tant qu'un point bloquant échoue")
 	}
@@ -192,11 +192,10 @@ func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
 		t.Fatalf("droits %v", fi.Mode())
 	}
 	for _, want := range []string{
-		"Piles Compose trouvées", "  1  app      1 service    db écarté (base de données)",
-		"dbonly   —            rien à suivre (base de données)", "broken   —            ✗ web : fichier compose illisible",
-		"✓ vos choix sont enregistrés, aucun conteneur n'a été touché",
-		" │  📦 3 piles     app · edge · other\n", " │  🔔 prévenir    partout : dès qu'une version sort ; c'est vous qui l'installez\n",
-		" │  ⏳ 3 jours     avant d'installer, seulement si vous passez une pile en auto\n",
+		" ◆ Applications trouvées\n\n   1. app      sans sa base de données\n", "4. dbonly   rien à suivre : base de données\n",
+		"5. broken   ✗ web : fichier compose illisible\n", "✓ vos choix sont enregistrés",
+		"   Applications         app, edge, other\n", "   Nouvelle version     signalée, c'est vous qui l'installez\n",
+		"Vos conteneurs ne sont pas touchés.",
 	} {
 		r.must(want)
 	}
@@ -216,18 +215,18 @@ func TestInitIncludeExcludeAndModeFlags(t *testing.T) {
 	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	r.must("⚡ auto        partout")
+	r.must("Nouvelle version     installée automatiquement après 3 jours\n")
 	r = newInitRig(t)
 	if code := r.run("init", "--yes", "--exclude", "app,edge,other"); code != 1 {
 		t.Fatalf("tout exclu : code %d", code)
 	}
-	r.must("aucune pile retenue")
+	r.must("Aucune application choisie, rien n'est installé.")
 	r = newInitRig(t)
 	r.world = nil
 	if code := r.run("init", "--yes"); code != 1 {
 		t.Fatalf("aucune pile : code %d", code)
 	}
-	r.must("aucune pile Docker Compose")
+	r.must("Aucune application Docker Compose sur ce serveur")
 }
 
 func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
@@ -236,8 +235,9 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 1 {
 		t.Fatalf("code %d", code)
 	}
-	r.must(" existe déjà   rien n'est changé\n │\n │  Pour suivre une pile de plus :\n │       sudo dockbump add PILE\n")
-	r.must(" │  Pour tout refaire (l'ancien fichier est gardé en copie) :\n │       sudo dockbump init --force\n ╰─\n")
+	r.must(" dockbump est déjà en place, rien n'est changé.\n")
+	r.must("Suivre une pile de plus     sudo dockbump add PILE\n")
+	r.must("Tout refaire                sudo dockbump init --force\n")
 	if r.read() != "[edge]\n" || len(r.detected) != 0 {
 		t.Fatal("fichier existant : rien n'est détecté ni écrit")
 	}
@@ -251,8 +251,7 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 	if len(r.backups()) != 1 {
 		t.Fatalf("sauvegardes : %v", r.backups())
 	}
-	r.must(" ◆ Vos choix   à enregistrer dans " + r.cfg)
-	r.must(" ╰─ l'ancien fichier est gardé en copie (config.toml.bak-<date>)\n")
+	r.must("Vos réglages actuels sont remplacés, et gardés en copie.")
 	r.mustNot("-[edge]") // un aperçu en clair, pas un diff de tout le fichier
 	if b := r.backups(); len(b) == 1 {
 		r.must("copie de l'ancien fichier : " + b[0])
@@ -261,59 +260,75 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 
 func TestInitInteractiveSession(t *testing.T) {
 	r := newInitRig(t)
-	// numéros (une réponse incomprise d'abord), modes en une question (idem ; 2 n'est pas choisie), écriture
-	r.env.Stdin = lines("9", "3, 1", "rapide", "2=auto", "3=auto", "o")
+	// numéros (une réponse incomprise d'abord), application par application (idem ; 2 n'est pas choisie), délai, alertes, page, accord
+	r.env.Stdin = lines("9", "3, 1", "7", "3", "rapide", "2=auto", "3=auto", "3", "", "", "peut-être", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n\n[other]\nmode = \"auto\"\n") {
+	if got := r.read(); !strings.HasSuffix(got, strings.Replace(initMid, "3d", "7d", 1)+"[app]\nmode = \"notify\"\n\n[other]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	r.must("réponse non comprise : des numéros entre 1 et 3")
-	r.must("réponse non comprise : Entrée, un mode")
-	r.must(" ◆ Vos choix   à enregistrer dans " + r.cfg + "\n │\n │  📦 2 piles     app · other\n")
-	r.must(" │  🔔 prévenir    dès qu'une version sort ; c'est vous qui l'installez : app\n")
-	r.must(" │  ⚡ auto        installe seul les nouvelles versions, et vous le dit : other\n")
-	r.must(" │  ⏳ 3 jours     avant d'installer une nouvelle version, en auto\n")
-	r.mustNot("de côté")
-	r.must("✓ vos choix sont enregistrés")
-	if len(r.docker.mutated) != 0 {
-		t.Fatalf("sans réponse, le minuteur n'est pas activé : %v", r.docker.mutated)
+	for _, want := range []string{
+		"◆ 1/4  Quelles applications suivre ?", "Réponse non comprise : des numéros entre 1 et 3.", "✓ app, other\n",
+		"◆ 2/4  Quand une nouvelle version sort ?", "1. Me prévenir, je l'installe moi-même (conseillé)", "Réponse non comprise : un numéro entre 1 et 3.",
+		"Réponse non comprise : numéro=notify", "◆ Attendre combien de temps avant d'installer ?", "2. 3 jours (conseillé)",
+		"◆ 3/4  Où vous prévenir ?", "◆ 4/4  Voir l'état dans une page web ?",
+		"   Applications         app, other\n",
+		"   Nouvelle version     signalée, c'est vous qui l'installez : app\n",
+		"   Nouvelle version     installée automatiquement après 7 jours : other\n",
+		"   Vérification         toutes les heures\n   Alertes              plus tard\n   Page web             non\n",
+		"Réponse non comprise : o ou n.", "✓ vos choix sont enregistrés", " ✓ dockbump est en place\n",
+	} {
+		r.must(want)
 	}
-	for answers, want := range map[string]string{"": "[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n",
-		"auto": "[app]\nmode = \"auto\"\n\n[edge]\nmode = \"auto\"\n\n[other]\nmode = \"auto\"\n"} {
+	r.mustNot("de côté")
+	for mode, want := range map[string]string{"": "[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n",
+		"2": "[app]\nmode = \"auto\"\n\n[edge]\nmode = \"auto\"\n\n[other]\nmode = \"auto\"\n"} {
 		r = newInitRig(t)
-		r.env.Stdin = lines("tout", answers, "o")
+		r.env.Stdin = lines("", mode, "", "", "", "")
 		if code := r.run("init"); code != 0 {
 			t.Fatalf("code %d\n%s", code, r.out)
 		}
-		if got := r.read(); !strings.HasSuffix(got, want) {
-			t.Fatalf("mode %q : fichier :\n%s", answers, got)
+		if got := r.read(); !strings.HasSuffix(got, initMid+want) {
+			t.Fatalf("mode %q : fichier :\n%s", mode, got)
+		}
+		if asked := strings.Contains(r.out.String(), "Attendre combien de temps"); asked != (mode == "2") {
+			t.Fatalf("mode %q : délai demandé = %v", mode, asked)
 		}
 	}
 }
 
+// Rien n'est écrit, activé ni installé avant l'accord final, où que l'on s'arrête.
 func TestInitInteractiveStopsOrDeclinesWithoutWriting(t *testing.T) {
-	for name, answers := range map[string]*strings.Reader{
-		"réponses épuisées": lines("1"),
-		"aucune pile":       lines("", "q"),
-		"Entrée seule":      lines("", ""),
-		"refus d'écrire":    lines("1", "", "n"),
+	url, hits := hookServer(t)
+	for name, answers := range map[string][]string{
+		"aucune réponse": {}, "quitter": {"q"}, "au mode": {""}, "au délai": {"", "2"}, "aux alertes": {"", ""}, "à la page": {"", "", url},
+		"à l'accord": {"", "", url, "o"}, "refus": {"", "", url, "o", "n"},
 	} {
-		r := newInitRig(t)
-		r.env.Stdin = answers
+		r := newBareRig(t)
+		r.env.Stdin = strings.NewReader(strings.Join(append(answers, ""), "\n"))
 		if code := r.run("init"); code != 1 {
 			t.Fatalf("%s : code %d\n%s", name, code, r.out)
 		}
-		if _, there := exists(r.cfg); there {
-			t.Fatalf("%s : rien n'est écrit", name)
+		r.must("Installation annulée, rien n'a été changé.")
+		for _, f := range []string{r.cfgDir, r.stateDir, r.env.InstallBin, filepath.Join(r.env.UnitDir, serviceUnit)} {
+			if _, there := exists(f); there {
+				t.Fatalf("%s : %s est écrit", name, f)
+			}
 		}
+		if len(r.docker.mutated) != 0 {
+			t.Fatalf("%s : %v", name, r.docker.mutated)
+		}
+		r.mustNot("SECRET-TOKEN")
+	}
+	if len(*hits) != 3 { // l'adresse, elle, est essayée tout de suite
+		t.Fatalf("messages de test : %v", *hits)
 	}
 	r := newInitRig(t)
 	if code := r.run("--dry-run", "init", "--yes"); code != 0 {
 		t.Fatalf("simulation : code %d", code)
 	}
-	r.must("[simulation] rien n'est écrit")
+	r.must("[simulation] rien n'est installé ni écrit")
 	if _, there := exists(r.cfg); there {
 		t.Fatal("simulation : rien n'est écrit")
 	}
@@ -368,16 +383,18 @@ func TestInitInstallsEverythingItself(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(r.stateDir, "page")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("dossier page/ : %v %v", err, fi)
 	}
-	r.must("• installer l'unité systemd " + pageUnit + " (page de suivi, facultative ; jamais activée sans votre accord)\n")
 	if _, there := exists(r.cfg); !there {
 		t.Fatal("la configuration doit être écrite ensuite")
 	}
-	r.must("Ce que je vais faire")
-	r.must("• installer le binaire dans " + filepath.Dir(r.env.InstallBin) + "\n")
-	r.must("• installer l'unité systemd dockbump.service")
-	r.must("• créer " + r.cfgDir + ", " + r.stateDir + ", ")
-	r.must("✓ installé")
-	r.mustNot("Dossier du verrou") // le plan le crée : pas un problème à afficher
+	r.must("Écrit sur le serveur : ")
+	flat := strings.Join(strings.Fields(r.out.String()), " ")
+	for _, want := range []string{r.env.InstallBin, r.cfgDir, r.stateDir, "services systemd dockbump. Tout s'enlève avec sudo dockbump uninstall."} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("%q absent de :\n%s", want, r.out)
+		}
+	}
+	r.must("✓ dockbump installé")
+	r.mustNot("À régler") // le plan le crée : pas un problème à afficher
 	r.must("sudo systemctl enable --now dockbump.timer")
 }
 
@@ -394,9 +411,10 @@ func TestInitInstallNeedsRootAndAsksFirst(t *testing.T) {
 	}
 	r.fresh()
 	r.env.Euid = func() int { return 0 }
-	r.env.Stdin = strings.NewReader("n\n" + strings.Repeat("\n", 40))
+	r.env.Stdin = lines("", "", "", "", "n")
 	r.run("init")
-	r.must("installation ignorée")
+	r.must("Installer ? [O/n]")
+	r.must("Installation annulée")
 	if _, there := exists(r.env.InstallBin); there || len(r.docker.mutated) != 0 {
 		t.Fatal("refus : rien n'est installé")
 	}
@@ -407,7 +425,7 @@ func TestInitInstallDryRunNoInstallAndExistingUnitsAreKept(t *testing.T) {
 	if code := r.run("--dry-run", "init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("[simulation] rien n'est installé")
+	r.must("[simulation] rien n'est installé ni écrit")
 	if _, there := exists(r.env.InstallBin); there || len(r.docker.mutated) != 0 {
 		t.Fatal("simulation : rien n'est installé")
 	}
@@ -426,7 +444,7 @@ func TestInitInstallDryRunNoInstallAndExistingUnitsAreKept(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	// sans marqueur de version, c'est une unité ancienne : remplacée, l'ancienne gardée en sauvegarde
-	r.must("• mettre à jour l'unité systemd dockbump.service")
+	r.must("Mis à jour, l'ancien gardé en copie : dockbump.service")
 	if baks, _ := filepath.Glob(mine + ".bak-*"); len(baks) != 1 {
 		t.Fatalf("sauvegardes : %v", baks)
 	} else if b, _ := os.ReadFile(baks[0]); string(b) != "[Service]\n# adaptée\n" {
@@ -464,7 +482,7 @@ func TestInitUpdatesAnOutdatedUnitAfterABackup(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("• mettre à jour l'unité systemd dockbump.service")
+	r.must("Mis à jour, l'ancien gardé en copie : dockbump.service")
 	if b, _ := os.ReadFile(unit); string(b) != renderUnit(r.env, deploy.Service) {
 		t.Fatalf("unité non mise à jour :\n%s", b)
 	}
@@ -488,28 +506,33 @@ func TestInitUpdatesAnOutdatedUnitAfterABackup(t *testing.T) {
 	}
 }
 
-// Ce qui va bien tient en une ligne par groupe ; ce qui reste à faire vient à la fin, numéroté.
-func TestInitSummaryAndWhatIsLeftToDo(t *testing.T) {
+// Ce qui va bien tient en une ligne ; la fin ne donne que les commandes qui servent encore, jamais une vérification déjà en route.
+func TestInitSummaryAndTheLastScreen(t *testing.T) {
 	r := newInitRig(t)
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must(" │  ✓ Docker 27.0.1 · Compose 2.29.0 · buildx\n")
-	r.must(" │  ✓ GitHub et Docker Hub joignables\n")
-	r.mustNot("Webhook de notification") // pas un problème d'installation : dans « Reste à faire »
-	r.must(" ◆ Reste à faire   dans l'ordre\n │\n │  1. Brancher les notifications")
-	r.must("\n │       sudo dockbump set-webhook\n │\n │  2. Faire un premier passage")
-	r.must("\n │       sudo dockbump check\n │\n │  3. Seulement si ce passage dit « privée sans identifiants lisibles »")
-	r.must("\n │       sudo env DOCKER_CONFIG=" + r.stateDir + "/docker docker login <registre> -u <compte> --password-stdin\n")
-	r.must(" ╰─ Ensuite, pour un passage automatique toutes les heures (observation seulement, ni message ni installation) :\n        sudo systemctl enable --now dockbump.timer")
-	installEverything(r)
+	r.must("   ✓ Docker 27.0.1 · Compose 2.29.0 · Internet\n")
+	r.mustNot("Webhook de notification") // pas un problème d'installation
+	r.must(" ✓ dockbump est en place\n\n   Recevoir les alertes        sudo dockbump set-webhook\n   Vérifier toutes les heures  sudo systemctl enable --now dockbump.timer\n" +
+		"   Changer un réglage          sudo dockbump edit\n")
+	r.must("Sans alertes ni page web, rien ne vous préviendra")
+	r.mustNot("Première vérification")
 	r = newInitRig(t)
 	installEverything(r)
 	r.run("init", "--yes")
-	r.must(" ◆ C'est prêt   plus rien à faire\n")
-	r.must("\n │       sudo dockbump check\n")
-	r.mustNot("Reste à faire")
-	r.mustNot("systemctl enable")
+	r.must(" ✓ dockbump est en place\n\n   Votre page web              https://192.0.2.7:8095/\n   Changer un réglage          sudo dockbump edit\n")
+	for _, no := range []string{"set-webhook", "systemctl enable", "rien ne vous préviendra", "dockbump check", "⚠ Watchtower"} {
+		r.mustNot(no)
+	}
+	r = newInitRig(t) // présents mais lisibles par d'autres : la protection est rappelée
+	installEverything(r)
+	os.Chmod(filepath.Join(r.cfgDir, "webhook"), 0o644)
+	os.Chmod(filepath.Join(r.stateDir, "docker", "config.json"), 0o644)
+	r.run("init", "--yes")
+	r.must("peuvent lire l'adresse de vos alertes")
+	r.must("peuvent lire vos identifiants de registre")
+	r.must("chmod 600")
 }
 
 func TestParseModes(t *testing.T) {
@@ -532,8 +555,8 @@ func TestShortTexts(t *testing.T) {
 		t.Errorf("problème : %q", got)
 	}
 	for in, want := range map[string]string{
-		"base de données : une montée de version…": "base de données", "image épinglée par digest dans le compose : gérée à la main": "épinglée par digest",
-		"image construite localement (build dans le compose) : aucun registre": "construite ici", "proxy du socket Docker : on n'y touche pas": "proxy du socket",
+		"base de données : une montée de version…": "base de données", "image épinglée par digest dans le compose : gérée à la main": "version figée dans son fichier compose",
+		"image construite localement (build dans le compose) : aucun registre": "image construite sur ce serveur", "proxy du socket Docker : on n'y touche pas": "proxy d'accès à Docker",
 	} {
 		if got := shortReason(in); got != want {
 			t.Errorf("%q : %q", in, got)
@@ -552,9 +575,8 @@ func TestShortTexts(t *testing.T) {
 }
 
 // Une Entrée pressée pendant une attente n'est pas une réponse : sur un terminal, ce qui a été tapé avant la question est
-// oublié ; une réponse vide fait reposer la question.
-func TestTypeAheadIsDroppedAndAnEmptyAnswerAsksAgain(t *testing.T) {
-	r := newInitRig(t)
+// oublié.
+func TestTypeAheadIsDropped(t *testing.T) {
 	p := &prompter{r: bufio.NewReader(strings.NewReader("tapé trop tôt\nvraie réponse\n")), out: io.Discard}
 	if a, _ := p.ask("? "); a != "tapé trop tôt" { // sans terminal : rien n'est oublié
 		t.Fatalf("réponse %q", a)
@@ -562,13 +584,5 @@ func TestTypeAheadIsDroppedAndAnEmptyAnswerAsksAgain(t *testing.T) {
 	p.drop = func() bool { return true }
 	if _, err := p.ask("? "); err == nil {
 		t.Fatal("ce qui était déjà tapé doit être oublié")
-	}
-	r.env.Stdin = lines("", "1", "", "o")
-	if code := r.run("init"); code != 0 {
-		t.Fatalf("code %d\n%s", code, r.out)
-	}
-	r.must("tapez les numéros des piles à suivre")
-	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n") {
-		t.Fatalf("fichier :\n%s", got)
 	}
 }
