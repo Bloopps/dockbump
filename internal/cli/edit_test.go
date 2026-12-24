@@ -37,7 +37,7 @@ func TestListShowsFollowedStacksWithEffectiveSettingsAndSources(t *testing.T) {
 	}
 	for _, want := range []string{
 		"app — /srv/app",
-		"db : non suivi — base de données",
+		"db : non suivi — base de données sans version précise",
 		"web : auto, délai 3 j, 02:00-05:00, dépôt acme/app (certain, étiquette OCI source)",
 		"image ghcr.io/acme/app:1",
 		"dernière erreur : pull refusé",

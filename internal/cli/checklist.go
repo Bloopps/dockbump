@@ -100,12 +100,38 @@ const (
 
 var nextMode = map[string]string{"notify": "auto", "auto": "manual", "manual": "notify"}
 
-// effective : le mode qu'aura le service (le sien, sinon celui de la pile).
-func effective(c *candidate, sr *subRow) string {
-	if sr.mode != "" {
-		return sr.mode
+// inheritedMode : le mode d'un service sans réglage à part : celui de la pile, sauf qu'une base de données n'est jamais mise en auto par lui.
+func inheritedMode(c *candidate, sr *subRow) string {
+	if sr.db && c.mode == "auto" {
+		return "notify"
 	}
 	return c.mode
+}
+
+// effective : le mode qu'aura le service (le sien, sinon celui dont il hérite).
+func effective(c *candidate, sr *subRow) string {
+	return cmp.Or(sr.mode, inheritedMode(c, sr))
+}
+
+// setMode donne un mode à toute la pile. byName : il a été choisi pour elle, pas pour toutes à la fois ; « auto » vaut alors aussi pour
+// une pile faite seulement de bases de données.
+func (c *candidate) setMode(mode string, byName bool) {
+	alone := mode == "auto" && onlyDatabases(c)
+	c.mode = mode
+	if alone && !byName {
+		c.mode = "notify"
+	}
+	for _, sr := range c.subs {
+		sr.mode = ""
+		if alone && byName {
+			sr.mode = "auto"
+		}
+	}
+}
+
+// onlyDatabases : la pile n'a que des bases de données à suivre.
+func onlyDatabases(c *candidate) bool {
+	return len(c.subs) > 0 && !slices.ContainsFunc(c.subs, func(sr *subRow) bool { return !sr.db })
 }
 
 // stackDelay : le délai de la pile (le sien, sinon le commun) ; subDelay : celui du service (le sien, sinon la pile).
@@ -171,12 +197,16 @@ func (l *pickList) key(k string) int {
 		case it.sub == nil && !c.chosen:
 			c.chosen = true
 		case it.sub == nil:
-			c.mode = nextMode[c.mode]
+			if next := nextMode[c.mode]; onlyDatabases(c) {
+				c.setMode(next, true)
+			} else {
+				c.mode = next // les services réglés à part le restent
+			}
 		case !c.chosen || !it.sub.follow:
 			c.chosen, it.sub.follow = true, true
 		default:
 			it.sub.mode = nextMode[effective(c, it.sub)]
-			if it.sub.mode == c.mode {
+			if it.sub.mode == inheritedMode(c, it.sub) {
 				it.sub.mode = "" // revenu au mode de la pile : plus de réglage à part
 			}
 		}
@@ -254,6 +284,18 @@ func servicesCount(c *candidate) string {
 		return fmt.Sprintf("%d services", all)
 	}
 	return fmt.Sprintf("%d %s sur %d", on, plural(on, "service", "services"), all)
+}
+
+// subNote : ce qu'il faut savoir d'un service avant de le régler.
+func subNote(sr *subRow) string {
+	note := ""
+	if sr.db {
+		note += "   base de données"
+	}
+	if len(sr.names) > 1 {
+		note += "   même image : mis à jour ensemble"
+	}
+	return note
 }
 
 // pickKeys : les touches de la liste détaillée ; simpleKeys : celles de la liste simple ; detailKeys : sans effet dans celle-ci.
@@ -350,10 +392,7 @@ func (l *pickList) lines(p palette, width int) []string {
 			on, name, margin, note := c.chosen, c.st.Name, "", aside(p, c)
 			switch sr := it.sub; {
 			case sr != nil:
-				on, name, margin, note = c.chosen && sr.follow, strings.Join(sr.names, " + "), "    ", ""
-				if len(sr.names) > 1 {
-					note = p.dim("   même image : mis à jour ensemble")
-				}
+				on, name, margin, note = c.chosen && sr.follow, strings.Join(sr.names, " + "), "    ", p.dim(subNote(sr))
 			case openable(c):
 				name += map[bool]string{true: " ▾", false: " ▸"}[c.open]
 				note = p.dim("   "+servicesCount(c)) + note
@@ -376,14 +415,12 @@ func (l *pickList) lines(p palette, width int) []string {
 			if c.chosen && sr.follow {
 				box, note = p.box(true), ""
 				cols = modeCol(effective(c, sr), sr.mode != "") + "   " + delayCol(subDelay(c, sr, l.def), sr.delay != "")
-				if effective(c, sr) == "auto" && sr.mode != "" {
+				if effective(c, sr) == "auto" && c.mode != "auto" {
 					auto++
 				}
 			}
 			name := strings.Join(sr.names, " + ")
-			if len(sr.names) > 1 {
-				note += p.dim("   même image : mis à jour ensemble")
-			}
+			note += p.dim(subNote(sr))
 			line := fmt.Sprintf("    %s %s   %s", box, pad(name, nameW+9), cols)
 			out = append(out, p.bar(p.row(here, fit(line, note, less(inner, 2)))))
 			continue
@@ -517,12 +554,9 @@ func aside(p palette, c *candidate) string {
 	}
 	var cols []string
 	for _, r := range reasons {
-		n := len(byReason[r])
 		switch {
 		case len(c.follow) == 0 && len(c.problemsRaw) == 0:
 			cols = append(cols, p.dim(r))
-		case r == reasonDB:
-			cols = append(cols, p.dim(plural(n, "sans sa base de données", "sans ses bases de données")))
 		default:
 			cols = append(cols, p.dim("sans "+strings.Join(byReason[r], ", ")+" ("+r+")"))
 		}

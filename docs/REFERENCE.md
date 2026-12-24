@@ -355,7 +355,7 @@ codes_attendus = [200]
 | `delai` | racine, pile, service | `3d` | durée pendant laquelle une image doit rester identique avant d'être appliquée (`90m`, `6h`, `3d`…) ; sans effet hors `auto` |
 | `fenetre` | racine, pile, service | `""` (à toute heure) | plage horaire où l'on applique (on observe toujours) |
 | `maj_dockbump` | racine | `notify` | nouvelles versions de dockbump lui-même : `notify`, `auto` ou `manual` (voir « Nouvelles versions de dockbump ») |
-| `mode` | pile, service | `notify` | `auto` (applique), `notify` (prévient), `manual` (ne rien faire : jamais annoncé) |
+| `mode` | pile, service | `notify` | `auto` (applique ; pour une base de données, seulement écrit à son nom), `notify` (prévient), `manual` (ne rien faire : jamais annoncé) |
 | `plugins` | pile, service | `notify` (`manual` si le `mode` l'est ; jamais `auto` sans l'écrire) | mode des plugins Traefik de la pile (`auto`, `notify`, `manual`) ; voir « Plugins Traefik ». `auto` : `validate` exige l'API de Traefik |
 | `garder_ancienne_image` | racine, pile, service | `false` | ne pas supprimer l'image précédente après une mise à jour réussie |
 | `ignorer` | pile | `[]` | services de la pile à ne pas suivre (en plus des exclusions d'office) |
@@ -389,8 +389,7 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[pile]`.
 
 **Exclus d'office**, avec la raison affichée par `list`, `check` et `init` :
 
-- bases de données (`postgres`, `postgis`, `mysql`, `mariadb`, `mongo`, `redis`, `valkey`, `keydb`, `memcached`) : une montée de
-  version peut exiger une migration, à faire à la main ;
+- base de données dont l'étiquette ne fixe pas la série, ou dont le compose a changé (voir « Bases de données ») ;
 - Watchtower et les proxys du socket Docker ;
 - images construites localement (`build` dans le compose, ou image sans empreinte de registre) ; avec le stockage d'images
   containerd, une image construite sur l'hôte porte aussi une empreinte : c'est alors le registre qui tranche (image introuvable :
@@ -400,6 +399,27 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[pile]`.
 
 Une image **privée** (ghcr.io…) n'est lisible que si l'outil a des identifiants : `DOCKER_CONFIG` de l'unité (section « Fichiers de
 l'outil »), section `auths`. Un « credential helper » externe n'est pas appelé.
+
+**Bases de données.** Une base ne relit ses fichiers que dans la même série de versions ; passer à la suivante demande une migration, à
+faire à la main. L'outil n'installe jamais autre chose que l'étiquette du compose : une base est donc suivie quand cette étiquette fixe
+sa série.
+
+| Base | Suivie | Écartée |
+|---|---|---|
+| `postgres`, `postgresql`, `postgis` | `17`, `17.5`, `17-alpine` (avant la 10 : `9.6`) | `latest`, `alpine`, sans étiquette |
+| `pgvector`, `timescaledb` | étiquette avec `pg17` | les autres |
+| `mysql`, `mariadb`, `mongo`, `mongodb` | `8.4`, `11.4.7` : le deuxième nombre est aussi une série | `8`, `11`, `lts`, `latest` |
+| `redis`, `valkey`, `keydb`, `memcached` | `8`, `7.4-alpine` | `alpine`, `latest` |
+
+- **Mode** : `auto` écrit pour la pile ne vaut pas pour ses bases, qui préviennent. Pour en installer une seule :
+  `[pile.service]` avec `mode = "auto"`, ou `edit`, « Services ».
+- Le conteneur doit avoir été créé avec l'image que demande le compose. Sinon (par exemple `postgres:17` changé en `postgres:18` sans
+  relancer), elle est écartée : ce changement se fait à la main.
+- La plupart n'ont pas de releases sur GitHub : leurs nouvelles versions sont annoncées, mais pas leurs avis de sécurité.
+- L'outil ne sauvegarde rien. Remettre l'ancienne version (`revert`) peut échouer si la nouvelle a déjà changé les fichiers, même dans la
+  série (MySQL ne sait pas revenir en arrière) : gardez une sauvegarde récente.
+- Une étiquette comme `17` peut changer de système de base (Debian 12 vers 13), et avec lui l'ordre de tri des textes : PostgreSQL le signale
+  dans son journal et demande un `REINDEX`. Une étiquette qui fixe le système, `17-bookworm`, l'évite.
 
 **Version par correspondance d'empreinte.** Pour une étiquette flottante (`latest`, `1`, `main`…), l'outil compare l'empreinte de
 l'image (digest d'index) à celles des étiquettes versionnées du même dépôt d'images : Docker Hub par son API d'étiquettes puis

@@ -169,6 +169,12 @@ func (s *menuStack) subs() []*subRow {
 	return s.cand.subs
 }
 
+// isDatabase : le service est une base de données.
+func (m *menu) isDatabase(sc scope) bool {
+	st := m.stackOf(sc.stack)
+	return st != nil && slices.ContainsFunc(st.subs(), func(sr *subRow) bool { return sr.db && slices.Contains(sr.names, sc.service) })
+}
+
 func (s *menuStack) follows(sr *subRow) bool {
 	return !slices.ContainsFunc(sr.names, func(n string) bool { return slices.Contains(s.ign, n) })
 }
@@ -203,6 +209,9 @@ func (m *menu) inherited(vs values, sc scope, s *setting) ([]string, string) {
 	}
 	for _, u := range up {
 		if v := vs[u.sc][s.key]; v != nil {
+			if s.key == keyMode && v[0] == "auto" && m.isDatabase(sc) {
+				return []string{"notify"}, "base de données : auto seulement si vous le choisissez ici"
+			}
 			return v, u.from
 		}
 	}
@@ -301,6 +310,9 @@ func (m *menu) blocked(t target, s *setting, v string) string {
 			return "Auto impossible pour l'instant : l'API de Traefik ne répond pas (" + st.noAPI + "). Préparation : docs/DEPLOIEMENT.md, « Plugins Traefik »."
 		}
 	}
+	if st := m.stackOf(t.stack); s.key == keyMode && v == "auto" && len(t.services) == 0 && st != nil && st.cand != nil && onlyDatabases(st.cand) {
+		return "Une base de données ne passe en auto que si vous le choisissez pour elle, dans « Services »."
+	}
 	return ""
 }
 
@@ -385,7 +397,7 @@ func (m *menu) settingRows(t target, adv bool) []menuRow {
 
 // showServices : la pile a des services à régler ou à écarter un par un.
 func (m *menu) showServices(st *menuStack) bool {
-	if len(st.subs()) > 1 || len(st.ign) > 0 {
+	if len(st.subs()) > 1 || len(st.ign) > 0 || (st.cand != nil && onlyDatabases(st.cand)) {
 		return true
 	}
 	for _, n := range st.services {

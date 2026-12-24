@@ -180,3 +180,26 @@ func TestBuildPluginsModeOfAnAutoServiceIsNotify(t *testing.T) {
 		}
 	}
 }
+
+// « auto » écrit pour la pile ne vaut pas pour sa base : elle prévient, sauf réglage à son nom.
+func TestADatabaseIsInstalledOnlyWhenAskedForItself(t *testing.T) {
+	db := svc("app", "db", "postgres:17")
+	db.Database = true
+	st := []*stacks.Stack{{Name: "app", Services: []*stacks.Service{db, svc("app", "web", "ghcr.io/acme/app:1")}}}
+	for text, want := range map[string]string{
+		"[app]\nmode = \"auto\"\n":                              "notify",
+		"[app]\nmode = \"auto\"\n[app.db]\ndelai = \"7d\"\n":    "notify",
+		"[app]\nmode = \"auto\"\n[app.db]\nmode = \"auto\"\n":   "auto",
+		"[app]\nmode = \"notify\"\n[app.db]\nmode = \"auto\"\n": "auto",
+		"[app]\nmode = \"manual\"\n":                            "manual",
+		"[app]\n":                                               "notify",
+	} {
+		res := Build(choices(t, text), st, nil)
+		if len(res.Services) != 2 || !res.Services[0].Database || res.Services[1].Database || res.Services[0].Mode != want {
+			t.Errorf("%q : mode %q, attendu %q", text, res.Services[0].Mode, want)
+		}
+		if strings.HasPrefix(text, "[app]\nmode = \"auto\"") && res.Services[1].Mode != "auto" {
+			t.Errorf("%q : l'application reste en auto", text)
+		}
+	}
+}

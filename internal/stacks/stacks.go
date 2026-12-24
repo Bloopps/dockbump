@@ -72,6 +72,7 @@ type Service struct {
 	Image       string      // image cible selon le compose ("" si illisible)
 	DependsOn   []string    // services dont il dépend (compose, à défaut étiquette du conteneur)
 	Group       string      // identifiant du groupe (image + emplacement) partagé avec d'autres services : mis à jour ensemble ("" sinon)
+	Database    bool        // base de données : « auto » ne lui vient que d'un réglage à son nom (plan.go)
 	Excluded    string      // raison d'exclusion d'office ("" : suivi)
 	Problem     string      // détection impossible pour ce service ("" : rien)
 }
@@ -350,6 +351,9 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 				s.Image = d.Image
 				s.DependsOn = dependsOn(d.DependsOn)
 				s.Excluded = exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")
+				if s.Database = isDatabase(d.Image); s.Database && s.Excluded == "" {
+					s.Excluded = databaseExclusion(d.Image, s.Containers)
+				}
 				if s.Image == "" && s.Excluded == "" {
 					s.Problem = "aucune image dans le compose"
 				}
@@ -376,6 +380,9 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 			}
 			s := &Service{Stack: name, Name: svcName, Image: d.Image, DependsOn: dependsOn(d.DependsOn),
 				Excluded: exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")}
+			if s.Database = isDatabase(d.Image); s.Database && s.Excluded == "" {
+				s.Excluded = databaseExclusion(d.Image, nil)
+			}
 			if s.Excluded == "" {
 				s.Problem = "déclaré dans le compose, aucun conteneur (même arrêté)"
 			}
@@ -494,7 +501,7 @@ func Watchtowers(run dockerx.Runner) []string {
 	return out
 }
 
-// roleExclusion : bases de données, Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
+// roleExclusion : Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
 func roleExclusion(image string) string {
 	last := shortImage(image)
 	switch {
@@ -502,11 +509,6 @@ func roleExclusion(image string) string {
 		return "Watchtower : met à jour les conteneurs lui-même, à ne pas mélanger"
 	case strings.Contains(last, "socket-proxy"):
 		return "proxy du socket Docker : on n'y touche pas automatiquement"
-	}
-	for _, db := range []string{"postgres", "postgis", "mysql", "mariadb", "mongo", "redis", "valkey", "keydb", "memcached"} {
-		if last == db || last == db+"ql" {
-			return "base de données : une montée de version peut exiger une migration, à faire à la main, avec sauvegarde"
-		}
 	}
 	return ""
 }

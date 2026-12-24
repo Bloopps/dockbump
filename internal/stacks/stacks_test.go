@@ -167,7 +167,7 @@ func detect(t *testing.T, f *fakeDocker, only map[string]bool) []*Stack {
 }
 
 // Ordre par dépendances, image cible lue dans le compose (pas celle du conteneur), groupes par image identique,
-// base de données exclue avec sa raison.
+// base de données reconnue.
 func TestDetect_OrderGroupsExclusions(t *testing.T) {
 	f := &fakeDocker{
 		cons: []rawContainer{
@@ -195,7 +195,7 @@ func TestDetect_OrderGroupsExclusions(t *testing.T) {
 	if web.Image != "ghcr.io/o/app:v2" || !strings.HasPrefix(web.Group, "ghcr.io/o/app:v2|/srv/t|") || web.FullName() != "boutique/web" {
 		t.Errorf("web : %+v", web)
 	}
-	if db := find(t, st, "db"); !strings.Contains(db.Excluded, "base de données") || db.Group != "" {
+	if db := find(t, st, "db"); db.Excluded != "" || !db.Database || db.Group != "" || web.Database {
 		t.Errorf("db : %+v", db)
 	}
 	if len(f.calls) != 4 {
@@ -346,8 +346,7 @@ func TestDependsOnFallsBackToLabel(t *testing.T) {
 
 func TestRoleExclusion(t *testing.T) {
 	cases := map[string]bool{
-		"postgres:17-alpine": true, "ghcr.io/immich-app/postgres:18": true, "valkey/valkey:8@sha256:x": true,
-		"nicholas-fedor/watchtower:latest": true, "wollomatic/socket-proxy:1": true, "mariadb": true,
+		"nicholas-fedor/watchtower:latest": true, "wollomatic/socket-proxy:1": true,
 		"traefik:v3.6": false, "ghcr.io/o/postgres-backup:1": false, "x/redisinsight:1": false,
 	}
 	for img, want := range cases {

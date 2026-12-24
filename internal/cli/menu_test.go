@@ -36,8 +36,8 @@ fenetre = "02:00-05:00"
 
 // menuWorld : « app » (web, worker et api liés, cron, base écartée), « edge » (Traefik), « other » (non suivie).
 func menuWorld() []*stacks.Stack {
-	db := stackSvc("app", "db", "postgres:17")
-	db.Excluded = "base de données : écartée d'office"
+	db := stackSvc("app", "db", "postgres")
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	api, worker := stackSvc("app", "api", "ghcr.io/acme/back:1"), stackSvc("app", "worker", "ghcr.io/acme/back:1")
 	api.Group, worker.Group = "g", "g"
 	return []*stacks.Stack{
@@ -147,7 +147,7 @@ func TestMenuHomeAndStackScreens(t *testing.T) {
 		t.Fatal("plugins montrés sans Traefik")
 	}
 	openRow(t, m, "Services")
-	mustHave(t, screenText(m), "[x] web", "1 réglage à part", "[x] api + worker", "même image : mis à jour ensemble", "[ ] cron", "non suivi", "écarté d'office : base de données")
+	mustHave(t, screenText(m), "[x] web", "1 réglage à part", "[x] api + worker", "même image : mis à jour ensemble", "[ ] cron", "non suivi", "écarté d'office : base sans version précise")
 	press(m, keyEsc, "q")
 	if len(m.screens) != 1 {
 		t.Fatal("Échap et q reviennent en arrière")

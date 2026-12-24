@@ -89,6 +89,8 @@ type Service struct {
 	TraefikPlugins []traefik.Plugin
 	// PluginsMode : mode des plugins Traefik (réglage « plugins », à défaut DefaultPluginsMode du mode du service).
 	PluginsMode string
+	// Database : base de données ; la plupart n'ont pas de releases sur GitHub, et ce n'est pas à corriger.
+	Database bool
 
 	// Champs détectés (nouveau format) : pile, projet Compose, fichiers d'environnement.
 	Stack    string

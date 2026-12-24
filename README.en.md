@@ -85,7 +85,9 @@ The 3 days can be changed, and you can limit installations to certain hours, at 
 - **Back up your data.** dockbump updates applications, it does not back anything up. If the new version converted its database, the old one
   may refuse to start.
 - **A failed update is not undone by itself.** You get an alert, and `revert` puts the old version back.
-- **Databases are never updated**, nor are images built on your server or pinned by digest (`@sha256:…`).
+- **A database never moves to another major version**: dockbump follows it only if its version is written in the compose file
+  (`postgres:17`, not `postgres:latest`). It notifies you, and installs on its own only if you choose so for that database.
+- **Not followed**: images built on your server and images pinned by digest (`@sha256:…`).
 - **The status page has no password.** It is optional and cannot change anything, but your whole local network can see it.
 - Podman and the old `docker-compose` command are not supported.
 

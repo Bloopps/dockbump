@@ -125,6 +125,13 @@ func TestView_WatchLimits(t *testing.T) {
 		b.cycle(u, false)
 		got := facts(u.View().Check)
 		b.in(want, got, level)
+		if level == "none" { // une base de données : rien à corriger, rien à dire
+			u.cfg.Services[0].Database = true
+			b.cycle(u, false)
+			if got := facts(u.View().Check); strings.Contains(got, "aucun dépôt") {
+				t.Errorf("base de données : %s", got)
+			}
+		}
 		if level == "probable" {
 			b.in("warn|traefik|version introuvable (ni étiquette, ni empreinte connue du registre) : avis de sécurité non évalués", got)
 		}

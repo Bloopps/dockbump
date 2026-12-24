@@ -279,10 +279,7 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 	}
 	all := func(mode string) {
 		for _, x := range chosen {
-			x.mode = mode
-			for _, sr := range x.subs {
-				sr.mode = ""
-			}
+			x.setMode(mode, false)
 		}
 	}
 	switch kinds[c.cur] {
@@ -376,8 +373,8 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 					skipped = append(skipped, name)
 					continue
 				}
-				if sr.mode != "" && sr.mode != m {
-					byMode[sr.mode] = append(byMode[sr.mode], name)
+				if own := effective(c, sr); own != m {
+					byMode[own] = append(byMode[own], name)
 				}
 				if sr.delay != "" && sr.delay != stackDelay(c, def) {
 					byDelay[sr.delay] = append(byDelay[sr.delay], name)

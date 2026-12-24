@@ -175,8 +175,8 @@ const initMid = "delai = \"3d\"\n\n# Une section par pile suivie ; une pile abse
 // --yes : toutes les piles qui ont quelque chose à suivre, en notify ; jamais auto sans le demander.
 func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
 	r := newInitRig(t)
-	only := stackSvc("dbonly", "db", "postgres:17")
-	only.Excluded = "base de données : écartée d'office"
+	only := stackSvc("dbonly", "db", "postgres")
+	only.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	broken := stackSvc("broken", "web", "nginx")
 	broken.Problem = "fichier compose illisible"
 	r.world = append(r.world, &stacks.Stack{Name: "dbonly", Services: []*stacks.Service{only}}, &stacks.Stack{Name: "broken", Services: []*stacks.Service{broken}})
@@ -192,7 +192,7 @@ func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
 		t.Fatalf("droits %v", fi.Mode())
 	}
 	for _, want := range []string{
-		" ◆ Applications trouvées\n\n   1. app      sans sa base de données\n", "4. dbonly   rien à suivre : base de données\n",
+		" ◆ Applications trouvées\n\n   1. app      sans db (base sans version précise)\n", "4. dbonly   rien à suivre : base sans version précise\n",
 		"5. broken   ✗ web : fichier compose illisible\n", "✓ vos choix sont enregistrés",
 		"   Applications         app, edge, other\n", "   Nouvelle version     signalée, c'est vous qui l'installez\n",
 		"Vos conteneurs ne sont pas touchés.",
@@ -555,7 +555,7 @@ func TestShortTexts(t *testing.T) {
 		t.Errorf("problème : %q", got)
 	}
 	for in, want := range map[string]string{
-		"base de données : une montée de version…": "base de données", "image épinglée par digest dans le compose : gérée à la main": "version figée dans son fichier compose",
+		"base de données sans version précise : avec l'étiquette « construite »": "base sans version précise", "image épinglée par digest dans le compose : gérée à la main": "version figée dans son fichier compose",
 		"image construite localement (build dans le compose) : aucun registre": "image construite sur ce serveur", "proxy du socket Docker : on n'y touche pas": "proxy d'accès à Docker",
 	} {
 		if got := shortReason(in); got != want {

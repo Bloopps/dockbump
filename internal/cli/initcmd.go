@@ -37,6 +37,7 @@ type subRow struct {
 	delay  string
 	window *string // fenêtre à part, reprise d'une version 0.1 (nil : la commune)
 	group  string
+	db     bool // base de données : jamais en auto sans un réglage à son nom
 }
 
 // named : un service et une raison.
@@ -65,7 +66,7 @@ func describeCandidates(detected []*stacks.Stack) []*candidate {
 						continue
 					}
 				}
-				c.subs = append(c.subs, &subRow{names: []string{s.Name}, follow: true, group: s.Group})
+				c.subs = append(c.subs, &subRow{names: []string{s.Name}, follow: true, group: s.Group, db: s.Database})
 			}
 		}
 		out = append(out, c)
@@ -166,7 +167,9 @@ func (s *setup) pickByFlags(cands []*candidate) {
 			c.chosen = false
 		}
 		if given || !c.preset {
-			c.mode = mode
+			if c.mode = mode; mode == "auto" && onlyDatabases(c) {
+				c.mode = "notify"
+			}
 		}
 	}
 }
@@ -244,10 +247,7 @@ func (s *setup) askEach(cands []*candidate) error {
 			continue
 		}
 		for _, i := range picked {
-			cands[i].mode = cmp.Or(modes[i], all, "notify")
-			for _, sr := range cands[i].subs {
-				sr.mode = ""
-			}
+			cands[i].setMode(cmp.Or(modes[i], all, "notify"), modes[i] != "")
 		}
 		return nil
 	}
@@ -317,7 +317,7 @@ func initText(chosen []*candidate, date, def, window string) string {
 				continue
 			}
 			var keys string
-			if sr.mode != "" && sr.mode != c.mode {
+			if sr.mode != "" && sr.mode != inheritedMode(c, sr) {
 				keys += "mode = " + tomlQuote(sr.mode) + "\n"
 			}
 			if sr.delay != "" && sr.delay != stackDelay(c, def) {
@@ -355,11 +355,11 @@ func (c *candidate) following() bool {
 
 // hasAuto : la pile, ou l'un de ses services suivis, est en auto.
 func (c *candidate) hasAuto() bool {
-	if c.mode == "auto" {
-		return true
+	if len(c.subs) == 0 {
+		return c.mode == "auto"
 	}
 	for _, sr := range c.subs {
-		if sr.follow && sr.mode == "auto" {
+		if sr.follow && effective(c, sr) == "auto" {
 			return true
 		}
 	}

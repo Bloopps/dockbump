@@ -11,10 +11,10 @@ import (
 )
 
 func pickCands() []*candidate {
-	db := stackSvc("app", "db", "postgres:17")
-	db.Excluded = "base de données : écartée d'office"
-	only := stackSvc("dbonly", "db", "postgres:17")
-	only.Excluded = "base de données : écartée d'office"
+	db := stackSvc("app", "db", "postgres")
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	only := stackSvc("dbonly", "db", "postgres")
+	only.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "dbonly", Services: []*stacks.Service{only}},
@@ -95,9 +95,9 @@ func TestPickListScreen(t *testing.T) {
 	got := strings.Join(l.lines(palette{}, 0), "\n")
 	for _, want := range []string{
 		" │  ↑↓ bouger · Espace cocher · → services · m prévenir ou auto · d délai",
-		" │    [x] app        1 service    prévenir   3 j    sans sa base de données",
+		" │    [x] app        1 service    prévenir   3 j    sans db (base sans version précise)",
 		" │  > [x] edge       1 service    auto       3 j",
-		" │  Rien à suivre ici :\n │        dbonly     base de données",
+		" │  Rien à suivre ici :\n │        dbonly     base sans version précise",
 		" │  2 applications cochées · 1 en auto",
 	} {
 		if !strings.Contains(got, want) {
@@ -110,7 +110,7 @@ func TestPickListScreen(t *testing.T) {
 		t.Errorf("liste simple : %+v", simple.rows[0])
 	}
 	got = strings.Join(simple.lines(palette{flat: true}, 0), "\n")
-	want := " ◆ 1/4  Quelles applications suivre ?\n\n     [x] app        sans sa base de données\n   > [ ] edge\n\n   Rien à suivre ici :\n         dbonly     base de données\n\n" +
+	want := " ◆ 1/4  Quelles applications suivre ?\n\n     [x] app        sans db (base sans version précise)\n   > [ ] edge\n\n   Rien à suivre ici :\n         dbonly     base sans version précise\n\n" +
 		"   1 application cochée\n   ↑↓ bouger · Espace cocher · a tout · Entrée valider · q quitter"
 	if got != want {
 		t.Errorf("liste simple :\n%s\nattendu :\n%s", got, want)
@@ -255,7 +255,7 @@ func groupedCands() []*candidate {
 	web, admin, migrate := stackSvc("boutique", "web", "ghcr.io/x/t:main"), stackSvc("boutique", "admin", "ghcr.io/x/t:main"), stackSvc("boutique", "migrate", "ghcr.io/x/m:1")
 	web.Group, admin.Group = "g1", "g1"
 	db := stackSvc("boutique", "db", "postgres:18")
-	db.Excluded = "base de données : écartée d'office"
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
 		{Name: "boutique", Services: []*stacks.Service{db, migrate, web, admin}},

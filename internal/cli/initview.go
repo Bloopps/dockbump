@@ -293,12 +293,10 @@ func serverSection(p palette, checks []check, steps []installStep, log func(stri
 }
 
 // shortReason : la raison d'une exclusion d'office en quelques mots.
-const reasonDB = "base de données"
-
 func shortReason(excluded string) string {
 	switch r := strings.ToLower(excluded); {
-	case strings.Contains(r, "base de données"):
-		return reasonDB
+	case strings.HasPrefix(r, "base de données"): // avant les autres : sa raison cite un nom d'image
+		return strings.Replace(firstClause(excluded), "base de données", "base", 1)
 	case strings.Contains(r, "épinglée"):
 		return "version figée dans son fichier compose"
 	case strings.Contains(r, "construite") || strings.Contains(r, "jamais tirée"):

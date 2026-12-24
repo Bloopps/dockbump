@@ -82,8 +82,9 @@ Les 3 jours se changent, et vous pouvez limiter les installations à certaines h
 - **Sauvegardez vos données.** dockbump met à jour des applications, il ne sauvegarde rien. Si la nouvelle version a transformé sa base de
   données, l'ancienne peut refuser de démarrer.
 - **Une mise à jour qui échoue n'est pas annulée toute seule.** Vous recevez une alerte, et `revert` remet l'ancienne version.
-- **Les bases de données ne sont jamais mises à jour**, ni les images construites sur votre serveur, ni celles figées par une empreinte
-  (`@sha256:…`).
+- **Une base de données ne change jamais de version majeure** : dockbump ne la suit que si sa version est écrite dans le compose
+  (`postgres:17`, pas `postgres:latest`). Il vous prévient ; il ne l'installe seul que si vous le choisissez pour elle.
+- **Ne sont pas suivies** : les images construites sur votre serveur et celles figées par une empreinte (`@sha256:…`).
 - **La page de suivi n'a pas de mot de passe.** Elle est facultative et ne permet pas d'agir, mais tout votre réseau local peut la voir.
 - Podman et l'ancienne commande `docker-compose` ne sont pas gérés.
 

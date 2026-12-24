@@ -88,8 +88,8 @@ func stackSvc(stack, name, image string) *stacks.Service {
 
 // defaultWorld : « app » (web, base écartée d'office), « edge » (Traefik), « other » (non suivie au départ).
 func defaultWorld() []*stacks.Stack {
-	db := stackSvc("app", "db", "postgres:17")
-	db.Excluded = "base de données : écartée d'office"
+	db := stackSvc("app", "db", "postgres")
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	return []*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},

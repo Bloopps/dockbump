@@ -76,7 +76,11 @@ func Build(ch *config.Choices, detected []*stacks.Stack, traefikOf TraefikFunc) 
 				res.Skipped = append(res.Skipped, Skip{full, d.Excluded})
 				continue
 			}
-			svc := service(ch.Resolve(sc.Name, d.Name), st, d, groups[d.Group])
+			rules := ch.Resolve(sc.Name, d.Name)
+			if d.Database && rules.Mode == "auto" && !ch.OwnMode(sc.Name, d.Name) { // une base ne s'installe seule que si on l'a demandé pour elle
+				rules.Mode = "notify"
+			}
+			svc := service(rules, st, d, groups[d.Group])
 			if d.Problem == "" && stacks.IsTraefik(d.Image) && len(d.Containers) > 0 && traefikOf != nil {
 				ti := traefikOf(d.Containers[0].ID)
 				svc.TraefikConfig, svc.TraefikPlugins = ti.ConfigFile, ti.ArgPlugins
@@ -157,7 +161,7 @@ func service(e config.Effective, st *stacks.Stack, d *stacks.Service, group stri
 		Mode: e.Mode, Cooldown: e.Delai, Group: group, HealthTimeout: e.AttenteSante, Window: e.Fenetre,
 		SmokeURL: e.VerifierURL, SmokeExpect: e.Codes, Advisories: e.Depot, MinSeverity: e.SeveriteMin,
 		SecurityCooldown: e.DelaiSecurite, SecurityPolicy: e.Securite, Cleanup: !e.Garder,
-		ReleaseNotes: e.Notes, ReleaseNotesIgnore: e.NotesIgnorer, Problem: d.Problem, PluginsMode: e.Plugins,
+		ReleaseNotes: e.Notes, ReleaseNotesIgnore: e.NotesIgnorer, Problem: d.Problem, PluginsMode: e.Plugins, Database: d.Database,
 	}
 	if svc.PluginsMode == "" {
 		svc.PluginsMode = config.DefaultPluginsMode(e.Mode)

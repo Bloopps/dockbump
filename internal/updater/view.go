@@ -269,7 +269,7 @@ func (u *Updater) viewWatch(e *Eval) {
 		return "sudo dockbump edit   →   depot = \"" + repo + "\" dans " + table
 	}
 	switch {
-	case r == nil:
+	case r == nil, r.Repo == "" && e.Svc.Database:
 	case r.Repo == "":
 		u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "aucun dépôt GitHub trouvé : ni avis ni notes de release", More: []string{edit("propriétaire/dépôt")}})
 	case len(r.Others) > 0:

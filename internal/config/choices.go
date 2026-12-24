@@ -141,6 +141,12 @@ func (c *Choices) Resolve(stack, service string) Effective {
 	return e
 }
 
+// OwnMode : le mode est écrit pour ce service lui-même ([pile.service]), pas hérité.
+func (c *Choices) OwnMode(stack, service string) bool {
+	s := c.Stack(stack)
+	return s != nil && s.Services[service] != nil && s.Services[service].Mode != nil
+}
+
 // Clés permises à chaque niveau.
 var (
 	advancedKeys = []string{"delai_securite", "severite_min", "securite", "attente_sante"}
