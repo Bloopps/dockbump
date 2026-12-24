@@ -244,7 +244,7 @@ Commandes :
   notify-test         envoie un message de test
   set-webhook         enregistre l'URL de notification (saisie masquée ou entrée standard, jamais en argument), détecte son format et envoie un test
   init                installe (binaire, dossiers, unités systemd), vérifie, puis propose les piles détectées à suivre (--check : vérifications seules ; --no-install : sans installer)
-  init --passage run  le passage automatique suit vos choix (prévient, installe ce qui est en auto) ; check : il observe seulement
+  init --passage run  la vérification automatique applique vos choix (prévient, installe les applications en auto) ; check : observation seule
   add PILE... [--mode M]  suit une pile de plus (aperçu, confirmation, sauvegarde)
   edit [PILE]         change tous les réglages dans un menu ; résumé, confirmation et sauvegarde avant d'écrire
                       (--fichier : ouvre le fichier lui-même dans nano, ou $EDITOR)

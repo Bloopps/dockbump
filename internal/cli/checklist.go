@@ -300,8 +300,8 @@ func subNote(sr *subRow) string {
 
 // pickKeys : les touches de la liste détaillée ; simpleKeys : celles de la liste simple ; detailKeys : sans effet dans celle-ci.
 var (
-	pickKeys   = []string{"↑↓ bouger", "Espace cocher", "→ services", "m prévenir ou auto", "d délai", "a tout", "Entrée valider", "q quitter"}
-	simpleKeys = []string{"↑↓ bouger", "Espace cocher", "→ services", "a tout", "Entrée valider", "q quitter"}
+	pickKeys   = []string{"↑↓ naviguer", "Espace cocher", "→ services", "m mode", "d délai", "a tout cocher", "Entrée valider", "q quitter"}
+	simpleKeys = []string{"↑↓ naviguer", "Espace cocher", "→ services", "a tout cocher", "Entrée valider", "q quitter"}
 	detailKeys = []string{"m", "M", "d", "D"}
 )
 
@@ -454,12 +454,12 @@ func (l *pickList) lines(p palette, width int) []string {
 		out = append(out, p.bar(p.row(here, fit(line, extra, less(inner, 2)))))
 	}
 	if len(l.other) > 0 {
-		out = append(out, p.gap(), p.bar(p.dim("Rien à suivre ici :")))
+		out = append(out, p.gap(), p.bar(p.dim("Aucun service à suivre :")))
 	}
 	for _, c := range l.other {
 		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c), inner)))
 	}
-	total := fmt.Sprintf("%d %s", n, plural(n, "application cochée", "applications cochées"))
+	total := fmt.Sprintf("%d %s", n, plural(n, "application sélectionnée", "applications sélectionnées"))
 	if auto > 0 {
 		total += fmt.Sprintf(" · %d en auto", auto)
 	}
@@ -480,7 +480,7 @@ func (l *pickList) answer() string {
 				}
 			}
 			if len(left) > 0 {
-				name += " (sans " + strings.Join(left, ", ") + ")"
+				name += " (hors " + strings.Join(left, ", ") + ")"
 			}
 			names = append(names, name)
 			if c.hasAuto() {
@@ -494,9 +494,9 @@ func (l *pickList) answer() string {
 	case l.simple:
 		return strings.Join(names, ", ")
 	}
-	how := "aucune installée automatiquement"
+	how := "aucune en mode auto"
 	if auto > 0 {
-		how = fmt.Sprintf("%d %s automatiquement", auto, plural(auto, "installée", "installées"))
+		how = fmt.Sprintf("dont %d en mode auto", auto)
 	}
 	return fmt.Sprintf("%d %s, %s", len(names), plural(len(names), "application", "applications"), how)
 }
@@ -558,7 +558,7 @@ func aside(p palette, c *candidate) string {
 		case len(c.follow) == 0 && len(c.problemsRaw) == 0:
 			cols = append(cols, p.dim(r))
 		default:
-			cols = append(cols, p.dim("sans "+strings.Join(byReason[r], ", ")+" ("+r+")"))
+			cols = append(cols, p.dim("non suivi : "+strings.Join(byReason[r], ", ")+" ("+r+")"))
 		}
 	}
 	if len(cols) == 0 && len(c.follow) == 0 && len(c.problemsRaw) == 0 {

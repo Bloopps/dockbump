@@ -168,7 +168,7 @@ func (c *choice) ask(env *Env, p palette, pr *prompter, log func(string)) error 
 			c.cur = i
 			break
 		}
-		log("   Réponse non comprise : un numéro entre 1 et " + strconv.Itoa(len(c.opts)) + ".")
+		log("   Réponse non valide : un numéro entre 1 et " + strconv.Itoa(len(c.opts)) + ".")
 	}
 	log(p.answer(c.opts[c.cur].label))
 	return nil

@@ -49,7 +49,7 @@ func (m *menu) title() string {
 // keysHelp : les touches utiles sur la ligne r.
 func (m *menu) keysHelp(r menuRow) string {
 	sc := m.top()
-	keys := []string{"↑↓ bouger"}
+	keys := []string{"↑↓ naviguer"}
 	add := func(s string) { keys = append(keys, s) }
 	switch {
 	case !r.pick:

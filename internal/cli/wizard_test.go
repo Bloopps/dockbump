@@ -35,13 +35,13 @@ func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 		t.Fatalf("droits %v", fi.Mode())
 	}
 	r.must("✓ message de test envoyé (webhook)")
-	r.must("Alertes              webhook\n")
+	r.must("Notifications        webhook\n")
 	if !slices.Contains(r.docker.mutated, enableTimer) {
 		t.Fatalf("minuteur : %v", r.docker.mutated)
 	}
-	r.must("✓ vérification toutes les heures activée")
-	r.must("Première vérification en cours, environ une minute.")
-	for _, no := range []string{"set-webhook", timerOnCmd, "SECRET-TOKEN", "rien ne vous préviendra", "dockbump check"} {
+	r.must("✓ Vérification automatique activée")
+	r.must("Première vérification en cours (environ une minute).")
+	for _, no := range []string{"set-webhook", timerOnCmd, "SECRET-TOKEN", "Sans notifications ni page web", "dockbump check"} {
 		r.mustNot(no)
 	}
 	r = newInitRig(t) // --yes ne pose pas de question et n'active rien
@@ -63,9 +63,9 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	url, _ := hookServer(t)
 	r.env.Stdin = lines("", "", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "", "")
 	r.run("init")
-	r.must("Adresse (Entrée : plus tard) : ")
-	r.must("Le message de test n'est pas parti")
-	r.must("Une autre adresse (Entrée : garder celle-ci) : ")
+	r.must("Adresse (Entrée : configurer plus tard) : ")
+	r.must("Échec de l'envoi du message de test")
+	r.must("Autre adresse (Entrée : conserver celle-ci) : ")
 	if r.webhook() != url+"\n" {
 		t.Fatalf("la dernière adresse doit être gardée : %q", r.webhook())
 	}
@@ -76,15 +76,15 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	if r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("Entrée garde l'adresse : %q", r.webhook())
 	}
-	r.must("✓ adresse gardée")
-	r.mustNot("Recevoir les alertes")
+	r.must("✓ adresse conservée")
+	r.mustNot("Activer les notifications")
 	r = newInitRig(t)
 	r.env.Stdin = lines("", "", "", "", "")
 	r.run("init")
 	if r.webhook() != "" {
-		t.Fatal("Entrée : plus tard")
+		t.Fatal("Entrée : configurer plus tard")
 	}
-	r.must("Recevoir les alertes        sudo dockbump set-webhook")
+	r.must("Activer les notifications   sudo dockbump set-webhook")
 }
 
 // Au terminal, l'adresse est lue sans écho, jamais par l'invite ordinaire.
@@ -120,14 +120,14 @@ func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	if code := r.run("init"); code != 0 || len(r.docker.mutated) != 0 {
 		t.Fatalf("code %d, %v\n%s", code, r.docker.mutated, r.out)
 	}
-	r.must("◆ 2/2  Quand une nouvelle version sort ?")
-	r.must("Alertes              déjà réglées\n   Page web             oui\n")
-	r.mustNot("Où vous prévenir ?")
+	r.must("◆ 2/2  Traitement des nouvelles versions")
+	r.must("Notifications        déjà configurées\n   Page web             activée\n")
+	r.mustNot("Indiquez l'adresse")
 	r.mustNot("page web ?")
 	r = newInitRig(t)
 	r.env.Stdin = lines("", "", "", "") // observation : aucun message ne part, l'adresse n'est pas demandée
 	r.run("init", "--passage", "check")
-	r.mustNot("Où vous prévenir ?")
+	r.mustNot("Indiquez l'adresse")
 	r.must("toutes les heures, sans message ni installation")
 	r.wantPass(passCheck, "observation")
 	if !slices.Contains(r.docker.mutated, enableTimer) {
@@ -137,7 +137,7 @@ func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	r.docker.reply[enableTimer] = dockerx.Result{RC: 1, Err: "Failed to enable unit"}
 	r.env.Stdin = lines("", "", "", "", "")
 	r.run("init")
-	r.must("⚠ Vérification toutes les heures non activée : Failed to enable unit")
+	r.must("⚠ Échec de l'activation de la vérification automatique : Failed to enable unit")
 }
 
 // Réinstallation sur des réglages gardés : l'accord d'abord, puis ce qui manque ; les choix ne changent pas.
@@ -154,8 +154,8 @@ func TestInitOnKeptSettingsAsksToo(t *testing.T) {
 		t.Fatalf("%q %v\n%s", r.webhook(), r.docker.mutated, r.out)
 	}
 	r.must("Installer ? [O/n]")
-	r.must("◆ 2/3  Vérifier toutes les heures ?")
-	r.must("dockbump est en place")
+	r.must("◆ 2/3  Activer la vérification automatique ?")
+	r.must("Installation terminée")
 	r = newBareRig(t) // quitter en route : installé, mais aucune réponse n'est appliquée
 	os.MkdirAll(r.cfgDir, 0o755)
 	r.writeCfg("[edge]\n")
@@ -196,13 +196,13 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 		if code := r.run("init"); code != 0 {
 			t.Fatalf("code %d\n%s", code, r.out)
 		}
-		r.must("sans mot de passe : tout votre réseau local pourra la voir")
+		r.must("Sans mot de passe")
 		if got := slices.Contains(r.docker.mutated, enablePage); got != c.want {
 			t.Fatalf("réponse %q : page activée = %v", c.answers, got)
 		}
 		if c.want {
-			r.must("Votre page web              https://192.0.2.7:8095/\n")
-			r.mustNot("rien ne vous préviendra")
+			r.must("Consulter la page web       https://192.0.2.7:8095/\n")
+			r.mustNot("Sans notifications ni page web")
 			if !slices.Contains(dialed, "192.0.2.7:8095") {
 				t.Errorf("la page doit être essayée avant d'être annoncée : %q", dialed)
 			}
@@ -244,14 +244,14 @@ func TestInitPageProblems(t *testing.T) {
 	}
 	answers(r)
 	r.run("init")
-	r.must("mais elle ne répond pas")
+	r.must("mais ne répond pas")
 	r.must("sudo journalctl -u dockbump-page")
 	r.mustNot("https://192")
 	r = newInitRig(t)
 	r.docker.reply[enablePage] = dockerx.Result{RC: 1, Err: "Failed to enable unit"}
 	answers(r)
 	r.run("init")
-	r.must("⚠ Page web non activée : Failed to enable unit")
+	r.must("⚠ Échec de l'activation de la page web : Failed to enable unit")
 	r.mustNot("https://192")
 	r = newInitRig(t)
 	r.env.PageIP = func() (net.IP, error) { return nil, errors.New("adresse publique") }
@@ -259,7 +259,7 @@ func TestInitPageProblems(t *testing.T) {
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("◆ 3/3  Où vous prévenir ?")
+	r.must("◆ 3/3  Notifications")
 	r.mustNot("page web ?")
 }
 
@@ -277,15 +277,15 @@ func TestInitAgainOffersWhatWasLeft(t *testing.T) {
 	if r.webhook() != url+"\n" || !slices.Contains(r.docker.mutated, enableTimer) || !slices.Contains(r.docker.mutated, enablePage) || r.read() != "[edge]\n" {
 		t.Fatalf("%q %v", r.webhook(), r.docker.mutated)
 	}
-	r.must("dockbump est en place")
-	r.mustNot("déjà en place")
+	r.must("Installation terminée")
+	r.mustNot("déjà installé")
 	r.docker.reply["systemctl is-active "+pageUnit] = dockerx.Result{Out: "active\n"}
 	r.fresh()
 	before := len(r.docker.mutated)
 	if code := r.run("init"); code != 1 || len(r.docker.mutated) != before {
 		t.Fatalf("tout est réglé : code %d, %v", code, r.docker.mutated)
 	}
-	r.must("dockbump est déjà en place, rien n'est changé.")
+	r.must("dockbump est déjà installé. Aucune modification n'a été effectuée.")
 	r.mustNot("◆")
 	r = newInitRig(t)
 	r.writeCfg("[edge]\n")
@@ -326,7 +326,7 @@ func TestInitSaysThatWatchtowerIsRunning(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("⚠ Watchtower tourne aussi sur ce serveur")
+	r.must("⚠ Watchtower est également actif sur ce serveur")
 	r.must("\n     sudo docker stop tower\n")
 }
 

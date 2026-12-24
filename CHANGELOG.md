@@ -17,7 +17,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
   prévient, ou elle est écartée si son étiquette ne fixe pas sa version.
-- `init` refait : quatre questions numérotées, en mots simples, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
+- `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
 - `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.

@@ -59,7 +59,7 @@ func (in *secretInput) lines(p palette, width int) []string {
 	dots := strings.Repeat("•", min(n, p.inner()-12))
 	line := p.accent("▌") + " " + dots + p.wrap("7", " ")
 	if n == 0 {
-		line += p.dim(" collez l'adresse ici")
+		line += p.dim(" adresse du webhook")
 	}
 	out = append(out, p.bar(line))
 	if in.warn != "" {

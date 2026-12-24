@@ -52,7 +52,7 @@ type setup struct {
 
 type webhookAnswer struct{ url, format string }
 
-const pageCertNote = "Page web : à la première visite, le navigateur affiche un avertissement. C'est normal, son certificat est propre à ce serveur."
+const pageCertNote = "À la première visite, le navigateur affiche un avertissement de sécurité : le certificat de la page est créé par ce serveur, et non par une autorité reconnue."
 
 // next numérote la question suivante ; elle seule : pas de numéro.
 func (s *setup) next() progress {
@@ -82,7 +82,7 @@ func (s *setup) ask(c *choice) error {
 // cancelled : une question laissée sans réponse, ou q : rien n'a encore été écrit.
 func (s *setup) cancelled() (int, error) {
 	s.log("")
-	s.log(" Installation annulée, rien n'a été changé.")
+	s.log(" Installation annulée. Aucune modification n'a été effectuée.")
 	return 1, nil
 }
 
@@ -137,10 +137,10 @@ func (s *setup) wantsPage() bool {
 // askAlert demande l'adresse des alertes et envoie un message de test ; elle n'est enregistrée qu'à l'installation, et jamais
 // affichée. Entrée : plus tard.
 func (s *setup) askAlert() error {
-	const title, what, then = "Où vous prévenir ?", "Collez l'adresse d'un webhook Discord, ntfy…", "Un message de test part aussitôt."
+	const title, what, then = "Notifications", "Indiquez l'adresse d'un webhook (Discord, ntfy ou autre).", "Un message de test est envoyé pour la vérifier."
 	if s.pal.tty && s.env.AskSecret != nil {
-		return s.askAlertScreen(&secretInput{step: s.next(), label: "Alertes", title: title, empty: "plus tard",
-			text: []string{what, then + " L'adresse reste invisible."}})
+		return s.askAlertScreen(&secretInput{step: s.next(), label: "Notifications", title: title, empty: "configurer plus tard",
+			text: []string{what, then + " La saisie est masquée."}})
 	}
 	p, log := s.pal, s.log
 	log("")
@@ -149,9 +149,9 @@ func (s *setup) askAlert() error {
 	for _, l := range wrapWords(what+" "+then, textWidth(p.width)) {
 		log(p.bar(l))
 	}
-	log(p.bar(p.dim("Entrée : plus tard")))
+	log(p.bar(p.dim("Entrée : configurer plus tard")))
 	log("")
-	question := "   Adresse (elle reste invisible) : "
+	question := "   Adresse (saisie masquée) : "
 	for {
 		raw, err := s.pr.hidden(s.env, question)
 		if err != nil && !s.env.IsTerminal(s.env.Stdin) {
@@ -159,16 +159,16 @@ func (s *setup) askAlert() error {
 		}
 		if err != nil || strings.TrimSpace(raw) == "" {
 			if s.alert != nil {
-				log(p.answer("adresse gardée"))
+				log(p.answer("adresse conservée"))
 			} else {
-				log(p.answer("plus tard"))
+				log(p.answer("à configurer plus tard"))
 			}
 			return nil
 		}
 		url, format, err := notify.ReadWebhook(func() (string, error) { return raw, nil }, s.env.Probe)
 		if err != nil {
 			log(p.bar(p.warn("⚠") + " " + textutil.CleanText(err.Error(), 300)))
-			question = "   Adresse (Entrée : plus tard) : "
+			question = "   Adresse (Entrée : configurer plus tard) : "
 			continue
 		}
 		s.alert = &webhookAnswer{url, format}
@@ -181,8 +181,8 @@ func (s *setup) askAlert() error {
 			log(p.answer("message de test envoyé (" + formatName(format) + ")"))
 			return nil
 		}
-		log(p.bar(p.warn("⚠") + " Le message de test n'est pas parti : " + why))
-		question = "   Une autre adresse (Entrée : garder celle-ci) : "
+		log(p.bar(p.warn("⚠") + " Échec de l'envoi du message de test : " + why))
+		question = "   Autre adresse (Entrée : conserver celle-ci) : "
 	}
 }
 
@@ -200,7 +200,7 @@ func (s *setup) askAlertScreen(in *secretInput) error {
 			return err
 		}
 		if strings.TrimSpace(in.buf) == "" {
-			answer(map[bool]string{true: "plus tard", false: "adresse gardée"}[s.alert == nil])
+			answer(map[bool]string{true: "à configurer plus tard", false: "adresse conservée"}[s.alert == nil])
 			return nil
 		}
 		raw := in.buf
@@ -223,7 +223,7 @@ func (s *setup) askAlertScreen(in *secretInput) error {
 			answer(formatName(format) + ", message de test envoyé")
 			return nil
 		}
-		in.warn, in.empty = "Le message de test n'est pas parti : "+why, "garder cette adresse"
+		in.warn, in.empty = "Échec de l'envoi du message de test : "+why, "conserver cette adresse"
 	}
 }
 
@@ -239,7 +239,7 @@ func formatName(format string) string {
 
 // askPage : la page n'a pas de mot de passe, elle n'est activée que sur un « oui ».
 func (s *setup) askPage() error {
-	c := yesNo("Voir l'état dans une page web ?", 1, "En lecture seule, sans mot de passe : tout votre réseau local pourra la voir.")
+	c := yesNo("Activer la page web ?", 1, "Elle affiche l'état des mises à jour, en lecture seule. Sans mot de passe, elle est accessible à tout votre réseau local.")
 	c.step, c.label = s.next(), "Page web"
 	if err := s.ask(c); err != nil {
 		return err
@@ -256,7 +256,7 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 		autoAll
 		each
 	)
-	c := &choice{step: s.next(), label: "Nouvelle version", title: "Quand une nouvelle version sort ?"}
+	c := &choice{step: s.next(), label: "Nouvelles versions", title: "Traitement des nouvelles versions"}
 	var kinds []int
 	add := func(kind int, label, note string) {
 		kinds, c.opts = append(kinds, kind), append(c.opts, reply{label, note})
@@ -269,11 +269,11 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 		}
 	}
 	if preset {
-		add(keep, "Garder les réglages de la version 0.1", "")
+		add(keep, "Conserver les réglages de la version 0.1", "")
 	}
-	add(notifyAll, "Me prévenir, je l'installe moi-même", "conseillé")
-	add(autoAll, "L'installer automatiquement", "après un délai de sécurité")
-	add(each, "Choisir application par application", "")
+	add(notifyAll, "Prévenir, sans installer", "recommandé")
+	add(autoAll, "Installer automatiquement", "après un délai de sécurité")
+	add(each, "Définir pour chaque application", "")
 	if err := s.ask(c); err != nil {
 		return delay, err
 	}
@@ -293,7 +293,7 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 	case each:
 		s.gap()
 		if s.env.PickStacks != nil {
-			return delay, s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Application par application", label: "Réglages", step: s.step()})
+			return delay, s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Réglages par application", label: "Réglages", step: s.step()})
 		}
 		if err := s.askEach(cands); err != nil {
 			return delay, err
@@ -310,13 +310,13 @@ func (s *setup) askDelay(delay string) (string, error) {
 	if !slices.Contains(values, delay) { // repris d'une version 0.1
 		values = append([]string{delay}, values...)
 	}
-	c := &choice{title: "Attendre combien de temps avant d'installer ?", label: "Délai", cur: slices.Index(values, delay),
-		text: []string{"Une version retirée ou corrigée entre-temps n'est jamais installée."}}
+	c := &choice{title: "Délai avant installation automatique", label: "Délai", cur: slices.Index(values, delay),
+		text: []string{"Une version retirée ou corrigée pendant ce délai n'est pas installée."}}
 	if s.pal.tty {
 		c.step = s.step() // la suite de la même question
 	}
 	for _, v := range values {
-		c.opts = append(c.opts, reply{humanDelay(v), map[bool]string{true: "conseillé"}[v == defaultDelay]})
+		c.opts = append(c.opts, reply{humanDelay(v), map[bool]string{true: "recommandé"}[v == defaultDelay]})
 	}
 	if err := s.ask(c); err != nil {
 		return delay, err
@@ -329,15 +329,15 @@ func (s *setup) askTimer() error {
 	if !s.wantsTimer() {
 		return nil
 	}
-	c := yesNo("Vérifier toutes les heures ?", 0, "dockbump cherche les nouvelles versions et vous prévient. Il n'installe rien.")
+	c := yesNo("Activer la vérification automatique ?", 0, "Toutes les heures, dockbump recherche les nouvelles versions et vous prévient. Il n'installe rien.")
 	c.step, c.label = s.next(), "Vérification"
 	switch {
 	case timerOn(s.run):
-		c.title, c.text = "Suivre vos choix ?", []string{"dockbump tourne déjà, mais observe seulement : ni message, ni installation."}
+		c.title, c.text = "Appliquer vos choix ?", []string{"La vérification automatique est active, mais en observation seule : ni message, ni installation."}
 	case s.observes():
-		c.text = []string{"dockbump cherche les nouvelles versions, sans message ni installation."}
+		c.text = []string{"Toutes les heures, dockbump recherche les nouvelles versions, sans message ni installation."}
 	case s.auto:
-		c.text = []string{"dockbump cherche les nouvelles versions, vous prévient, et installe celles des applications en auto après leur délai."}
+		c.text = []string{"Toutes les heures, dockbump recherche les nouvelles versions, vous prévient et, pour les applications en auto, les installe une fois le délai écoulé."}
 	}
 	if err := s.ask(c); err != nil {
 		return err
@@ -383,25 +383,26 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 		}
 	}
 	row("Applications", strings.Join(all, ", "))
-	means := map[string]string{"notify": "signalée, c'est vous qui l'installez", "auto": "installée automatiquement après " + humanDelay(def),
-		"manual": "ignorée, ni message ni installation"}
+	means := map[string]string{"notify": "signalées, installation manuelle", "auto": "installées automatiquement après " + humanDelay(def),
+		"manual": "ignorées, ni message ni installation"}
+	modes := map[string][2]string{"notify": {"Mode prévenir", ""}, "auto": {"Mode auto", "après " + humanDelay(def) + " : "}, "manual": {"Ignorées", ""}}
 	for _, m := range []string{"notify", "auto", "manual"} {
 		switch l := byMode[m]; {
 		case len(l) == 0:
 		case len(byMode) == 1:
-			row("Nouvelle version", means[m])
+			row("Nouvelles versions", means[m])
 		default:
-			row("Nouvelle version", means[m]+" : "+strings.Join(l, ", "))
+			row(modes[m][0], modes[m][1]+strings.Join(l, ", "))
 		}
 	}
 	for _, d := range delayChoicesAnd(byDelay) {
-		row("Autre délai", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
+		row("Délai spécifique", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
 	}
 	if window != "" && len(byMode["auto"]) > 0 {
-		row("Heures", "installations automatiques entre "+strings.Replace(window, "-", " et ", 1))
+		row("Plage horaire", "installations automatiques entre "+strings.Replace(window, "-", " et ", 1))
 	}
 	if len(skipped) > 0 {
-		row("Laissés de côté", strings.Join(skipped, ", "))
+		row("Services non suivis", strings.Join(skipped, ", "))
 	}
 	if !s.yes {
 		if s.has(timerUnit) {
@@ -410,17 +411,17 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 		switch {
 		case s.observes():
 		case s.alert != nil:
-			row("Alertes", formatName(s.alert.format))
+			row("Notifications", formatName(s.alert.format))
 		case s.wantsAlert():
-			row("Alertes", "plus tard")
+			row("Notifications", "à configurer plus tard")
 		default:
-			row("Alertes", "déjà réglées")
+			row("Notifications", "déjà configurées")
 		}
 		if s.has(pageUnit) {
-			row("Page web", map[bool]string{true: "oui", false: "non"}[s.page || s.pageActive()])
+			row("Page web", map[bool]string{true: "activée", false: "non activée"}[s.page || s.pageActive()])
 		}
 	}
-	return append(append(out, ""), s.small(append([]string{"Vos conteneurs ne sont pas touchés."}, s.written(replacing)...))...)
+	return append(append(out, ""), s.small(append([]string{"L'installation ne modifie pas vos conteneurs."}, s.written(replacing)...))...)
 }
 
 // small : des phrases repliées, en gris.
@@ -477,13 +478,13 @@ func (s *setup) written(replacing bool) []string {
 	}
 	var out []string
 	if len(files) > 0 {
-		out = append(out, "Écrit sur le serveur : "+strings.Join(files, ", ")+".", "Tout s'enlève avec sudo dockbump uninstall.")
+		out = append(out, "Fichiers installés : "+strings.Join(files, ", ")+".", "Désinstallation complète : sudo dockbump uninstall.")
 	}
 	if len(kept) > 0 {
-		out = append(out, "Mis à jour, l'ancien gardé en copie : "+strings.Join(kept, ", ")+".")
+		out = append(out, "Fichiers mis à jour, avec sauvegarde de l'ancienne version : "+strings.Join(kept, ", ")+".")
 	}
 	if replacing {
-		out = append(out, "Vos réglages actuels sont remplacés, et gardés en copie.")
+		out = append(out, "Vos réglages actuels seront remplacés ; une copie en est conservée.")
 	}
 	return out
 }
@@ -501,7 +502,7 @@ func (s *setup) confirm(question string) bool {
 		case "n", "non", "no", "q":
 			return false
 		}
-		s.log("   Réponse non comprise : o ou n.")
+		s.log("   Réponse non valide : répondez par o ou n.")
 	}
 }
 
@@ -519,11 +520,11 @@ func (s *setup) install() bool {
 	for _, k := range s.ck.all(s.sub.flags["--skip-checks"]) {
 		if !k.ok && k.level == blocking {
 			problemLines(s.pal, k, s.log)
-			s.log(s.pal.bar(s.pal.bad("Installation arrêtée") + " : corrigez ce point, puis relancez."))
+			s.log(s.pal.bar(s.pal.bad("Installation arrêtée") + " : corrigez ce point, puis relancez la commande."))
 			return false
 		}
 	}
-	s.log(s.pal.answer("dockbump installé"))
+	s.log(s.pal.answer("Programme installé"))
 	return true
 }
 
@@ -532,9 +533,9 @@ func (s *setup) activate() (int, error) {
 	p, log := s.pal, s.log
 	if s.alert != nil {
 		if err := notify.SaveWebhook(s.p.Webhook, s.p.WebhookFmt, s.alert.url, s.alert.format); err != nil {
-			log(p.bar(p.warn("⚠") + " Alertes non enregistrées : " + textutil.CleanText(err.Error(), 200)))
+			log(p.bar(p.warn("⚠") + " Échec de l'enregistrement des notifications : " + textutil.CleanText(err.Error(), 200)))
 		} else {
-			log(p.answer("alertes enregistrées"))
+			log(p.answer("Notifications configurées"))
 		}
 	}
 	code, err := scheduleStep(s.env, p, s.run, s.passage, s.yes, s.fresh, s.auto, log)
@@ -554,15 +555,15 @@ func (s *setup) startTimer() {
 	p, log := s.pal, s.log
 	if s.observesUnchosen() {
 		if err := setSchedule(s.env, s.run, passRun); err != nil {
-			log(p.bar(p.warn("⚠") + " Vérification toutes les heures non réglée : " + textutil.CleanText(err.Error(), 200)))
+			log(p.bar(p.warn("⚠") + " Échec du réglage de la vérification automatique : " + textutil.CleanText(err.Error(), 200)))
 			return
 		}
 	}
 	if r := s.run.Run([]string{"systemctl", "enable", "--now", timerUnit}, true, 60*time.Second); r.RC != 0 {
-		log(p.bar(p.warn("⚠") + " Vérification toutes les heures non activée : " + shortErr(r)))
+		log(p.bar(p.warn("⚠") + " Échec de l'activation de la vérification automatique : " + shortErr(r)))
 		return
 	}
-	log(p.answer("vérification toutes les heures activée"))
+	log(p.answer("Vérification automatique activée"))
 	// Le premier passage part sans attendre l'heure suivante : sinon la page reste vide jusque-là. Seulement sans historique : rien
 	// n'a encore été observé, donc le délai commence et rien ne peut être installé par ce passage.
 	if _, there := exists(s.p.State); there {
@@ -574,20 +575,20 @@ func (s *setup) startTimer() {
 func (s *setup) startPage() {
 	p, log := s.pal, s.log
 	if r := s.run.Run([]string{"systemctl", "enable", "--now", pageUnit}, true, 60*time.Second); r.RC != 0 {
-		log(p.bar(p.warn("⚠") + " Page web non activée : " + shortErr(r)))
+		log(p.bar(p.warn("⚠") + " Échec de l'activation de la page web : " + shortErr(r)))
 		s.page = false
 		return
 	}
 	if addr := s.pageAddr(); addr != "" {
 		for range 20 { // systemd rend la main avant que la page écoute (certificat à créer)
 			if s.env.Dial(addr) == nil {
-				log(p.answer("page web activée"))
+				log(p.answer("Page web activée"))
 				return
 			}
 			s.env.Pause(300 * time.Millisecond)
 		}
 	}
-	log(p.bar(p.warn("⚠") + " La page web est activée, mais elle ne répond pas. Pour voir pourquoi :"))
+	log(p.bar(p.warn("⚠") + " La page web est activée, mais ne répond pas. Pour consulter son journal :"))
 	log(p.bar("  " + p.strong("sudo journalctl -u dockbump-page -n 20 --no-pager")))
 	s.page = false
 }
@@ -614,21 +615,21 @@ func (s *setup) done(title string) {
 		log("")
 	}
 	if s.started {
-		log(p.bar("Première vérification en cours, environ une minute."))
+		log(p.bar("Première vérification en cours (environ une minute)."))
 		log(p.gap())
 	}
 	page := s.page || s.pageActive()
 	if addr := s.pageAddr(); page && addr != "" {
-		p.command("Votre page web", "https://"+addr+"/", log)
+		p.command("Consulter la page web", "https://"+addr+"/", log)
 	}
 	_, alerts := exists(s.p.Webhook)
 	if !alerts && !s.observes() {
-		p.command("Recevoir les alertes", "sudo dockbump set-webhook", log)
+		p.command("Activer les notifications", "sudo dockbump set-webhook", log)
 	}
 	if s.has(timerUnit) && !timerOn(s.run) && !s.timer {
-		p.command("Vérifier toutes les heures", timerOnCmd, log)
+		p.command("Activer la vérification", timerOnCmd, log)
 	}
-	p.command("Changer un réglage", "sudo dockbump edit", log)
+	p.command("Modifier les réglages", "sudo dockbump edit", log)
 	if s.page {
 		log(p.gap())
 		for _, l := range s.small([]string{pageCertNote}) {
@@ -640,10 +641,10 @@ func (s *setup) done(title string) {
 	// Ce qui mérite l'attention, dans son propre cadre.
 	var notes [][2]string // texte, commande qui le règle
 	if !alerts && !page && !s.observes() {
-		notes = append(notes, [2]string{"Sans alertes ni page web, rien ne vous préviendra d'une nouvelle version."})
+		notes = append(notes, [2]string{"Sans notifications ni page web, les nouvelles versions ne vous seront pas signalées."})
 	}
 	if w := stacks.Watchtowers(s.run); len(w) > 0 {
-		notes = append(notes, [2]string{"Watchtower tourne aussi sur ce serveur : deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour l'arrêter :",
+		notes = append(notes, [2]string{"Watchtower est également actif sur ce serveur. Deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour l'arrêter :",
 			"sudo docker stop " + strings.Join(w, " ")})
 	}
 	for _, k := range s.ck.all(s.sub.flags["--skip-checks"]) { // présents, mais lisibles par d'autres comptes
@@ -652,14 +653,14 @@ func (s *setup) done(title string) {
 		}
 		switch k.id() {
 		case "webhook":
-			notes = append(notes, [2]string{"D'autres comptes du serveur peuvent lire l'adresse de vos alertes. Pour la protéger :", k.fix})
+			notes = append(notes, [2]string{"L'adresse de notification est lisible par d'autres comptes du serveur. Pour la protéger :", k.fix})
 		case "creds":
-			notes = append(notes, [2]string{"D'autres comptes du serveur peuvent lire vos identifiants de registre. Pour les protéger :", k.fix})
+			notes = append(notes, [2]string{"Les identifiants de registre sont lisibles par d'autres comptes du serveur. Pour les protéger :", k.fix})
 		}
 	}
 	for i, n := range notes {
 		if i == 0 && p.frame {
-			log(p.titled(p.amber(), "À savoir", ""))
+			log(p.titled(p.amber(), "Points d'attention", ""))
 		}
 		log(p.gap())
 		p.para(p.warn("⚠")+" ", n[0], nil, log)
@@ -689,7 +690,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 	cands := describeCandidates(detected)
 	if len(cands) == 0 {
 		log("")
-		log(" Aucune application Docker Compose sur ce serveur : rien à suivre, rien n'est installé.")
+		log(" Aucune application Docker Compose détectée sur ce serveur. Aucune installation effectuée.")
 		return 1, nil
 	}
 	old := legacyChoices(config.OldFile(s.p.Config), cands)
@@ -699,12 +700,12 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		if !delayGiven {
 			delay = old.delay
 		}
-		log(p.answer("vos choix de la version 0.1 sont repris de " + config.OldFile(s.p.Config)))
+		log(p.answer("Réglages de la version 0.1 repris de " + config.OldFile(s.p.Config)))
 	}
 	if s.yes {
 		f := p.screen(p.width, wideFrame)
 		log("")
-		log(f.title("Applications trouvées", ""))
+		log(f.title("Applications détectées", ""))
 		log(f.gap())
 		stacksTable(f, cands, log)
 		f.close(log)
@@ -735,7 +736,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 	}
 	if len(chosen) == 0 {
 		log("")
-		log(" Aucune application choisie, rien n'est installé.")
+		log(" Aucune application sélectionnée. Aucune installation effectuée.")
 		return 1, nil
 	}
 	if !s.yes {
@@ -760,7 +761,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		return s.cancelled()
 	}
 	if s.g.dryRun {
-		log(p.bar("[simulation] rien n'est installé ni écrit"))
+		log(p.bar("[simulation] aucune modification effectuée"))
 		return 0, nil
 	}
 	if !s.yes {
@@ -772,14 +773,14 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 	if code, err := s.write(text, replacing); err != nil || code != 0 {
 		return code, err
 	}
-	log(p.answer("vos choix sont enregistrés"))
+	log(p.answer("Réglages enregistrés"))
 	legacyWebhook(s.env, s.p, p, log)
 	legacyNotice(p, s.p, old, log)
 	code, err := s.activate()
 	if err != nil {
 		return code, err
 	}
-	s.done("dockbump est en place")
+	s.done("Installation terminée")
 	return code, nil
 }
 
@@ -815,13 +816,13 @@ func (s *setup) again() (int, error) {
 		question := map[bool]string{true: "Mettre à jour ?", false: "Installer ?"}[hadUnit]
 		title := ""
 		if p.tty {
-			title = "Vos réglages ne changent pas"
+			title = "Vos réglages sont conservés"
 		}
 		if !s.agree(title, question, s.small(s.written(false))) {
 			return s.cancelled()
 		}
 		if s.g.dryRun {
-			log(p.bar("[simulation] rien n'est installé ni écrit"))
+			log(p.bar("[simulation] aucune modification effectuée"))
 			return 0, nil
 		}
 		if !s.install() {
@@ -837,7 +838,7 @@ func (s *setup) again() (int, error) {
 	_, hasUnit := exists(filepath.Join(s.env.UnitDir, serviceUnit))
 	s.fresh = hasUnit && !hadUnit
 	if s.fresh { // réglages gardés (uninstall --keep-data, passage depuis docker-update) : comme une première installation
-		log(p.answer("vos réglages sont repris de " + s.p.Config))
+		log(p.answer("Réglages existants conservés : " + s.p.Config))
 	}
 	if s.passage != "" && !s.fresh && !s.g.dryRun { // le seul réglage d'init hors du fichier
 		return scheduleStep(s.env, p, s.run, s.passage, s.yes, false, s.auto, log)
@@ -870,22 +871,22 @@ func (s *setup) again() (int, error) {
 		if err != nil {
 			return code, err
 		}
-		s.done("dockbump est en place")
+		s.done("Installation terminée")
 		return code, nil
 	}
 	if installed {
-		s.done("dockbump est à jour")
+		s.done("Mise à jour terminée")
 		return 0, nil
 	}
 	log("")
-	log(" dockbump est déjà en place, rien n'est changé.")
+	log(" dockbump est déjà installé. Aucune modification n'a été effectuée.")
 	log("")
 	f := p.screen(p.width, frameWidth)
 	if f.frame {
-		log(f.title("Et maintenant", ""))
+		log(f.title("Commandes utiles", ""))
 	}
-	for _, c := range [][2]string{{"Changer un réglage", "sudo dockbump edit"}, {"Suivre une pile de plus", "sudo dockbump add PILE"},
-		{"Tout refaire", "sudo dockbump init --force"}} {
+	for _, c := range [][2]string{{"Modifier les réglages", "sudo dockbump edit"}, {"Ajouter une application", "sudo dockbump add PILE"},
+		{"Refaire la configuration", "sudo dockbump init --force"}} {
 		f.command(c[0], c[1], log)
 	}
 	f.close(log)

@@ -173,7 +173,7 @@ func TestInitTakesOverAVersion01Installation(t *testing.T) {
 		r.must("à revoir (sudo dockbump edit) : smoke_url")
 		r.must("adresse de notification de la version 0.1 reprise")
 		r.mustNot("AbCdEf")
-		r.mustNot("Recevoir les alertes")
+		r.mustNot("Activer les notifications")
 		if b, _ := os.ReadFile(old); string(b) != oldFile {
 			t.Fatal("ancien fichier modifié")
 		}
@@ -183,7 +183,7 @@ func TestInitTakesOverAVersion01Installation(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.mustNot("sont repris")
+	r.mustNot("repris de")
 	if strings.Contains(r.read(), "mode = \"auto\"") {
 		t.Fatal("rien à reprendre : jamais auto")
 	}
@@ -226,7 +226,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		st.agree("Récapitulatif", "Installer ?", st.recap([]*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", true))
-		st.done("dockbump est en place")
+		st.done("Installation terminée")
 		for _, l := range out {
 			if visible(l) >= w && !strings.Contains(l, "sudo ") {
 				t.Errorf("%d colonnes : ligne de %d : %q", w, visible(l), l)
@@ -243,8 +243,8 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		if strings.Contains(strings.Join(l.lines(palette{}, w), "\n"), "Entrée valider") {
 			t.Error("écran final : plus de touches")
 		}
-		c := &choice{title: "2/4  Quand une nouvelle version sort ?", text: []string{strings.Repeat("un texte ", 20)}, opts: []reply{
-			{"Me prévenir, je l'installe moi-même", "conseillé"}, {"L'installer automatiquement", "après un délai de sécurité"}}}
+		c := &choice{title: "2/4  Traitement des nouvelles versions", text: []string{strings.Repeat("un texte ", 20)}, opts: []reply{
+			{"Prévenir, sans installer", "recommandé"}, {"Installer automatiquement", "après un délai de sécurité"}}}
 		for _, s := range c.lines(palette{flat: true}, w) {
 			if visible(s) >= w {
 				t.Errorf("question, %d colonnes : %q", w, s)

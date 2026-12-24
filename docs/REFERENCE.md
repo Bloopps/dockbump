@@ -30,22 +30,22 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    `init` s'arrête) ou ⚠ (n'empêche pas), avec la commande qui le corrige. `init --check` rejoue ces contrôles seuls, en détail, à tout
    moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants. Sans root, `init` s'arrête
    aussitôt et donne la commande à relancer.
-2. **Quelles applications suivre ?** Les piles détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
+2. **Applications à suivre.** Les piles détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
    pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
    pourquoi, et les erreurs de détection. Une pile de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
-3. **Quand une nouvelle version sort ?** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
+3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
    sauf avec `--delai`.
    Application par application, au terminal : `m` change le mode de la ligne (prévenir → auto → ne rien faire), `d` son délai (3 → 7 → 14 →
    1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), ils lui donnent un mode ou un délai à part (table
    `[pile.service]`). Hors terminal : `2=auto, 5=manual`.
-4. **Où vous prévenir ?** L'adresse du webhook, en saisie masquée (format détecté). Un message de test part aussitôt ; s'il n'arrive pas,
-   ou si l'adresse est refusée, la question est reposée. L'adresse n'est enregistrée qu'avec le reste. Entrée : plus tard. Rien n'est
+4. **Notifications.** L'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
+   ou si l'adresse est refusée, la question est reposée. L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard. Rien n'est
    demandé si une adresse est déjà enregistrée, ou si le passage observe seulement (aucun message ne part).
-5. **Voir l'état dans une page web ?** Non d'avance : elle n'a pas de mot de passe. Rien n'est demandé si elle est déjà en marche, ou si
+5. **Activer la page web ?** Non d'avance : elle n'a pas de mot de passe. Rien n'est demandé si elle est déjà en marche, ou si
    le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
-6. **Récapitulatif**, puis « Installer ? » (Entrée : oui). `init` fait alors, dans l'ordre :
+6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). `init` fait alors, dans l'ordre :
    - il crée les dossiers de l'outil (section « Fichiers de l'outil »), copie le binaire en cours dans `/usr/local/sbin/dockbump`
      (remplacé s'il diffère), écrit ses unités dans `/etc/systemd/system`, puis `systemctl daemon-reload`. Une unité déjà présente n'est
      remplacée que si elle est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité
@@ -54,7 +54,7 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    - il enregistre l'adresse des alertes, active le passage de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
      page si vous l'avez voulue. Sans historique, le premier passage part aussitôt : il ne peut rien installer, le délai commence.
 
-L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : alertes laissées pour plus tard, minuteur arrêté.
+L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : notifications non configurées, minuteur arrêté.
 Il signale un Watchtower en marche, sans l'arrêter.
 
 Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.

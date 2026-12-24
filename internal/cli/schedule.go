@@ -92,11 +92,11 @@ func setSchedule(env *Env, run dockerx.Runner, mode string) error {
 func passText(mode string, auto bool) string {
 	switch {
 	case mode == passCheck:
-		return "observation seulement, ni message ni installation"
+		return "observation seule, sans message ni installation"
 	case mode == passRun && auto:
-		return "il prévient, et installe ce qui est en auto après le délai"
+		return "notification, puis installation après le délai pour les applications en auto"
 	case mode == passRun:
-		return "il prévient, n'installe rien : aucune application n'est en auto"
+		return "notification seule, aucune application n'est en auto"
 	}
 	return "commande de l'unité non reconnue"
 }
@@ -107,7 +107,7 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 	mode, override := schedule(env)
 	if override {
 		if wanted != "" && wanted != mode {
-			log("refusé : une surcharge systemd règle déjà le passage automatique ; la changer avec « sudo systemctl edit dockbump.service »")
+			log("refusé : une surcharge systemd règle déjà la vérification automatique ; pour la modifier : sudo systemctl edit dockbump.service")
 			return 1, nil
 		}
 		return 0, nil
@@ -127,17 +127,17 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 	case mode == passRun || !yes:
 		return 0, nil
 	default: // unité déjà là, en observation : on ne la change pas sans le demander
-		pal.para(pal.warn("⚠")+" ", "passage automatique : "+passText(mode, auto)+". Pour qu'il suive vos choix :", nil, log)
+		pal.para(pal.warn("⚠")+" ", "Vérification automatique : "+passText(mode, auto)+". Pour appliquer vos choix :", nil, log)
 		log(pal.bar("  " + pal.strong(runModeCmd)))
 		return 0, nil
 	}
 	if err := setSchedule(env, run, wanted); err != nil {
-		return 0, fmt.Errorf("réglage du passage automatique impossible : %w", err)
+		return 0, fmt.Errorf("réglage de la vérification automatique impossible : %w", err)
 	}
 	if quiet {
 		return 0, nil
 	}
-	pal.para(pal.ok("✓")+" ", "passage automatique : "+passText(wanted, auto), nil, log)
+	pal.para(pal.ok("✓")+" ", "Vérification automatique : "+passText(wanted, auto), nil, log)
 	return 0, nil
 }
 
@@ -158,11 +158,11 @@ func scheduleHint(env *Env, run dockerx.Runner, pal palette, log func(string)) {
 		if override {
 			fix = "sudo systemctl edit " + serviceUnit
 		}
-		log(pal.warn("⚠") + " le passage automatique observe seulement : ni message, ni installation. Pour qu'il suive vos choix :")
+		log(pal.warn("⚠") + " La vérification automatique est en observation seule, sans message ni installation. Pour appliquer vos choix :")
 		log("    " + pal.strong(fix))
 	}
 	if !timerActive(run) {
-		log(pal.warn("⚠") + " le passage automatique n'est pas en marche. Pour le lancer toutes les heures :")
+		log(pal.warn("⚠") + " La vérification automatique n'est pas active. Pour l'activer :")
 		log("    " + pal.strong(timerOnCmd))
 	}
 }

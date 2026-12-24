@@ -18,19 +18,19 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` pose quatre questions. On répond avec les flèches et Entrée ; la réponse conseillée est déjà sélectionnée :
+`init` comporte quatre étapes. On répond avec les flèches et Entrée ; la réponse recommandée est déjà sélectionnée :
 
-| Question | Réponse |
+| Étape | Réponse |
 | --- | --- |
-| Quelles applications suivre ? | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services |
-| Quand une nouvelle version sort ? | Entrée : vous prévenir, sans rien installer |
-| Où vous prévenir ? | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
-| Voir l'état dans une page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |
+| Applications à suivre | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services |
+| Traitement des nouvelles versions | Entrée : prévenir, sans installer |
+| Notifications | l'adresse du webhook (saisie masquée) ; un message de test est envoyé. Entrée : configurer plus tard |
+| Activer la page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |
 
-Il montre ensuite un récapitulatif et demande « Installer ? ». Avant cet accord, rien n'est écrit sur le serveur ; `q` annule. Après, dockbump
+Il affiche ensuite un récapitulatif et demande votre accord. Avant cet accord, rien n'est écrit sur le serveur ; `q` annule. Après, dockbump
 vérifie toutes les heures. Il ne met rien à jour et ne touche à aucun conteneur pendant l'installation.
 
-Les alertes et la page peuvent attendre : relancez `sudo dockbump init`, il repose seulement les questions restées sans réponse.
+Les notifications et la page peuvent être configurées plus tard : relancez `sudo dockbump init`, il ne repose que les questions restées sans réponse.
 
 Si un autre outil met déjà vos conteneurs à jour, arrêtez-le (`init` le signale si c'est Watchtower) : deux outils ne doivent pas gérer les mêmes services.
 

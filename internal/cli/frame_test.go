@@ -24,8 +24,8 @@ func TestFramesAreAligned(t *testing.T) {
 				p := ttyPalette(w)
 				p.on = on
 				low := h > 0 && h < lowScreen
-				alerts := &secretInput{step: progress{3, 4}, title: "Où vous prévenir ?", text: []string{long}, warn: long, buf: strings.Repeat("x", 300), low: low}
-				ask := &choice{step: progress{2, 4}, title: "Quand une nouvelle version sort ?", opts: []reply{{"Me prévenir", "conseillé"}, {"Installer", long}}, low: low}
+				alerts := &secretInput{step: progress{3, 4}, title: "Notifications", text: []string{long}, warn: long, buf: strings.Repeat("x", 300), low: low}
+				ask := &choice{step: progress{2, 4}, title: "Traitement des nouvelles versions", opts: []reply{{"Me prévenir", "recommandé"}, {"Installer", long}}, low: low}
 				simple, detail := newPickList(pickCands(), defaultDelay), newPickList(groupedCands(), defaultDelay)
 				simple.simple, simple.step, simple.height, detail.height = true, progress{1, 4}, h, h
 				keys(detail, "\x1b[B", "\x1b[C", "\x1b[B", "m")
@@ -134,9 +134,9 @@ func TestARecapTallerThanTheTerminalIsShownFirst(t *testing.T) {
 
 // L'adresse des alertes contient un secret : l'écran n'en montre que la longueur.
 func TestSecretInputNeverShowsItsContent(t *testing.T) {
-	in := &secretInput{label: "Alertes", title: "Où vous prévenir ?", empty: "plus tard"}
+	in := &secretInput{label: "Notifications", title: "Notifications", empty: "configurer plus tard"}
 	p := ttyPalette(80)
-	mustHave(t, ansi.ReplaceAllString(strings.Join(in.lines(p, 80), "\n"), ""), "collez l'adresse ici", "Entrée  plus tard")
+	mustHave(t, ansi.ReplaceAllString(strings.Join(in.lines(p, 80), "\n"), ""), "adresse du webhook", "Entrée  configurer plus tard")
 	for _, k := range strings.Split("https://hôte/SECRET", "") {
 		if in.key(k) != keyContinue {
 			t.Fatalf("touche %q", k)
@@ -209,14 +209,14 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 		if len(*asked) != 5 || (*asked)[4] != "Récapitulatif" || !strings.Contains((*asked)[2], "invalide") || len(*hits) != 1 {
 			t.Fatalf("%s : écrans %q, messages %v", name, *asked, *hits)
 		}
-		mustHave(t, output(), "✓ Alertes              webhook, message de test envoyé")
+		mustHave(t, output(), "✓ Notifications        webhook, message de test envoyé")
 		if strings.Contains(output(), "SECRET") {
 			t.Fatal("adresse affichée")
 		}
 		if c.want {
-			mustHave(t, output(), "╭─ ✓ dockbump est en place ")
+			mustHave(t, output(), "╭─ ✓ Installation terminée ")
 		} else {
-			mustHave(t, output(), "Installation annulée, rien n'a été changé.")
+			mustHave(t, output(), "Installation annulée. Aucune modification n'a été effectuée.")
 		}
 	}
 	r := newBareRig(t) // simulation : la question est montrée, l'accord n'écrit rien
@@ -227,7 +227,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 	if _, there := exists(r.env.InstallBin); there {
 		t.Fatal("simulation : rien n'est installé")
 	}
-	mustHave(t, output(), "✓ Alertes              plus tard", "[simulation] rien n'est installé ni écrit")
+	mustHave(t, output(), "✓ Notifications        à configurer plus tard", "[simulation] aucune modification effectuée")
 	r = newBareRig(t) // réglages gardés : l'accord aussi
 	os.MkdirAll(r.cfgDir, 0o755)
 	r.writeCfg("[edge]\n")
@@ -244,10 +244,10 @@ func TestInitAtTheTerminalKeepsAnUnreachableAddress(t *testing.T) {
 	if code := r.run("init"); code != 0 || r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("code %d, adresse %q\n%s", code, r.webhook(), output())
 	}
-	if !strings.Contains((*asked)[2], "Le message de test n'est pas parti") {
+	if !strings.Contains((*asked)[2], "Échec de l'envoi du message de test") {
 		t.Fatalf("écrans : %q", *asked)
 	}
-	mustHave(t, output(), "adresse gardée")
+	mustHave(t, output(), "adresse conservée")
 }
 
 // Ce qui demande l'attention a son propre cadre.
@@ -260,7 +260,7 @@ func TestInitAtTheTerminalFramesTheWarnings(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, output())
 	}
-	mustHave(t, output(), "╭─ Applications trouvées ", "╭─ Récapitulatif ", "╭─ À savoir ", "│    sudo docker stop tower ")
+	mustHave(t, output(), "╭─ Applications détectées ", "╭─ Récapitulatif ", "╭─ Points d'attention ", "│    sudo docker stop tower ")
 }
 
 func TestPaletteFollowsTheTerminal(t *testing.T) {

@@ -282,7 +282,7 @@ func serverSection(p palette, checks []check, steps []installStep, log func(stri
 	}
 	if len(wrong) > 0 {
 		log("")
-		log(f.titled(f.amber(), "À régler sur ce serveur", ""))
+		log(f.titled(f.amber(), "Points à corriger sur ce serveur", ""))
 		log(f.gap())
 		for _, l := range wrong {
 			log(l)
@@ -298,9 +298,9 @@ func shortReason(excluded string) string {
 	case strings.HasPrefix(r, "base de données"): // avant les autres : sa raison cite un nom d'image
 		return strings.Replace(firstClause(excluded), "base de données", "base", 1)
 	case strings.Contains(r, "épinglée"):
-		return "version figée dans son fichier compose"
+		return "version figée"
 	case strings.Contains(r, "construite") || strings.Contains(r, "jamais tirée"):
-		return "image construite sur ce serveur"
+		return "image locale"
 	case strings.Contains(r, "watchtower"):
 		return "outil de mise à jour"
 	case strings.Contains(r, "socket"):
@@ -336,7 +336,7 @@ func stacksTable(p palette, cands []*candidate, log func(string)) {
 	for i, c := range cands {
 		note := aside(p, c)
 		if len(c.follow) == 0 && len(c.problemsRaw) == 0 {
-			note = "   " + p.dim("rien à suivre : ") + strings.TrimSpace(note)
+			note = "   " + p.dim("non suivie : ") + strings.TrimSpace(note)
 		}
 		log(p.bar(strings.TrimRight(fmt.Sprintf("%*d. %s", numW, i+1, padRight(c.st.Name, width))+note, " ")))
 	}

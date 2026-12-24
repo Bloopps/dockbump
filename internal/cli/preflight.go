@@ -137,7 +137,7 @@ func (c *checker) all(onlyBlocking bool) []check {
 	if c.euid == 0 {
 		add(check{"Compte", advisory, true, "exécuté en root", ""})
 	} else {
-		add(check{"Compte", advisory, false, "pas root : l'outil pilote Docker et lit /etc, il doit tourner en root (comme l'unité systemd)", "sudo dockbump …"})
+		add(check{"Compte", advisory, false, "droits root nécessaires pour piloter Docker et lire les réglages", "sudo dockbump …"})
 	}
 	if fi, ok := exists(c.binary); !ok || !fi.Mode().IsRegular() {
 		add(check{"Binaire", advisory, false, "introuvable : " + c.binary, "sudo install -m 755 -o root -g root dockbump /usr/local/sbin/dockbump"})
@@ -213,12 +213,12 @@ func (c *checker) all(onlyBlocking bool) []check {
 		add(check{"Unités systemd", advisory, false, strings.Join(c.oldUnits, ", ") + " d'une version plus ancienne que celle de cet outil",
 			"sudo dockbump migrate"})
 	} else {
-		detail := "service et minuteur installés ; passage automatique : "
+		detail := "service et minuteur installés ; vérification automatique : "
 		switch c.pass {
 		case passRun:
-			detail += "run (prévient, et installe ce qui est en auto)"
+			detail += "run (prévient, et installe les applications en auto)"
 		case passCheck:
-			detail += "check (observe seulement ; pour qu'il suive vos choix : " + runModeCmd + ")"
+			detail += "check (observation seule ; pour appliquer vos choix : " + runModeCmd + ")"
 		default:
 			detail += "commande non reconnue"
 		}

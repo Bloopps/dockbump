@@ -185,10 +185,10 @@ func TestInitAfterUninstallKeepData(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d : %s%s", code, r.out, r.errOut)
 	}
-	r.must("vos réglages sont repris de " + r.cfg)
-	r.must("dockbump est en place")
+	r.must("Réglages existants conservés : " + r.cfg)
+	r.must("Installation terminée")
 	r.must(timerOnCmd)
-	r.mustNot("rien n'est changé")
+	r.mustNot("Aucune modification")
 	if mode, _ := schedule(r.env); mode != passRun {
 		t.Fatalf("passage automatique : %q", mode)
 	}
@@ -199,7 +199,7 @@ func TestInitAfterUninstallKeepData(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 1 { // déjà installé : rien à reprendre
 		t.Fatalf("deuxième init : code %d", code)
 	}
-	r.must("rien n'est changé")
+	r.must("Aucune modification n'a été effectuée")
 }
 
 // Un fichier que l'outil n'a pas écrit n'est jamais supprimé, ni ce que vise un lien symbolique.

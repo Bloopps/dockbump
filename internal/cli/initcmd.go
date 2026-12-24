@@ -114,7 +114,7 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		log("Vérification de l'installation (lecture seule) :")
 		blocked, warned := printChecks(checks, log)
 		if blocked+warned == 0 {
-			log("tout est en ordre")
+			log("Aucun problème détecté")
 			return 0, nil
 		}
 		log(fmt.Sprintf("%d point(s) bloquant(s), %d avertissement(s)", blocked, warned))
@@ -135,14 +135,14 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if env.Binary != env.InstallBin { // pas encore installé : sudo ne le trouverait pas par son nom
 			again = "sudo " + env.Binary + " init"
 		}
-		log(pal.bar("L'installation demande les droits d'administrateur. À relancer :"))
+		log(pal.bar("L'installation nécessite les droits d'administrateur. Relancez avec :"))
 		log("")
 		log(pal.bar("  " + pal.strong(again)))
 		return 1, nil
 	}
 	if blocked := serverSection(pal, checks, s.steps, log); blocked > 0 {
 		log("")
-		log(pal.bar(pal.bad("Installation arrêtée") + " : corrigez les points ✗, puis relancez."))
+		log(pal.bar(pal.bad("Installation arrêtée") + " : corrigez les points marqués ✗, puis relancez la commande."))
 		return 1, nil
 	}
 	_, there := exists(p.Config)
@@ -190,7 +190,7 @@ func splitValues(vals []string) []string {
 // sont prises d'office : Entrée suffit.
 func (s *setup) askStacks(cands []*candidate, delay string) error {
 	l := newPickList(cands, delay)
-	l.simple, l.title, l.step, l.label = true, "Quelles applications suivre ?", s.next(), "Applications"
+	l.simple, l.title, l.step, l.label = true, "Applications à suivre", s.next(), "Applications"
 	if s.env.PickStacks != nil {
 		return s.env.PickStacks(s.pal, l)
 	}
@@ -216,7 +216,7 @@ func (s *setup) askStacks(cands []*candidate, delay string) error {
 		}
 		picked, ok := parsePicks(a, len(cands))
 		if !ok {
-			log("   Réponse non comprise : des numéros entre 1 et " + strconv.Itoa(len(cands)) + ".")
+			log("   Réponse non valide : des numéros entre 1 et " + strconv.Itoa(len(cands)) + ".")
 			continue
 		}
 		for i, c := range cands {
@@ -237,13 +237,13 @@ func (s *setup) askEach(cands []*candidate) error {
 		}
 	}
 	for {
-		a, err := s.pr.ask("   Réglages, ex. « 2=auto, 5=manual » (manual ne fait rien ; Entrée : prévenir partout) : ")
+		a, err := s.pr.ask("   Réglages, par exemple « 2=auto, 5=manual » (manual : ne rien faire ; Entrée : prévenir partout) : ")
 		if err != nil {
 			return err
 		}
 		modes, all, ok := parseModes(a, picked)
 		if !ok {
-			s.log("   Réponse non comprise : numéro=notify, numéro=auto ou numéro=manual, séparés par des virgules.")
+			s.log("   Réponse non valide : numéro=notify, numéro=auto ou numéro=manual, séparés par des virgules.")
 			continue
 		}
 		for _, i := range picked {

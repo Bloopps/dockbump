@@ -28,8 +28,8 @@ func TestInitAutomaticLeavesTheDatabasesInNotify(t *testing.T) {
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("signalée, c'est vous qui l'installez : notes/db, seule")
-	r.must("installée automatiquement après 3 jours : notes\n")
+	r.must("Mode prévenir        notes/db, seule")
+	r.must("Mode auto            après 3 jours : notes\n")
 	if got := r.read(); strings.Contains(got, "[notes.db]") || !strings.HasSuffix(got, "[notes]\nmode = \"auto\"\n\n[seule]\nmode = \"notify\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
