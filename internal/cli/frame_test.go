@@ -29,6 +29,9 @@ func TestFramesAreAligned(t *testing.T) {
 				simple, detail := newPickList(pickCands(), defaultDelay), newPickList(groupedCands(), defaultDelay)
 				simple.simple, simple.step, simple.height, detail.height = true, progress{1, 4}, h, h
 				keys(detail, "\x1b[B", "\x1b[C", "\x1b[B", "m")
+				open := newPickList(groupedCands(), defaultDelay)
+				open.simple, open.step, open.height = true, progress{1, 4}, h
+				keys(open, "\x1b[B", "\x1b[C", "\x1b[B", " ")
 				m := testMenu(t, menuFile, "réponse illisible")
 				m.height = h
 				openRow(t, m, "edge")
@@ -36,7 +39,7 @@ func TestFramesAreAligned(t *testing.T) {
 				var view, gone []string
 				renderView(p, sampleView(), "check", time.Date(2026, 12, 19, 10, 42, 0, 0, time.UTC), "/x", w, func(s string) { view = append(view, s) })
 				(&uninstallPlan{binary: []string{"/usr/local/sbin/dockbump"}, kept: []string{"/etc/dockbump"}}).show(p, func(s string) { gone = append(gone, s) })
-				moving := map[string][]string{"adresse": alerts.lines(p, w), "question": ask.lines(p, w), "liste": simple.lines(p, w), "détail": detail.lines(p, w), "menu": m.lines(p, w)}
+				moving := map[string][]string{"adresse": alerts.lines(p, w), "question": ask.lines(p, w), "liste": simple.lines(p, w), "détail": detail.lines(p, w), "services": open.lines(p, w), "menu": m.lines(p, w)}
 				fixed := map[string][]string{"check": view, "changements": m.summary(p), "uninstall": gone}
 				for name, ls := range moving {
 					if h > 0 && w >= 80 && len(ls) >= h {

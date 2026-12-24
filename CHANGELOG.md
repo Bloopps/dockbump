@@ -14,6 +14,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Nouvel habillage dans le terminal pour `init`, `check`, `run`, `edit` et `uninstall` : des cadres, l'avancement des questions, la ligne choisie
   surlignée, les touches utiles en bas, et des couleurs plus douces. `NO_COLOR` retire les couleurs et garde les cadres. Hors terminal (tube,
   journal), rien ne change.
+- `init` : dès la première question, → ouvre une application de plusieurs services pour en laisser de côté.
 - `init` au terminal : une question répondue tient en une ligne, et l'accord final se donne sous le récapitulatif.
 - `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 

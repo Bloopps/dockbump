@@ -15,9 +15,9 @@ import (
 	"unsafe"
 )
 
-// Liste à cocher de `init`, sous deux formes. Simple : quelles applications suivre (Espace, a, Entrée, q) ; celles qui ont quelque
-// chose à suivre sont cochées d'avance. Détaillée, si l'on choisit de régler application par application : en plus, → ouvre les
-// services, m change le mode de la ligne, d son délai. « auto » ne vient que d'un choix.
+// Liste à cocher de `init`, sous deux formes. Simple : quelles applications suivre (Espace, a, Entrée, q), et lesquels de leurs services
+// (→) ; ce qui peut être suivi est coché d'avance. Détaillée, si l'on choisit de régler application par application : en plus, m change
+// le mode de la ligne, d son délai. « auto » ne vient que d'un choix.
 // La logique (pickList) est séparée du terminal (runChecklist) pour être testée sans terminal.
 
 // pickList : l'état de la liste. Seules les piles qui ont un service à suivre sont dans la liste ; les autres sont
@@ -159,6 +159,12 @@ func (l *pickList) key(k string) int {
 			}
 		default:
 			it.sub.follow = !it.sub.follow
+			if !c.following() { // plus aucun service : la pile est décochée ; la recocher les reprend tous
+				c.chosen = false
+				for _, sr := range c.subs {
+					sr.follow = true
+				}
+			}
 		}
 	case "m", "M":
 		switch {
@@ -235,11 +241,26 @@ func customized(c *candidate) bool {
 	return false
 }
 
+// servicesCount : « 3 services », ou « 2 services sur 3 » quand certains sont laissés de côté.
+func servicesCount(c *candidate) string {
+	on, all := 0, 0
+	for _, sr := range c.subs {
+		all += len(sr.names)
+		if sr.follow {
+			on += len(sr.names)
+		}
+	}
+	if on == all || !c.chosen {
+		return fmt.Sprintf("%d services", all)
+	}
+	return fmt.Sprintf("%d %s sur %d", on, plural(on, "service", "services"), all)
+}
+
 // pickKeys : les touches de la liste détaillée ; simpleKeys : celles de la liste simple ; detailKeys : sans effet dans celle-ci.
 var (
 	pickKeys   = []string{"↑↓ bouger", "Espace cocher", "→ services", "m prévenir ou auto", "d délai", "a tout", "Entrée valider", "q quitter"}
-	simpleKeys = []string{"↑↓ bouger", "Espace cocher", "a tout", "Entrée valider", "q quitter"}
-	detailKeys = []string{"\x1b[C", "\x1bOC", "l", "\x1b[D", "\x1bOD", "h", "m", "M", "d", "D"}
+	simpleKeys = []string{"↑↓ bouger", "Espace cocher", "→ services", "a tout", "Entrée valider", "q quitter"}
+	detailKeys = []string{"m", "M", "d", "D"}
 )
 
 // lines : l'écran de la liste (titre, une ligne par pile et par service ouvert, total), chaque ligne tenant dans width. L'écran
@@ -268,6 +289,9 @@ func (l *pickList) lines(p palette, width int) []string {
 	names := pickKeys
 	if l.simple {
 		names = simpleKeys
+		if !slices.ContainsFunc(l.rows, openable) { // rien à ouvrir : la touche ne servirait à rien
+			names = slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == "→ services" })
+		}
 	}
 	var legend []string
 	if p.frame {
@@ -323,15 +347,27 @@ func (l *pickList) lines(p palette, width int) []string {
 			curLine = len(out)
 		}
 		if l.simple {
-			name := p.dim(c.st.Name)
-			if c.chosen {
+			on, name, margin, note := c.chosen, c.st.Name, "", aside(p, c)
+			switch sr := it.sub; {
+			case sr != nil:
+				on, name, margin, note = c.chosen && sr.follow, strings.Join(sr.names, " + "), "    ", ""
+				if len(sr.names) > 1 {
+					note = p.dim("   même image : mis à jour ensemble")
+				}
+			case openable(c):
+				name += map[bool]string{true: " ▾", false: " ▸"}[c.open]
+				note = p.dim("   "+servicesCount(c)) + note
+			}
+			if on && it.sub == nil {
 				n++
-				name = c.st.Name
 			}
-			if here {
-				name = p.picked(c.st.Name)
+			switch {
+			case here:
+				name = p.picked(name)
+			case !on:
+				name = p.dim(name)
 			}
-			out = append(out, p.bar(p.row(here, fit(p.box(c.chosen)+" "+padRight(name, nameW), aside(p, c), less(inner, 2)))))
+			out = append(out, p.bar(p.row(here, fit(margin+p.box(on)+" "+padRight(name, nameW), note, less(inner, 2)))))
 			continue
 		}
 		if it.sub != nil {
@@ -399,7 +435,17 @@ func (l *pickList) answer() string {
 	auto := 0
 	for _, c := range l.rows {
 		if c.following() {
-			names = append(names, c.st.Name)
+			name := c.st.Name
+			var left []string
+			for _, sr := range c.subs {
+				if !sr.follow {
+					left = append(left, sr.names...)
+				}
+			}
+			if len(left) > 0 {
+				name += " (sans " + strings.Join(left, ", ") + ")"
+			}
+			names = append(names, name)
 			if c.hasAuto() {
 				auto++
 			}

@@ -22,7 +22,7 @@ sudo dockbump init
 
 | Question | Réponse |
 | --- | --- |
-| Quelles applications suivre ? | Entrée : toutes. Espace pour en décocher une |
+| Quelles applications suivre ? | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services |
 | Quand une nouvelle version sort ? | Entrée : vous prévenir, sans rien installer |
 | Où vous prévenir ? | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
 | Voir l'état dans une page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |

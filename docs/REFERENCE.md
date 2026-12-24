@@ -32,14 +32,14 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    aussitôt et donne la commande à relancer.
 2. **Quelles applications suivre ?** Les piles détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
    pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
-   pourquoi, et les erreurs de détection. Hors terminal : les numéros (`1,3`).
+   pourquoi, et les erreurs de détection. Une pile de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
+   groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
 3. **Quand une nouvelle version sort ?** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
    sauf avec `--delai`.
    Application par application, au terminal : `m` change le mode de la ligne (prévenir → auto → ne rien faire), `d` son délai (3 → 7 → 14 →
-   1 jour ; revenu au délai du dessus, plus de réglage à part). Une pile de plusieurs services s'ouvre avec → (← la referme) : une
-   sous-ligne par service, ou par groupe de services liés (même image : mis à jour ensemble, donc mêmes réglages) ; Espace le suit ou non
-   (`ignorer`), `m` et `d` lui donnent un mode ou un délai à part (table `[pile.service]`). Hors terminal : `2=auto, 5=manual`.
+   1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), ils lui donnent un mode ou un délai à part (table
+   `[pile.service]`). Hors terminal : `2=auto, 5=manual`.
 4. **Où vous prévenir ?** L'adresse du webhook, en saisie masquée (format détecté). Un message de test part aussitôt ; s'il n'arrive pas,
    ou si l'adresse est refusée, la question est reposée. L'adresse n'est enregistrée qu'avec le reste. Entrée : plus tard. Rien n'est
    demandé si une adresse est déjà enregistrée, ou si le passage observe seulement (aucun message ne part).

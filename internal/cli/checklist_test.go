@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Bloopps/dockbump/internal/dockerx"
 	"github.com/Bloopps/dockbump/internal/stacks"
 )
 
@@ -202,6 +203,50 @@ func TestChoice(t *testing.T) {
 	}
 	if got := strings.Join(c.lines(palette{flat: true}, 0), "\n"); got != " ◆ 4/4  La page ?\n   ✓ Oui" {
 		t.Errorf("écran final :\n%s", got)
+	}
+}
+
+// Dès la première question, → ouvre une application de plusieurs services et Espace en laisse de côté ; le fichier le retient.
+func TestInitLeavesAServiceOutFromTheFirstList(t *testing.T) {
+	r := newInitRig(t)
+	r.env.Detect = func(dockerx.Runner, map[string]bool) ([]*stacks.Stack, error) {
+		return []*stacks.Stack{{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
+			{Name: "boutique", Services: []*stacks.Service{stackSvc("boutique", "migrate", "ghcr.io/x/m:1"), stackSvc("boutique", "web", "ghcr.io/x/t:1")}}}, nil
+	}
+	r.screens(func(l *pickList) {
+		screen := func() string { return strings.Join(l.lines(palette{flat: true}, 0), "\n") }
+		mustHave(t, screen(), "[x] boutique ▸   2 services", "→ services")
+		keys(l, "\x1b[B", "\x1b[C", "\x1b[B", "m", "d", " ") // m et d : seulement dans la liste détaillée
+		mustHave(t, screen(), "[x] boutique ▾   1 service sur 2", "   >     [ ] migrate", "         [x] web", "2 applications cochées")
+		if got := l.answer(); got != "edge, boutique (sans migrate)" {
+			t.Errorf("réponse : %q", got)
+		}
+	}, nil, 0, 1) // tout prévenir, pas de page
+	r.env.Stdin = lines("", "")
+	if code := r.run("init"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	if got := r.read(); !strings.HasSuffix(got, "[boutique]\nmode = \"notify\"\nignorer = [\"migrate\"]\n") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	r.must("Laissés de côté      boutique/migrate")
+
+	// le dernier service décoché décoche l'application ; la recocher reprend tous ses services
+	l := newPickList(groupedCands(), defaultDelay)
+	l.simple = true
+	keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", " ")
+	if b := l.rows[1]; b.chosen || b.following() {
+		t.Fatal("plus aucun service : l'application est décochée")
+	}
+	keys(l, "\x1b[D", " ")
+	if b := l.rows[1]; !b.chosen || !b.subs[0].follow || !b.subs[1].follow {
+		t.Fatal("recochée : tous ses services")
+	}
+	if one := newPickList(pickCands(), defaultDelay); true { // rien à ouvrir : pas de touche inutile
+		one.simple = true
+		if strings.Contains(strings.Join(one.lines(palette{}, 0), "\n"), "→ services") {
+			t.Error("→ n'a rien à ouvrir")
+		}
 	}
 }
 
