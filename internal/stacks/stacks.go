@@ -351,9 +351,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 				s.Image = d.Image
 				s.DependsOn = dependsOn(d.DependsOn)
 				s.Excluded = exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")
-				if s.Database = isDatabase(d.Image); s.Database && s.Excluded == "" {
-					s.Excluded = databaseExclusion(d.Image, s.Containers)
-				}
+				s.asDatabase(nil)
 				if s.Image == "" && s.Excluded == "" {
 					s.Problem = "aucune image dans le compose"
 				}
@@ -380,9 +378,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 			}
 			s := &Service{Stack: name, Name: svcName, Image: d.Image, DependsOn: dependsOn(d.DependsOn),
 				Excluded: exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")}
-			if s.Database = isDatabase(d.Image); s.Database && s.Excluded == "" {
-				s.Excluded = databaseExclusion(d.Image, nil)
-			}
+			s.asDatabase(nil)
 			if s.Excluded == "" {
 				s.Problem = "déclaré dans le compose, aucun conteneur (même arrêté)"
 			}
@@ -396,18 +392,25 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 		}
 	}
 	st.Services, st.Problem = order(svcs)
-	excludeLocalImages(run, st.Services)
+	inspectImages(run, st.Services)
 	groupByImage(st.Services)
 	return st
 }
 
-// excludeLocalImages : une image qui n'a jamais été tirée d'un registre (aucun RepoDigests : construite ou étiquetée
+// imageFormat : l'identifiant, le nombre d'empreintes de registre et les ports déclarés. « index » : une image sans port n'a pas le champ,
+// et l'écrire .Config.ExposedPorts serait alors une erreur (Docker 29).
+const imageFormat = `{{.Id}} {{len .RepoDigests}} {{json (index .Config "ExposedPorts")}}`
+
+// inspectImages lit les images de la pile : celles qui ne viennent d'aucun registre sont écartées, celles d'une base de données que son
+// nom n'a pas trahie sont reconnues à leurs ports.
+//
+// Une image qui n'a jamais été tirée d'un registre (aucun RepoDigests : construite ou étiquetée
 // sur l'hôte) n'a rien à surveiller. Signal incomplet : avec le stockage d'images containerd, une image construite sur
 // l'hôte porte aussi une empreinte ; c'est alors le registre (image introuvable) qui tranche, à l'évaluation. Jamais
 // d'exclusion à tort : une image tirée d'un registre a toujours au moins une empreinte. Image du conteneur d'abord (une commande pour toute la pile, sortie lue même si
 // une image manque) ; si elle n'existe plus, l'image que désigne le compose. Introuvable ou illisible : pas d'exclusion
 // (l'évaluation dira l'erreur).
-func excludeLocalImages(run dockerx.Runner, svcs []*Service) {
+func inspectImages(run dockerx.Runner, svcs []*Service) {
 	candidate := func(s *Service) bool {
 		return s.Excluded == "" && s.Problem == "" && len(s.Containers) > 0 && s.Containers[0].ImageID != ""
 	}
@@ -422,23 +425,30 @@ func excludeLocalImages(run dockerx.Runner, svcs []*Service) {
 	if len(ids) == 0 {
 		return
 	}
-	digests := map[string]string{} // id -> nombre de RepoDigests
-	r := run.Run(append([]string{"docker", "image", "inspect", "--format", `{{.Id}} {{len .RepoDigests}}`}, ids...), false, dockerx.DefaultRunTimeout)
-	for _, line := range strings.Split(r.Out, "\n") {
-		if f := strings.Fields(line); len(f) == 2 {
-			digests[f[0]] = f[1]
+	type image struct{ digests, ports string }
+	images := map[string]image{}
+	read := func(out string) (last image) {
+		for _, line := range strings.Split(out, "\n") {
+			if f := strings.Fields(line); len(f) == 3 {
+				last = image{f[1], f[2]}
+				images[f[0]] = last
+			}
 		}
+		return last
 	}
+	read(run.Run(append([]string{"docker", "image", "inspect", "--format", imageFormat}, ids...), false, dockerx.DefaultRunTimeout).Out)
 	for _, s := range svcs {
 		if !candidate(s) {
 			continue
 		}
-		n, ok := digests[s.Containers[0].ImageID]
+		img, ok := images[s.Containers[0].ImageID]
 		if !ok && s.Image != "" {
-			r := run.Run([]string{"docker", "image", "inspect", "--format", `{{len .RepoDigests}}`, s.Image}, false, dockerx.DefaultRunTimeout)
-			n, ok = strings.TrimSpace(r.Out), r.RC == 0
+			if r := run.Run([]string{"docker", "image", "inspect", "--format", imageFormat, s.Image}, false, dockerx.DefaultRunTimeout); r.RC == 0 {
+				img = read(r.Out)
+			}
 		}
-		if ok && n == "0" {
+		s.asDatabase(declaredPorts(img.ports))
+		if s.Excluded == "" && img.digests == "0" {
 			s.Excluded = "image locale, jamais tirée d'un registre : aucun registre à surveiller"
 		}
 	}

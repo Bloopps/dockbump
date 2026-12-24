@@ -10,10 +10,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Bases de données : elles sont maintenant suivies quand leur version est écrite dans le compose (`postgres:17`, `mysql:8.4`, `redis:8`…), donc
   sans jamais changer de version majeure. Dans une pile déjà suivie, elles commencent à être annoncées. Elles ne s'installent seules que si
   vous le choisissez pour elles : `auto` sur l'application ne suffit pas. Avec `latest` ou sans étiquette, elles restent écartées.
+- Beaucoup plus de bases sont reconnues (InfluxDB, Elasticsearch, ClickHouse, Neo4j, SQL Server…), et celles au nom inconnu le sont par le
+  port que déclare leur image.
 
 ### Changé
 
-- `pgvector` et `timescaledb` sont reconnus comme des bases : si leur application est en `auto`, elles préviennent au lieu de s'installer.
+- Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
+  prévient, ou elle est écartée si son étiquette ne fixe pas sa version.
 - `init` refait : quatre questions numérotées, en mots simples, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.

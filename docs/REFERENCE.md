@@ -404,12 +404,18 @@ l'outil »), section `auths`. Un « credential helper » externe n'est pas appel
 faire à la main. L'outil n'installe jamais autre chose que l'étiquette du compose : une base est donc suivie quand cette étiquette fixe
 sa série.
 
+L'image est reconnue à son nom (une soixantaine de bases connues), sinon aux **ports qu'elle déclare** : un moteur garde le port de son
+protocole quel que soit le nom de l'image (`5432` pour tout ce qui parle PostgreSQL). Un outil autour d'une base (sauvegarde, `pgbouncer`,
+administration) n'en est pas une.
+
 | Base | Suivie | Écartée |
 |---|---|---|
-| `postgres`, `postgresql`, `postgis` | `17`, `17.5`, `17-alpine` (avant la 10 : `9.6`) | `latest`, `alpine`, sans étiquette |
-| `pgvector`, `timescaledb` | étiquette avec `pg17` | les autres |
-| `mysql`, `mariadb`, `mongo`, `mongodb` | `8.4`, `11.4.7` : le deuxième nombre est aussi une série | `8`, `11`, `lts`, `latest` |
-| `redis`, `valkey`, `keydb`, `memcached` | `8`, `7.4-alpine` | `alpine`, `latest` |
+| PostgreSQL et ses variantes (PostGIS, pgvector, TimescaleDB…) | `17`, `17.5`, `17-alpine`, `0.8.0-pg17` (avant la 10 : `9.6`) | `latest`, `alpine`, sans étiquette |
+| Redis, Valkey, KeyDB, Dragonfly, Memcached, InfluxDB, Elasticsearch, OpenSearch, Neo4j, CouchDB, Couchbase, Solr, VictoriaMetrics, Firebird, Oracle | `8`, `7.4-alpine` | `alpine`, `latest` |
+| MySQL, MariaDB, Percona, MongoDB, Cassandra, ClickHouse, CockroachDB, ArangoDB, Meilisearch, Qdrant et les autres | `8.4`, `11.4.7` : le deuxième nombre peut changer le format | `8`, `11`, `lts`, `latest` |
+| SQL Server | `2022-latest` | `latest` |
+
+Une base sous un nom inconnu, dont l'image ne déclare pas de port ou un port inhabituel, passe pour une application : laissez-la en `notify`.
 
 - **Mode** : `auto` écrit pour la pile ne vaut pas pour ses bases, qui préviennent. Pour en installer une seule :
   `[pile.service]` avec `mode = "auto"`, ou `edit`, « Services ».

@@ -16,17 +16,87 @@ func TestDatabaseNeedsATagThatFixesItsSeries(t *testing.T) {
 		"mysql:8.4": true, "mysql:8.0.43-debian": true, "mysql:8": false, "mysql:lts": false, "mariadb:11.4": true, "mariadb:11": false, "mariadb:lts-noble": false, "mongo:8.0-noble": true, "mongo:8": false, "bitnami/mongodb:latest": false,
 		"redis:8": true, "redis:7.4-alpine": true, "redis:alpine": false, "valkey/valkey:8": true, "valkey/valkey:unstable": false, "memcached:1.6": true, "eqalpha/keydb:latest": false,
 	} {
-		if !isDatabase(image) {
+		kind := databaseSeries(image, nil)
+		if kind == 0 {
 			t.Errorf("%s : base non reconnue", image)
 		}
-		why := databaseExclusion(image, []Container{{Image: image}})
+		why := databaseExclusion(image, kind, []Container{{Image: image}})
 		if (why == "") != followed || (why != "" && !strings.HasPrefix(why, "base de données sans version précise : ")) {
 			t.Errorf("%s : %q, suivie attendue : %v", image, why, followed)
 		}
 	}
-	for _, image := range []string{"traefik:v3.6", "ghcr.io/o/postgres-backup:1", "x/redisinsight:1", "dpage/pgadmin4:9"} {
-		if isDatabase(image) {
-			t.Errorf("%s n'est pas une base", image)
+}
+
+func ports(list ...string) map[string]bool {
+	out := map[string]bool{}
+	for _, p := range list {
+		out[p] = true
+	}
+	return out
+}
+
+// Ports relevés sur les images publiées (décembre 2026) : une base se reconnaît à son port même sous un nom inconnu, une application n'est
+// jamais prise pour une base.
+func TestDatabasesAreRecognisedByTheirPorts(t *testing.T) {
+	for _, c := range []struct {
+		image string
+		ports map[string]bool
+		want  series
+	}{
+		{"acme/notre-base:1.0", ports("5432"), seriesPostgres}, {"supabase/postgres:15.8.1.040", ports("5432"), seriesPostgres},
+		{"acme/sql:3", ports("3306", "33060"), seriesMinor}, {"acme/docs:1", ports("27017"), seriesMinor}, {"acme/cache:1", ports("6379"), seriesMajor},
+		{"mcr.microsoft.com/mssql/server:2022-latest", ports("1433"), seriesYear}, {"crate:5.9", ports("4200", "4300", "5432"), seriesMinor},
+		{"acme/search:2", ports("9200", "9300", "9600"), seriesMajor}, {"acme/columns:25", ports("8123", "9000", "9009"), seriesMinor},
+		{"getmeili/meilisearch:v1.12", ports("7700"), seriesMinor}, {"influxdb:2", nil, seriesMajor}, {"milvusdb/milvus:v2.5.4", nil, seriesMinor},
+		// un outil autour d'une base
+		{"prodrigestivill/postgres-backup-local:latest", ports("5432"), 0}, {"edoburu/pgbouncer:latest", ports("5432"), 0},
+		{"dpage/pgadmin4:latest", ports("80", "443"), 0}, {"redis/redisinsight:latest", ports("5540"), 0}, {"prometheuscommunity/postgres-exporter:latest", ports("9187"), 0},
+		// des applications, dont certaines partagent un port avec une base
+		{"portainer/portainer-ce:latest", ports("8000", "9000", "9443"), 0}, {"sonarqube:community", ports("9000"), 0}, {"graylog/graylog:6.1", ports("9000"), 0},
+		{"gitlab/gitlab-ce:latest", ports("22", "80", "443"), 0}, {"zabbix/zabbix-appliance:latest", ports("80", "443", "10051"), 0}, {"grafana/grafana:latest", ports("3000"), 0},
+		{"jellyfin/jellyfin:latest", ports("8096"), 0}, {"traefik:v3.6", ports("80"), 0}, {"homeassistant/home-assistant:latest", ports("8123"), 0}, {"acme/app:1", nil, 0},
+	} {
+		if got := databaseSeries(c.image, c.ports); got != c.want {
+			t.Errorf("%s : %d, attendu %d", c.image, got, c.want)
+		}
+	}
+	// une année ne fixe la série que d'un moteur qui se numérote ainsi
+	if fixedSeries("2022-latest", seriesMinor) || fixedSeries("2022-latest", seriesMajor) || fixedSeries("2022-latest", seriesPostgres) {
+		t.Error("2022-latest accepté pour un moteur sans année")
+	}
+	for tag, kind := range map[string]series{"2022-latest": seriesYear, "2025-CU1-ubuntu-24.04": seriesYear, "15.8.1.040": seriesPostgres} {
+		if !fixedSeries(tag, kind) {
+			t.Errorf("%s fixe sa série", tag)
+		}
+	}
+	for tag, kind := range map[string]series{"latest": seriesYear, "1.0": seriesPostgres, "2": seriesMinor} {
+		if fixedSeries(tag, kind) {
+			t.Errorf("%s ne fixe pas sa série", tag)
+		}
+	}
+	if got := declaredPorts(`{"5432/tcp":{},"53/udp":{},"80":{}}`); len(got) != 2 || !got["5432"] || !got["80"] {
+		t.Errorf("ports : %v", got)
+	}
+	if declaredPorts("null") == nil && databaseSeries("acme/app:1", declaredPorts("illisible")) != 0 {
+		t.Error("sans port : pas une base")
+	}
+}
+
+// De bout en bout : l'image du conteneur trahit une base sous un nom inconnu, même quand cette image n'existe plus sur le serveur.
+func TestDetectReadsThePortsOfTheImage(t *testing.T) {
+	const pg = `{"5432/tcp":{}}`
+	for name, f := range map[string]*fakeDocker{
+		"image du conteneur": {ports: map[string]string{"sha256:imgdata": pg}},
+		"image du compose":   {ports: map[string]string{"acme/notre-base:latest": pg}, refs: map[string]string{"acme/notre-base:latest": "1"}, gone: map[string]bool{"sha256:imgdata": true}},
+	} {
+		f.cons = []rawContainer{con("app", "data", "/srv/app", "acme/notre-base:latest"), con("app", "web", "/srv/app", "acme/web:latest")}
+		f.compose = map[string]string{"/srv/app": composeJSON("app", map[string][3]string{"data": {"acme/notre-base:latest", "", ""}, "web": {"acme/web:latest", "", ""}})}
+		st := detect(t, f, nil)[0]
+		if d := find(t, st, "data"); !d.Database || !strings.Contains(d.Excluded, "sans version précise") {
+			t.Errorf("%s : %+v", name, d)
+		}
+		if w := find(t, st, "web"); w.Database || w.Excluded != "" {
+			t.Errorf("%s : application prise pour une base : %+v", name, w)
 		}
 	}
 }

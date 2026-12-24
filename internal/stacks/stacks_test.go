@@ -1,6 +1,7 @@
 package stacks
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,6 +24,7 @@ type fakeDocker struct {
 	local   map[string]bool   // id d'image sans RepoDigests (construite ou étiquetée sur l'hôte)
 	gone    map[string]bool   // id d'image supprimée (le conteneur reste)
 	refs    map[string]string // référence -> nombre de RepoDigests
+	ports   map[string]string // id ou référence d'image -> ports déclarés, en JSON
 	imgFail bool
 	calls   [][]string
 }
@@ -54,7 +56,13 @@ func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.
 		return dockerx.Result{Out: strings.Join(lines, "\n") + "\n"}
 	case strings.HasPrefix(j, "docker inspect --format "+traefikFormat):
 		return dockerx.Result{Out: f.inspect[argv[len(argv)-1]]}
-	case strings.HasPrefix(j, "docker image inspect --format {{.Id}} {{len .RepoDigests}} "):
+	case strings.HasPrefix(j, "docker image inspect --format "+imageFormat+" "):
+		if ref := argv[len(argv)-1]; !strings.HasPrefix(ref, "sha256:") {
+			if n, ok := f.refs[ref]; ok && !f.imgFail {
+				return dockerx.Result{Out: "sha256:x " + n + " " + cmp.Or(f.ports[ref], "null") + "\n"}
+			}
+			return dockerx.Result{RC: 1, Err: "Error: No such image"}
+		}
 		if f.imgFail {
 			return dockerx.Result{RC: 1}
 		}
@@ -69,14 +77,9 @@ func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.
 			if f.local[id] {
 				n = "0"
 			}
-			lines = append(lines, id+" "+n)
+			lines = append(lines, id+" "+n+" "+cmp.Or(f.ports[id], "null"))
 		}
 		return dockerx.Result{RC: rc, Out: strings.Join(lines, "\n") + "\n", Err: "Error: No such image"}
-	case strings.HasPrefix(j, "docker image inspect --format {{len .RepoDigests}} "):
-		if n, ok := f.refs[argv[len(argv)-1]]; ok && !f.imgFail {
-			return dockerx.Result{Out: n + "\n"}
-		}
-		return dockerx.Result{RC: 1, Err: "Error: No such image"}
 	case strings.HasPrefix(j, "docker compose -p "):
 		wd := argv[argIndex(argv, "--project-directory")+1]
 		out, ok := f.compose[wd]
