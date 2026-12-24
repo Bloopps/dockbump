@@ -21,7 +21,11 @@ import (
 type palette struct {
 	on    bool
 	width int
-	flat  bool // sans barre à gauche : init
+	flat  bool // sans barre à gauche : init, et tout ce qui est hors d'un cadre
+	tty   bool // terminal capable de cadres (frame.go)
+	light bool // fond clair annoncé par le terminal
+	frame bool // dans un cadre, de cols colonnes
+	cols  int
 }
 
 func newPalette(env *Env) palette {
@@ -29,12 +33,33 @@ func newPalette(env *Env) palette {
 	if !isFile || !env.IsTerminal(f) {
 		return palette{}
 	}
-	return palette{on: env.Getenv("NO_COLOR") == "" && env.Getenv("TERM") != "dumb", width: termWidth(f)}
+	if env.Getenv("TERM") == "dumb" {
+		return palette{width: termWidth(f)}
+	}
+	return palette{on: env.Getenv("NO_COLOR") == "", width: termWidth(f), flat: true, tty: true, light: lightBackground(env.Getenv("COLORFGBG"))}
+}
+
+// lightBackground lit COLORFGBG (« texte;fond »), que certains terminaux remplissent : 7 et 9 à 15 sont des fonds clairs. Absent, le
+// fond est supposé sombre.
+func lightBackground(v string) bool {
+	n, err := strconv.Atoi(v[strings.LastIndex(v, ";")+1:])
+	return err == nil && (n == 7 || n >= 9 && n <= 15)
+}
+
+// tone : le code de couleur selon le fond du terminal.
+func (p palette) tone(dark, light string) string {
+	if p.light {
+		return light
+	}
+	return dark
 }
 
 // wrapped replie un texte (sans couleur) pour qu'il tienne dans le bandeau, après used colonnes. Les commandes et les liens ne
 // passent jamais par ici : coupés, ils ne se copient plus.
 func (p palette) wrapped(s string, used int) []string {
+	if p.frame {
+		return wrapWords(s, max(10, p.inner()-used))
+	}
 	if p.width <= 0 {
 		return []string{s}
 	}
@@ -56,27 +81,37 @@ func (p palette) para(first, s string, style func(string) string, log func(strin
 }
 
 func (p palette) wrap(code, s string) string {
-	if !p.on {
+	if !p.on || s == "" {
 		return s
 	}
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
-func (p palette) ok(s string) string   { return p.wrap("32", s) }
-func (p palette) warn(s string) string { return p.wrap("33", s) }
-func (p palette) bad(s string) string  { return p.wrap("31", s) }
-func (p palette) dim(s string) string  { return p.wrap("2", s) }
 
-// dockerBlue : le bleu de Docker (#1D63ED), au plus près dans la palette de 256 couleurs. Tous les terminaux la connaissent, et sudo
-// efface COLORTERM, qui annoncerait les couleurs exactes. Vert, orange et rouge gardent leur sens : réussi, attention, échec.
-const dockerBlue = "38;5;27"
+// Couleurs de la palette de 256, que tous les terminaux connaissent (sudo efface COLORTERM, qui annoncerait les couleurs exactes) :
+// adoucies sur fond sombre, plus soutenues sur fond clair. Vert, ambre et rouge gardent leur sens : réussi, attention, échec.
+func (p palette) green() string { return p.tone("38;5;114", "38;5;28") }
+func (p palette) amber() string { return p.tone("38;5;179", "38;5;130") }
+func (p palette) blue() string  { return p.tone("38;5;111", "38;5;26") }
+func (p palette) grey() string  { return p.tone("38;5;245", "38;5;242") }
 
-func (p palette) accent(s string) string { return p.wrap(dockerBlue, s) }
+func (p palette) ok(s string) string   { return p.wrap(p.green(), s) }
+func (p palette) warn(s string) string { return p.wrap(p.amber(), s) }
+func (p palette) bad(s string) string  { return p.wrap(p.tone("38;5;210", "38;5;160"), s) }
+func (p palette) dim(s string) string  { return p.wrap(p.grey(), s) }
 
-// strong : titres, ligne choisie, commandes et liens à copier (le gras les garde lisibles sur fond noir).
-func (p palette) strong(s string) string { return p.wrap("1;"+dockerBlue, s) }
+// rail : les traits des cadres.
+func (p palette) rail(s string) string { return p.wrap(p.tone("38;5;240", "38;5;250"), s) }
 
-// Bandeau : chaque section commence par « ◆ Titre », ses lignes sont précédées d'une barre, une note éventuelle la ferme.
+func (p palette) accent(s string) string { return p.wrap(p.blue(), s) }
+
+// strong : titres, ligne choisie, commandes et liens à copier.
+func (p palette) strong(s string) string { return p.wrap("1;"+p.blue(), s) }
+
+// Une section : son titre, ses lignes, sa fin. Dans un cadre au terminal ; sinon « ◆ Titre », puis des lignes précédées d'une barre.
 func (p palette) title(t, aside string) string {
+	if p.frame {
+		return p.titled(p.blue(), t, aside)
+	}
 	l := " " + p.strong("◆ "+t)
 	if aside != "" {
 		l += "   " + p.dim(aside)
@@ -85,20 +120,38 @@ func (p palette) title(t, aside string) string {
 }
 
 func (p palette) bar(s string) string {
-	if p.flat {
+	switch {
+	case p.frame:
+		left := " " + p.rail("│") + "  "
+		if visible(s) > p.inner()+2 { // une commande ou un lien, jamais coupé : il passe par-dessus le bord
+			return left + s
+		}
+		return left + padRight(s, p.inner()+2) + p.rail("│")
+	case p.flat && p.tty:
+		return strings.TrimRight(" "+s, " ")
+	case p.flat:
 		return strings.TrimRight("   "+s, " ")
-	}
-	if s == "" {
+	case s == "":
 		return " " + p.accent("│")
 	}
 	return " " + p.accent("│") + "  " + s
 }
 
 func (p palette) end(s string) string {
-	if s == "" {
+	switch {
+	case p.frame:
+		return " " + p.rail("╰"+strings.Repeat("─", p.cols-3)+"╯")
+	case s == "":
 		return " " + p.accent("╰─")
 	}
 	return " " + p.accent("╰─") + " " + s
+}
+
+// close ferme le cadre ; hors cadre, une section de init n'a pas de fin.
+func (p palette) close(log func(string)) {
+	if p.frame {
+		log(p.end(""))
+	}
 }
 
 // answer : la réponse donnée à une question.
@@ -191,6 +244,7 @@ func serverSection(p palette, checks []check, steps []installStep, log func(stri
 			handled["units"] = true
 		}
 	}
+	f := p.screen(p.width, frameWidth)
 	var fine, wrong []string
 	blocked := 0
 	add := func(s string) { wrong = append(wrong, s) }
@@ -212,21 +266,28 @@ func serverSection(p palette, checks []check, steps []installStep, log func(stri
 		if slices.Contains(laterIDs, k.id()) || handled[k.id()] {
 			continue
 		}
-		problemLines(p, k, add)
+		problemLines(f, k, add)
 		if k.level == blocking {
 			blocked++
 		}
 	}
 	if len(fine) > 0 && blocked == 0 {
-		log(p.answer(strings.Join(fine, " · ")))
+		if p.tty {
+			for _, l := range p.answered("Serveur", strings.Join(fine, " · ")) {
+				log(l)
+			}
+		} else {
+			log(p.answer(strings.Join(fine, " · ")))
+		}
 	}
 	if len(wrong) > 0 {
 		log("")
-		log(p.title("À régler sur ce serveur", ""))
-		log("")
+		log(f.titled(f.amber(), "À régler sur ce serveur", ""))
+		log(f.gap())
 		for _, l := range wrong {
 			log(l)
 		}
+		f.close(log)
 	}
 	return blocked
 }

@@ -44,7 +44,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 	upToDate := upToDateItems(v.UpToDate)
 	excluded := excludedGroups(v.Excluded)
 	when := frenchTime(at)
-	if !pal.on {
+	if !pal.on && !pal.tty {
 		var counts []string
 		for _, s := range sections {
 			if n := len(s.facts); n > 0 {
@@ -82,6 +82,10 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 		return
 	}
 
+	if pal.tty {
+		renderFrames(pal.screen(width, wideFrame), v, cmd, when, sections, upToDate, excluded, log)
+		return
+	}
 	head := " " + pal.strong("dockbump") + pal.dim(" · "+cmd) + "   " + pal.dim(fmt.Sprintf("%d %s · %s", v.Services, plural(v.Services, "service", "services"), when))
 	if len(v.Scope) > 0 {
 		head += pal.dim(" · limité à " + strings.Join(v.Scope, ", "))
@@ -141,12 +145,75 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 	}
 }
 
+// renderFrames : la même vue au terminal, un cadre par rubrique, le nombre de lignes à droite.
+func renderFrames(p palette, v *updater.View, cmd, when string, sections []viewSection, upToDate, excluded []string, log func(string)) {
+	about := []string{cmd, fmt.Sprintf("%d %s", v.Services, plural(v.Services, "service", "services")), when}
+	if len(v.Scope) > 0 {
+		about = append(about, "limité à "+strings.Join(v.Scope, ", "))
+	}
+	if !v.Apply {
+		about = append(about, "rien n'est installé")
+	}
+	log("")
+	for i, l := range wrapItems(about, " · ", p.cols-14) {
+		head := strings.Repeat(" ", visible(p.badge()))
+		if i == 0 {
+			head = p.badge()
+		}
+		log(" " + head + "  " + p.dim(l))
+	}
+	log("")
+	colors := map[string]string{"Faites": p.green(), "À vérifier": p.amber()}
+	for _, s := range sections {
+		if len(s.facts) == 0 {
+			continue
+		}
+		color := colors[s.title]
+		if color == "" {
+			color = p.blue()
+		}
+		log(p.titled(color, s.title, strconv.Itoa(len(s.facts))))
+		whoW := 0
+		for _, f := range s.facts {
+			whoW = max(whoW, visible(f.Who))
+		}
+		for _, f := range s.facts {
+			factLines(p, f, min(whoW, 26), p.width, log)
+		}
+		log(p.end(""))
+	}
+	if len(upToDate) > 0 {
+		log(p.titled(p.green(), "À jour", strconv.Itoa(len(upToDate))))
+		for _, l := range wrapItems(colorVersions(p, upToDate), p.dim(" · "), p.inner()) {
+			log(p.bar(l))
+		}
+		log(p.end(""))
+	} else if v.Services > 0 {
+		log(" " + p.dim("aucun service à jour"))
+	}
+	if len(excluded) > 0 {
+		log(p.titled(p.grey(), "Écartés d'office", strconv.Itoa(len(v.Excluded))))
+		for _, e := range excluded {
+			for _, l := range wrapWords(e, p.inner()) {
+				log(p.bar(p.dim(l)))
+			}
+		}
+		log(p.end(""))
+	}
+}
+
 // factLines : « icône  qui  texte », puis les lignes de suite sous le texte ; tout est replié à la largeur du terminal.
 func factLines(pal palette, f updater.Fact, whoW, width int, log func(string)) {
+	if pal.frame && pal.inner()-whoW < 34 { // cadre étroit : le texte passe sous le nom
+		whoW = 0
+	}
 	indent := 3 + whoW + 2 // icône (2 colonnes) + espace, qui, deux espaces
 	room := 0
 	if width > 0 {
 		room = max(30, width-4-indent) // - 4 : la barre du bandeau
+	}
+	if pal.frame {
+		room = max(10, pal.inner()-indent)
 	}
 	first := markIcon(pal, f.Mark) + " "
 	text := wrapWords(f.Text, room)

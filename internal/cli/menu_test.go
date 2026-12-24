@@ -142,7 +142,7 @@ func TestMenuHomeAndStackScreens(t *testing.T) {
 	}
 	openRow(t, m, "app")
 	s := screenText(m)
-	mustHave(t, s, "Réglages › app", "‹ prévenir ›", "comme toutes les applications · sauf web", "3 suivis", "(mode dans le fichier)", "Ne plus suivre app")
+	mustHave(t, s, "Réglages › app", "‹ prévenir ›", "réglage commun · sauf web", "3 suivis", "(mode dans le fichier)", "Ne plus suivre app")
 	if strings.Contains(s, "Plugins Traefik") {
 		t.Fatal("plugins montrés sans Traefik")
 	}

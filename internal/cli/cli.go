@@ -66,6 +66,8 @@ type Env struct {
 	PickStacks func(p palette, l *pickList) error
 	// Choose pose une question à réponse unique (défaut : au terminal, comme PickStacks ; nil : par numéro).
 	Choose func(p palette, c *choice) error
+	// AskSecret fait saisir un texte sans jamais le montrer (défaut : au terminal, comme PickStacks ; nil : ReadHidden).
+	AskSecret func(p palette, in *secretInput) error
 	// EditMenu fait vivre le menu de `edit` jusqu'à l'enregistrement (nil) ou l'abandon (errQuit). Défaut : au terminal,
 	// comme PickStacks ; nil hors terminal : edit ouvre le fichier dans l'éditeur.
 	EditMenu func(p palette, m *menu) error
@@ -161,7 +163,16 @@ func (e *Env) fill() {
 				e.Choose = func(p palette, c *choice) error {
 					flushInput(in)
 					_, _ = e.reader().Discard(e.reader().Buffered())
+					c.spill(p, termWidth(out), termHeight(out), func(s string) { fmt.Fprintln(out, s) })
 					return runScreen(in, out, func(w int) []string { return c.lines(p, w) }, c.key)
+				}
+			}
+			if e.AskSecret == nil {
+				e.AskSecret = func(p palette, s *secretInput) error {
+					flushInput(in)
+					_, _ = e.reader().Discard(e.reader().Buffered())
+					s.low = termHeight(out) > 0 && termHeight(out) < lowScreen
+					return runScreen(in, out, func(w int) []string { return s.lines(p, w) }, s.key)
 				}
 			}
 		}
@@ -423,11 +434,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 		code, err := engine.Cycle(apply, sub.names, notify)
 		if v := engine.View(); v != nil {
 			pal := newPalette(env)
-			width := 0
-			if f, ok := env.Stdout.(*os.File); ok && pal.on {
-				width = termWidth(f)
-			}
-			renderView(pal, v, cmd, env.Now(), l.paths.DockerConfig, width, log)
+			renderView(pal, v, cmd, env.Now(), l.paths.DockerConfig, pal.width, log)
 		}
 		return code, err
 	}

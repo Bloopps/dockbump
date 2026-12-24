@@ -54,17 +54,28 @@ type webhookAnswer struct{ url, format string }
 
 const pageCertNote = "Page web : à la première visite, le navigateur affiche un avertissement. C'est normal, son certificat est propre à ce serveur."
 
-// head numérote une question : « 2/4  Titre ».
-func (s *setup) head(title string) string {
+// next numérote la question suivante ; elle seule : pas de numéro.
+func (s *setup) next() progress {
 	s.asked++
+	return s.step()
+}
+
+func (s *setup) step() progress {
 	if s.total < 2 {
-		return title
+		return progress{}
 	}
-	return fmt.Sprintf("%d/%d  %s", s.asked, s.total, title)
+	return progress{s.asked, s.total}
+}
+
+// gap sépare deux questions ; au terminal, le cadre le fait déjà.
+func (s *setup) gap() {
+	if !s.pal.tty {
+		s.log("")
+	}
 }
 
 func (s *setup) ask(c *choice) error {
-	s.log("")
+	s.gap()
 	return c.ask(s.env, s.pal, s.pr, s.log)
 }
 
@@ -126,11 +137,16 @@ func (s *setup) wantsPage() bool {
 // askAlert demande l'adresse des alertes et envoie un message de test ; elle n'est enregistrée qu'à l'installation, et jamais
 // affichée. Entrée : plus tard.
 func (s *setup) askAlert() error {
+	const title, what, then = "Où vous prévenir ?", "Collez l'adresse d'un webhook Discord, ntfy…", "Un message de test part aussitôt."
+	if s.pal.tty && s.env.AskSecret != nil {
+		return s.askAlertScreen(&secretInput{step: s.next(), label: "Alertes", title: title, empty: "plus tard",
+			text: []string{what, then + " L'adresse reste invisible."}})
+	}
 	p, log := s.pal, s.log
 	log("")
-	log(p.title(s.head("Où vous prévenir ?"), ""))
+	log(p.title(s.next().numbered(title), ""))
 	log("")
-	for _, l := range wrapWords("Collez l'adresse d'un webhook Discord, ntfy… Un message de test part aussitôt.", textWidth(p.width)) {
+	for _, l := range wrapWords(what+" "+then, textWidth(p.width)) {
 		log(p.bar(l))
 	}
 	log(p.bar(p.dim("Entrée : plus tard")))
@@ -170,6 +186,47 @@ func (s *setup) askAlert() error {
 	}
 }
 
+// askAlertScreen : la même question dans un cadre.
+func (s *setup) askAlertScreen(in *secretInput) error {
+	answer := func(text string) {
+		for _, l := range s.pal.answered(in.label, text) {
+			s.log(l)
+		}
+	}
+	erase := func() { fmt.Fprint(s.env.Stdout, "\x1b[1A\x1b[2K") } // la ligne « vérification… », remplacée par le résultat
+	for {
+		in.buf, in.done = "", false
+		if err := s.env.AskSecret(s.pal, in); err != nil {
+			return err
+		}
+		if strings.TrimSpace(in.buf) == "" {
+			answer(map[bool]string{true: "plus tard", false: "adresse gardée"}[s.alert == nil])
+			return nil
+		}
+		raw := in.buf
+		in.buf = ""
+		url, format, err := notify.ReadWebhook(func() (string, error) { return raw, nil }, s.env.Probe)
+		if err != nil {
+			erase()
+			in.warn = textutil.CleanText(err.Error(), 300)
+			continue
+		}
+		s.alert = &webhookAnswer{url, format}
+		if s.g.dryRun {
+			erase()
+			answer(formatName(format) + ", adresse valide (simulation : aucun message envoyé)")
+			return nil
+		}
+		why := ""
+		sent := sendTest(notify.NewFor(url, format, func(m string) { why = m }))
+		if erase(); sent {
+			answer(formatName(format) + ", message de test envoyé")
+			return nil
+		}
+		in.warn, in.empty = "Le message de test n'est pas parti : "+why, "garder cette adresse"
+	}
+}
+
 func formatName(format string) string {
 	switch format {
 	case notify.FormatDiscord:
@@ -182,7 +239,8 @@ func formatName(format string) string {
 
 // askPage : la page n'a pas de mot de passe, elle n'est activée que sur un « oui ».
 func (s *setup) askPage() error {
-	c := yesNo(s.head("Voir l'état dans une page web ?"), 1, "En lecture seule, sans mot de passe : tout votre réseau local pourra la voir.")
+	c := yesNo("Voir l'état dans une page web ?", 1, "En lecture seule, sans mot de passe : tout votre réseau local pourra la voir.")
+	c.step, c.label = s.next(), "Page web"
 	if err := s.ask(c); err != nil {
 		return err
 	}
@@ -198,7 +256,7 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 		autoAll
 		each
 	)
-	c := &choice{title: s.head("Quand une nouvelle version sort ?")}
+	c := &choice{step: s.next(), label: "Nouvelle version", title: "Quand une nouvelle version sort ?"}
 	var kinds []int
 	add := func(kind int, label, note string) {
 		kinds, c.opts = append(kinds, kind), append(c.opts, reply{label, note})
@@ -236,9 +294,9 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 	case autoAll:
 		all("auto")
 	case each:
-		s.log("")
+		s.gap()
 		if s.env.PickStacks != nil {
-			return delay, s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Application par application"})
+			return delay, s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Application par application", label: "Réglages", step: s.step()})
 		}
 		if err := s.askEach(cands); err != nil {
 			return delay, err
@@ -255,8 +313,11 @@ func (s *setup) askDelay(delay string) (string, error) {
 	if !slices.Contains(values, delay) { // repris d'une version 0.1
 		values = append([]string{delay}, values...)
 	}
-	c := &choice{title: "Attendre combien de temps avant d'installer ?", cur: slices.Index(values, delay),
+	c := &choice{title: "Attendre combien de temps avant d'installer ?", label: "Délai", cur: slices.Index(values, delay),
 		text: []string{"Une version retirée ou corrigée entre-temps n'est jamais installée."}}
+	if s.pal.tty {
+		c.step = s.step() // la suite de la même question
+	}
 	for _, v := range values {
 		c.opts = append(c.opts, reply{humanDelay(v), map[bool]string{true: "conseillé"}[v == defaultDelay]})
 	}
@@ -271,11 +332,11 @@ func (s *setup) askTimer() error {
 	if !s.wantsTimer() {
 		return nil
 	}
-	c := yesNo(s.head("Vérifier toutes les heures ?"), 0, "dockbump cherche les nouvelles versions et vous prévient. Il n'installe rien.")
+	c := yesNo("Vérifier toutes les heures ?", 0, "dockbump cherche les nouvelles versions et vous prévient. Il n'installe rien.")
+	c.step, c.label = s.next(), "Vérification"
 	switch {
 	case timerOn(s.run):
-		c.title, c.text = strings.Replace(c.title, "Vérifier toutes les heures ?", "Suivre vos choix ?", 1),
-			[]string{"dockbump tourne déjà, mais observe seulement : ni message, ni installation."}
+		c.title, c.text = "Suivre vos choix ?", []string{"dockbump tourne déjà, mais observe seulement : ni message, ni installation."}
 	case s.observes():
 		c.text = []string{"dockbump cherche les nouvelles versions, sans message ni installation."}
 	case s.auto:
@@ -290,19 +351,16 @@ func (s *setup) askTimer() error {
 
 // ── récapitulatif ──
 
-// row : « Libellé   texte », le texte replié sous lui-même.
-func (s *setup) row(label, text string) {
-	const w = 21
-	for i, l := range wrapWords(text, max(20, textWidth(s.pal.width)-w)) {
-		if i > 0 {
+// recap dit en clair ce qui va être fait : les choix, puis ce qui sera écrit sur le serveur.
+func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) []string {
+	p := s.pal.screen(s.pal.width, frameWidth)
+	var out []string
+	row := func(label, text string) { // « Libellé   texte », le texte replié sous lui-même
+		for _, l := range wrapWords(text, max(12, p.text()-labelWidth)) {
+			out = append(out, p.dim(padRight(label, labelWidth))+l)
 			label = ""
 		}
-		s.log(s.pal.bar(s.pal.dim(padRight(label, w)) + l))
 	}
-}
-
-// recap dit en clair ce qui va être fait : les choix, puis ce qui sera écrit sur le serveur.
-func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) {
 	byMode, byDelay := map[string][]string{}, map[string][]string{} // pile, ou pile/service quand il a son réglage
 	var all, skipped []string
 	for _, c := range chosen {
@@ -327,54 +385,78 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) {
 			}
 		}
 	}
-	s.log("")
-	s.log(s.pal.title("Récapitulatif", ""))
-	s.log("")
-	s.row("Applications", strings.Join(all, ", "))
+	row("Applications", strings.Join(all, ", "))
 	means := map[string]string{"notify": "signalée, c'est vous qui l'installez", "auto": "installée automatiquement après " + humanDelay(def),
 		"manual": "ignorée, ni message ni installation"}
 	for _, m := range []string{"notify", "auto", "manual"} {
 		switch l := byMode[m]; {
 		case len(l) == 0:
 		case len(byMode) == 1:
-			s.row("Nouvelle version", means[m])
+			row("Nouvelle version", means[m])
 		default:
-			s.row("Nouvelle version", means[m]+" : "+strings.Join(l, ", "))
+			row("Nouvelle version", means[m]+" : "+strings.Join(l, ", "))
 		}
 	}
 	for _, d := range delayChoicesAnd(byDelay) {
-		s.row("Autre délai", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
+		row("Autre délai", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
 	}
 	if window != "" && len(byMode["auto"]) > 0 {
-		s.row("Heures", "installations automatiques entre "+strings.Replace(window, "-", " et ", 1))
+		row("Heures", "installations automatiques entre "+strings.Replace(window, "-", " et ", 1))
 	}
 	if len(skipped) > 0 {
-		s.row("Laissés de côté", strings.Join(skipped, ", "))
+		row("Laissés de côté", strings.Join(skipped, ", "))
 	}
 	if !s.yes {
 		if s.has(timerUnit) {
-			s.row("Vérification", "toutes les heures"+map[bool]string{true: ", sans message ni installation"}[s.observes()])
+			row("Vérification", "toutes les heures"+map[bool]string{true: ", sans message ni installation"}[s.observes()])
 		}
 		switch {
 		case s.observes():
 		case s.alert != nil:
-			s.row("Alertes", formatName(s.alert.format))
+			row("Alertes", formatName(s.alert.format))
 		case s.wantsAlert():
-			s.row("Alertes", "plus tard")
+			row("Alertes", "plus tard")
 		default:
-			s.row("Alertes", "déjà réglées")
+			row("Alertes", "déjà réglées")
 		}
 		if s.has(pageUnit) {
-			s.row("Page web", map[bool]string{true: "oui", false: "non"}[s.page || s.pageActive()])
+			row("Page web", map[bool]string{true: "oui", false: "non"}[s.page || s.pageActive()])
 		}
 	}
-	s.log("")
-	for _, t := range append([]string{"Vos conteneurs ne sont pas touchés."}, s.written(replacing)...) {
-		for _, l := range wrapWords(t, textWidth(s.pal.width)) {
-			s.log(s.pal.bar(s.pal.dim(l)))
+	return append(append(out, ""), s.small(append([]string{"Vos conteneurs ne sont pas touchés."}, s.written(replacing)...))...)
+}
+
+// small : des phrases repliées, en gris.
+func (s *setup) small(text []string) []string {
+	p := s.pal.screen(s.pal.width, frameWidth)
+	var out []string
+	for _, t := range text {
+		for _, l := range wrapWords(t, p.text()) {
+			out = append(out, p.dim(l))
 		}
 	}
+	return out
+}
+
+// agree montre body et demande l'accord. question : « Installer ? ». Rien n'est écrit sans un oui ; en simulation, rien ne l'est jamais.
+func (s *setup) agree(title, question string, body []string) bool {
+	if s.pal.tty && s.env.Choose != nil && !s.yes {
+		c := &choice{title: title, body: body, opts: []reply{{label: strings.TrimSuffix(question, " ?")}, {label: "Annuler"}}}
+		return c.ask(s.env, s.pal, s.pr, s.log) == nil && c.cur == 0
+	}
+	p := s.pal.screen(s.pal.width, frameWidth)
 	s.log("")
+	if title != "" {
+		s.log(p.title(title, ""))
+		s.log(p.gap())
+	}
+	for _, l := range body {
+		s.log(p.bar(l))
+	}
+	if p.close(s.log); title != "" {
+		s.log("")
+	}
+	return s.yes || s.g.dryRun || s.confirm(question)
 }
 
 // written : ce qui sera écrit sur le serveur, en une ou deux phrases.
@@ -525,45 +607,47 @@ func (s *setup) pageAddr() string {
 
 // done : l'outil est en place. Ce qui arrive maintenant, où le voir, et seulement les commandes qui servent encore.
 func (s *setup) done(title string) {
-	p, log := s.pal, s.log
+	p, log := s.pal.screen(s.pal.width, frameWidth), s.log
 	log("")
-	log(" " + p.ok("✓") + " " + p.wrap("1", title))
-	log("")
-	if s.started {
-		log(p.bar("Première vérification en cours, environ une minute."))
+	if p.frame {
+		log(p.titled(p.green(), "✓ "+title, ""))
+		log(p.gap())
+	} else {
+		log(" " + p.ok("✓") + " " + p.wrap("1", title))
 		log("")
 	}
-	cmd := func(label, c string) { log(p.bar(padRight(label, 28) + p.strong(c))) }
+	if s.started {
+		log(p.bar("Première vérification en cours, environ une minute."))
+		log(p.gap())
+	}
 	page := s.page || s.pageActive()
 	if addr := s.pageAddr(); page && addr != "" {
-		cmd("Votre page web", "https://"+addr+"/")
+		p.command("Votre page web", "https://"+addr+"/", log)
 	}
 	_, alerts := exists(s.p.Webhook)
 	if !alerts && !s.observes() {
-		cmd("Recevoir les alertes", "sudo dockbump set-webhook")
+		p.command("Recevoir les alertes", "sudo dockbump set-webhook", log)
 	}
 	if s.has(timerUnit) && !timerOn(s.run) && !s.timer {
-		cmd("Vérifier toutes les heures", timerOnCmd)
+		p.command("Vérifier toutes les heures", timerOnCmd, log)
 	}
-	cmd("Changer un réglage", "sudo dockbump edit")
+	p.command("Changer un réglage", "sudo dockbump edit", log)
 	if s.page {
-		log("")
-		for _, l := range wrapWords(pageCertNote, textWidth(p.width)) {
-			log(p.bar(p.dim(l)))
+		log(p.gap())
+		for _, l := range s.small([]string{pageCertNote}) {
+			log(p.bar(l))
 		}
 	}
-	warn := func(text, fix string) {
-		log("")
-		p.para(p.warn("⚠")+" ", text, nil, log)
-		log(p.bar("  " + p.strong(fix)))
-	}
+	p.close(log)
+
+	// Ce qui mérite l'attention, dans son propre cadre.
+	var notes [][2]string // texte, commande qui le règle
 	if !alerts && !page && !s.observes() {
-		log("")
-		p.para(p.warn("⚠")+" ", "Sans alertes ni page web, rien ne vous préviendra d'une nouvelle version.", nil, log)
+		notes = append(notes, [2]string{"Sans alertes ni page web, rien ne vous préviendra d'une nouvelle version."})
 	}
 	if w := stacks.Watchtowers(s.run); len(w) > 0 {
-		warn("Watchtower tourne aussi sur ce serveur : deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour l'arrêter :",
-			"sudo docker stop "+strings.Join(w, " "))
+		notes = append(notes, [2]string{"Watchtower tourne aussi sur ce serveur : deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour l'arrêter :",
+			"sudo docker stop " + strings.Join(w, " ")})
 	}
 	for _, k := range s.ck.all(s.sub.flags["--skip-checks"]) { // présents, mais lisibles par d'autres comptes
 		if k.ok || k.fix == "" || strings.Contains(k.detail, " absent") {
@@ -571,11 +655,29 @@ func (s *setup) done(title string) {
 		}
 		switch k.id() {
 		case "webhook":
-			warn("D'autres comptes du serveur peuvent lire l'adresse de vos alertes. Pour la protéger :", k.fix)
+			notes = append(notes, [2]string{"D'autres comptes du serveur peuvent lire l'adresse de vos alertes. Pour la protéger :", k.fix})
 		case "creds":
-			warn("D'autres comptes du serveur peuvent lire vos identifiants de registre. Pour les protéger :", k.fix)
+			notes = append(notes, [2]string{"D'autres comptes du serveur peuvent lire vos identifiants de registre. Pour les protéger :", k.fix})
 		}
 	}
+	for i, n := range notes {
+		if i == 0 && p.frame {
+			log(p.titled(p.amber(), "À savoir", ""))
+		}
+		log(p.gap())
+		p.para(p.warn("⚠")+" ", n[0], nil, log)
+		if n[1] != "" {
+			log(p.bar("  " + p.strong(n[1])))
+		}
+	}
+	if len(notes) > 0 {
+		p.close(log)
+	}
+}
+
+// command : ce que l'on veut faire, et la commande ou le lien à copier.
+func (p palette) command(label, c string, log func(string)) {
+	log(p.bar(padRight(label, 28) + p.strong(c)))
 }
 
 // ── les deux déroulés ──
@@ -603,10 +705,12 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		log(p.answer("vos choix de la version 0.1 sont repris de " + config.OldFile(s.p.Config)))
 	}
 	if s.yes {
+		f := p.screen(p.width, wideFrame)
 		log("")
-		log(p.title("Applications trouvées", ""))
-		log("")
-		stacksTable(p, cands, log)
+		log(f.title("Applications trouvées", ""))
+		log(f.gap())
+		stacksTable(f, cands, log)
+		f.close(log)
 		s.pickByFlags(cands)
 	} else {
 		s.total = 2
@@ -615,7 +719,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 				s.total++
 			}
 		}
-		log("")
+		s.gap()
 		if err := s.askStacks(cands, delay); err != nil {
 			return s.cancelled()
 		}
@@ -655,13 +759,12 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		log("erreur interne : la configuration produite est invalide, rien n'est écrit : " + err.Error())
 		return 1, nil
 	}
-	s.recap(chosen, delay, window, replacing)
+	if !s.agree("Récapitulatif", map[bool]string{true: "Installer ?", false: "Enregistrer ?"}[len(s.steps) > 0], s.recap(chosen, delay, window, replacing)) {
+		return s.cancelled()
+	}
 	if s.g.dryRun {
 		log(p.bar("[simulation] rien n'est installé ni écrit"))
 		return 0, nil
-	}
-	if !s.yes && !s.confirm(map[bool]string{true: "Installer ?", false: "Enregistrer ?"}[len(s.steps) > 0]) {
-		return s.cancelled()
 	}
 	if !s.yes {
 		log("")
@@ -712,19 +815,17 @@ func (s *setup) again() (int, error) {
 	_, hadUnit := exists(filepath.Join(s.env.UnitDir, serviceUnit))
 	installed := false
 	if len(s.steps) > 0 {
-		log("")
-		for _, t := range s.written(false) {
-			for _, l := range wrapWords(t, textWidth(p.width)) {
-				log(p.bar(l))
-			}
-		}
 		question := map[bool]string{true: "Mettre à jour ?", false: "Installer ?"}[hadUnit]
-		switch {
-		case s.g.dryRun:
+		title := ""
+		if p.tty {
+			title = "Vos réglages ne changent pas"
+		}
+		if !s.agree(title, question, s.small(s.written(false))) {
+			return s.cancelled()
+		}
+		if s.g.dryRun {
 			log(p.bar("[simulation] rien n'est installé ni écrit"))
 			return 0, nil
-		case !s.yes && !s.confirm(question):
-			return s.cancelled()
 		}
 		if !s.install() {
 			return 1, nil
@@ -782,9 +883,14 @@ func (s *setup) again() (int, error) {
 	log("")
 	log(" dockbump est déjà en place, rien n'est changé.")
 	log("")
+	f := p.screen(p.width, frameWidth)
+	if f.frame {
+		log(f.title("Et maintenant", ""))
+	}
 	for _, c := range [][2]string{{"Changer un réglage", "sudo dockbump edit"}, {"Suivre une pile de plus", "sudo dockbump add PILE"},
 		{"Tout refaire", "sudo dockbump init --force"}} {
-		log(p.bar(padRight(c[0], 28) + p.strong(c[1])))
+		f.command(c[0], c[1], log)
 	}
+	f.close(log)
 	return 1, nil
 }

@@ -28,6 +28,8 @@ type pickList struct {
 	other []*candidate // rien à suivre : affichées, jamais cochables
 	cur   int          // position dans visibleItems() ; -1 : écran final, la liste entière
 	def   string       // délai commun (racine du fichier)
+	step  progress
+	label string // « Applications », sur la ligne qui reste
 	title string
 	// simple : seulement suivre ou non. Sinon, avec les services, les modes et les délais.
 	simple bool
@@ -208,8 +210,6 @@ func (l *pickList) key(k string) int {
 
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
-func visible(s string) int { return utf8.RuneCountInString(ansi.ReplaceAllString(s, "")) }
-
 // fit coupe une ligne trop large pour le terminal (une ligne repliée fausserait le redessin) : les détails d'abord, dont il reste
 // le début quand il y a la place.
 func fit(head, extra string, width int) string {
@@ -220,10 +220,9 @@ func fit(head, extra string, width int) string {
 		if left < 20 {
 			return head
 		}
-		return head + string([]rune(ansi.ReplaceAllString(extra, ""))[:left-1]) + "…"
+		return head + cut(extra, left)
 	}
-	plain := []rune(ansi.ReplaceAllString(head, ""))
-	return string(plain[:max(0, width-1)])
+	return clip(head, max(0, width-1))
 }
 
 // customized : des services de la pile ont des réglages à part (non suivis, autre mode).
@@ -239,19 +238,24 @@ func customized(c *candidate) bool {
 // pickKeys : les touches de la liste détaillée ; simpleKeys : celles de la liste simple ; detailKeys : sans effet dans celle-ci.
 var (
 	pickKeys   = []string{"↑↓ bouger", "Espace cocher", "→ services", "m prévenir ou auto", "d délai", "a tout", "Entrée valider", "q quitter"}
-	simpleKeys = []string{"↑↓ bouger", "Espace cocher", "a tout cocher", "Entrée valider", "q quitter"}
+	simpleKeys = []string{"↑↓ bouger", "Espace cocher", "a tout", "Entrée valider", "q quitter"}
 	detailKeys = []string{"\x1b[C", "\x1bOC", "l", "\x1b[D", "\x1bOD", "h", "m", "M", "d", "D"}
 )
 
 // lines : l'écran de la liste (titre, une ligne par pile et par service ouvert, total), chaque ligne tenant dans width. L'écran
 // final ne garde que la réponse.
 func (l *pickList) lines(p palette, width int) []string {
-	inner := 0 // largeur laissée aux lignes, après la marge
-	if width > 0 {
-		inner = max(1, width-4)
+	most := wideFrame
+	if l.simple {
+		most = frameWidth
 	}
-	out := []string{fit(p.title(l.title, ""), "", width)}
+	p = p.screen(width, most)
+	inner := p.room(width, 4) // largeur laissée aux lignes, après la marge
 	if l.cur < 0 {
+		if p.frame {
+			return p.answered(l.label, l.answer())
+		}
+		out := []string{fit(p.title(l.step.numbered(l.title), ""), "", width)}
 		for i, t := range wrapWords(l.answer(), textWidth(width)-2) {
 			if i == 0 {
 				out = append(out, p.answer(t))
@@ -266,10 +270,20 @@ func (l *pickList) lines(p palette, width int) []string {
 		names = simpleKeys
 	}
 	var legend []string
-	for _, k := range wrapItems(names, " · ", max(0, width-5)) {
-		legend = append(legend, p.bar(p.dim(fit(k, "", inner))))
+	if p.frame {
+		legend = append(legend, p.gap())
 	}
-	out = append(out, "")
+	for _, k := range p.keys(names, max(0, width-5)) {
+		legend = append(legend, p.bar(fit(k, "", inner)))
+	}
+	if p.frame {
+		legend = append(legend, p.end(""))
+	}
+	out := p.banner(l.step, l.title, l.height > 0 && l.height < lowScreen)
+	if !p.frame {
+		out[0] = fit(out[0], "", width)
+	}
+	head := len(out)
 	nameW := 0
 	for _, c := range append(append([]*candidate{}, l.rows...), l.other...) {
 		nameW = max(nameW, utf8.RuneCountInString(c.st.Name)+2) // + « ▸ »
@@ -304,28 +318,27 @@ func (l *pickList) lines(p palette, width int) []string {
 	curLine := -1
 	for i, it := range l.visibleItems() {
 		c := it.c
-		ptr := "  "
-		if i == l.cur {
-			ptr = p.strong("> ")
+		here := i == l.cur
+		if here {
 			curLine = len(out)
 		}
 		if l.simple {
-			box, name := "[ ]", p.dim(c.st.Name)
+			name := p.dim(c.st.Name)
 			if c.chosen {
 				n++
-				box, name = p.ok("[x]"), c.st.Name
+				name = c.st.Name
 			}
-			if i == l.cur {
-				name = p.strong(c.st.Name)
+			if here {
+				name = p.picked(c.st.Name)
 			}
-			out = append(out, p.bar(fit(ptr+box+" "+padRight(name, nameW), aside(p, c), inner)))
+			out = append(out, p.bar(p.row(here, fit(p.box(c.chosen)+" "+padRight(name, nameW), aside(p, c), less(inner, 2)))))
 			continue
 		}
 		if it.sub != nil {
 			sr := it.sub
-			box, cols, note := "[ ]", none, p.dim("   non suivi")
+			box, cols, note := p.box(false), none, p.dim("   non suivi")
 			if c.chosen && sr.follow {
-				box, note = p.ok("[x]"), ""
+				box, note = p.box(true), ""
 				cols = modeCol(effective(c, sr), sr.mode != "") + "   " + delayCol(subDelay(c, sr, l.def), sr.delay != "")
 				if effective(c, sr) == "auto" && sr.mode != "" {
 					auto++
@@ -335,14 +348,14 @@ func (l *pickList) lines(p palette, width int) []string {
 			if len(sr.names) > 1 {
 				note += p.dim("   même image : mis à jour ensemble")
 			}
-			head := fmt.Sprintf("%s    %s %s   %s", ptr, box, pad(name, nameW+9), cols)
-			out = append(out, p.bar(fit(head, note, inner)))
+			line := fmt.Sprintf("    %s %s   %s", box, pad(name, nameW+9), cols)
+			out = append(out, p.bar(p.row(here, fit(line, note, less(inner, 2)))))
 			continue
 		}
-		box, cols := "[ ]", none
+		box, cols := p.box(false), none
 		if c.chosen {
 			n++
-			box = p.ok("[x]")
+			box = p.box(true)
 			cols = modeCol(c.mode, true) + "   " + delayCol(stackDelay(c, l.def), c.delay != "")
 			if c.mode == "auto" {
 				auto++
@@ -356,19 +369,19 @@ func (l *pickList) lines(p palette, width int) []string {
 		if !c.chosen {
 			name = p.dim(name)
 		}
-		if i == l.cur {
-			name = p.strong(pad(label, nameW))
+		if here {
+			name = p.picked(pad(label, nameW))
 		}
 		count := fmt.Sprintf("%d %s", len(c.follow), plural(len(c.follow), "service ", "services"))
-		head := fmt.Sprintf("%s%s %s   %s   %s", ptr, box, name, count, cols)
+		line := fmt.Sprintf("%s %s   %s   %s", box, name, count, cols)
 		extra := aside(p, c)
 		if c.chosen && !c.open && customized(c) {
 			extra = p.dim("   réglages par service (→)") + extra
 		}
-		out = append(out, p.bar(fit(head, extra, inner)))
+		out = append(out, p.bar(p.row(here, fit(line, extra, less(inner, 2)))))
 	}
 	if len(l.other) > 0 {
-		out = append(out, "", p.bar(p.dim("Rien à suivre ici :")))
+		out = append(out, p.gap(), p.bar(p.dim("Rien à suivre ici :")))
 	}
 	for _, c := range l.other {
 		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c), inner)))
@@ -377,7 +390,7 @@ func (l *pickList) lines(p palette, width int) []string {
 	if auto > 0 {
 		total += fmt.Sprintf(" · %d en auto", auto)
 	}
-	return l.window(p, out, curLine, append([]string{"", p.bar(fit(total, "", inner))}, legend...))
+	return scrollWindow(p, l.height, head, out, curLine, append([]string{p.gap(), p.bar(fit(total, "", inner))}, legend...))
 }
 
 // answer : la réponse en une phrase, pour l'écran final.
@@ -405,14 +418,20 @@ func (l *pickList) answer() string {
 	return fmt.Sprintf("%d %s, %s", len(names), plural(len(names), "application", "applications"), how)
 }
 
-// window : l'écran entier s'il tient dans le terminal (ou sur l'écran final), sinon le titre, les lignes autour du
-// curseur entre « ↑ … » et « ↓ … », et le total, en height-1 lignes.
-func (l *pickList) window(p palette, out []string, curLine int, foot []string) []string {
-	return scrollWindow(p, l.height, out, curLine, foot)
+// lowScreen : en dessous de ce nombre de lignes, un écran perd ses lignes d'agrément.
+const lowScreen = 20
+
+// less : une largeur diminuée de n (0 reste 0 : pas de limite).
+func less(width, n int) int {
+	if width <= 0 {
+		return 0
+	}
+	return max(1, width-n)
 }
 
-func scrollWindow(p palette, height int, out []string, curLine int, foot []string) []string {
-	const head = 2 // titre et ligne vide
+// scrollWindow : l'écran entier s'il tient dans le terminal, sinon ses head premières lignes (le titre), les lignes autour du curseur
+// entre « ↑ … » et « ↓ … », et le pied, en height-1 lignes.
+func scrollWindow(p palette, height, head int, out []string, curLine int, foot []string) []string {
 	if height <= 0 || curLine < 0 || len(out)+len(foot) <= height-1 {
 		return append(out, foot...)
 	}
@@ -428,6 +447,9 @@ func scrollWindow(p palette, height int, out []string, curLine int, foot []strin
 			return p.bar("")
 		}
 		return p.bar(p.dim(fmt.Sprintf("%s %d %s", arrow, n, plural(n, "ligne de plus", "lignes de plus"))))
+	}
+	if p.frame && out[head-1] == p.gap() { // la ligne « ↑ » prend la place de la ligne vide sous le titre
+		head--
 	}
 	w := append([]string{}, out[:head]...)
 	w = append(w, more("↑", start))

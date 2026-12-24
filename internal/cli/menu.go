@@ -199,7 +199,7 @@ func (m *menu) inherited(vs values, sc scope, s *setting) ([]string, string) {
 		up = append(up, struct {
 			sc   scope
 			from string
-		}{scope{}, "comme toutes les applications"})
+		}{scope{}, "réglage commun"})
 	}
 	for _, u := range up {
 		if v := vs[u.sc][s.key]; v != nil {
@@ -208,7 +208,7 @@ func (m *menu) inherited(vs values, sc scope, s *setting) ([]string, string) {
 	}
 	from := "par défaut"
 	if sc.stack != "" && s.root {
-		from = "comme toutes les applications"
+		from = "réglage commun"
 	}
 	mode := "notify"
 	if s.key == keyPlugins {

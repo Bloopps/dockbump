@@ -159,7 +159,8 @@ func (pl *uninstallPlan) add(r removal) {
 func (pl *uninstallPlan) empty() bool { return len(pl.groups)+len(pl.binary) == 0 }
 
 func (pl *uninstallPlan) show(pal palette, log func(string)) {
-	log(pal.title("À supprimer", ""))
+	pal = pal.screen(pal.width, wideFrame)
+	log(pal.titled(pal.amber(), "À supprimer", ""))
 	log(pal.bar(""))
 	section := func(what string, paths, dirs []string) {
 		log(pal.bar(what))
@@ -184,9 +185,19 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 		}
 		log(pal.end(""))
 	}
-	log("Vos conteneurs, vos images et vos fichiers compose ne sont pas touchés.")
+	margin := ""
+	if pal.frame {
+		margin = " " // aligné sur les cadres
+	}
+	for _, l := range wrapWords("Vos conteneurs, vos images et vos fichiers compose ne sont pas touchés.", less(pal.width, 2)) {
+		log(margin + l)
+	}
 	if len(pl.binary) > 0 {
-		log(pal.warn("⚠") + " Le programme est supprimé aussi : la commande « dockbump » n'existera plus. Pour la retrouver, il faudra réinstaller.")
+		first := pal.warn("⚠") + " "
+		for _, l := range wrapWords("Le programme est supprimé aussi : la commande « dockbump » n'existera plus. Pour la retrouver, il faudra réinstaller.", less(pal.width, 4)) {
+			log(margin + first + l)
+			first = "  "
+		}
 	}
 }
 

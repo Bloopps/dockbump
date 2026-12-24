@@ -11,7 +11,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
 - `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.
-- Dans le terminal, le cyan et le violet laissent la place au bleu de Docker.
+- Nouvel habillage dans le terminal pour `init`, `check`, `run`, `edit` et `uninstall` : des cadres, l'avancement des questions, la ligne choisie
+  surlignée, les touches utiles en bas, et des couleurs plus douces. `NO_COLOR` retire les couleurs et garde les cadres. Hors terminal (tube,
+  journal), rien ne change.
+- `init` au terminal : une question répondue tient en une ligne, et l'accord final se donne sous le récapitulatif.
 - `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé

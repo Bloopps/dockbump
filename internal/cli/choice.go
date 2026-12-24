@@ -9,11 +9,15 @@ import (
 // choice : une question à réponse unique. Au terminal : ↑ ↓ puis Entrée ; sinon : le numéro de la réponse. Entrée prend toujours
 // la réponse déjà sélectionnée.
 type choice struct {
+	step  progress
+	label string // « Page web », devant la réponse, sur la ligne qui reste
 	title string
 	text  []string
+	body  []string // lignes déjà mises en forme, montrées avec la question : le récapitulatif
 	opts  []reply
 	cur   int
 	done  bool // écran final : la question et la réponse, seulement
+	low   bool // terminal peu haut
 }
 
 type reply struct{ label, note string }
@@ -44,21 +48,59 @@ func (c *choice) key(k string) int {
 
 // intro : le titre et le texte de la question.
 func (c *choice) intro(p palette, width int) []string {
-	out := []string{fit(p.title(c.title, ""), "", width), ""}
+	out := p.banner(c.step, c.title, c.low)
+	if !p.frame {
+		out[0] = fit(out[0], "", width)
+	}
+	most := textWidth(width)
+	if p.frame {
+		most = p.text()
+	}
 	for _, t := range c.text {
-		for _, l := range wrapWords(t, textWidth(width)) {
+		for _, l := range wrapWords(t, most) {
 			out = append(out, p.bar(l))
 		}
 	}
-	if len(c.text) > 0 {
-		out = append(out, "")
+	for _, l := range c.body {
+		out = append(out, p.bar(l))
+	}
+	if len(c.text)+len(c.body) > 0 {
+		out = append(out, p.gap())
 	}
 	return out
 }
 
+// card : le contenu seul, sans la question.
+func (c *choice) card(p palette) []string {
+	out := c.intro(p, p.width)
+	return append(out[:len(out)-1], p.end(""))
+}
+
+// spill, sur un terminal trop bas pour le contenu et la question ensemble : le contenu est écrit d'abord, il peut alors défiler, et la
+// question suit seule.
+func (c *choice) spill(p palette, width, height int, log func(string)) {
+	c.low = height > 0 && height < lowScreen
+	if p = p.screen(width, frameWidth); !p.frame || c.body == nil || height <= 0 || len(c.lines(p, width)) < height {
+		return
+	}
+	for _, l := range c.card(p) {
+		log(l)
+	}
+	c.body, c.title = nil, c.opts[0].label+" ?"
+}
+
 func (c *choice) lines(p palette, width int) []string {
-	if c.done {
-		return []string{fit(p.title(c.title, ""), "", width), fit(p.answer(c.opts[c.cur].label), "", width)}
+	p = p.screen(width, frameWidth)
+	switch {
+	case !c.done:
+	case !p.frame:
+		return []string{fit(p.title(c.step.numbered(c.title), ""), "", width), fit(p.answer(c.opts[c.cur].label), "", width)}
+	case c.body != nil:
+		return c.card(p)
+	case c.label == "":
+		return nil
+	default:
+		return p.answered(c.label, c.opts[c.cur].label)
 	}
 	out := c.intro(p, width)
 	w := 0
@@ -72,17 +114,23 @@ func (c *choice) lines(p palette, width int) []string {
 		if o.note == "" {
 			label = o.label
 		}
-		ptr := "  "
 		if i == c.cur {
-			ptr, label = p.strong("> "), p.strong(label)
+			label = p.picked(label)
 		}
 		note := ""
 		if o.note != "" {
 			note = "   " + p.dim(o.note)
 		}
-		out = append(out, p.bar(fit(ptr+label, note, max(0, width-4))))
+		out = append(out, p.bar(p.row(i == c.cur, fit(label, note, less(p.room(width, 4), 2)))))
 	}
-	return append(out, "", fit(p.bar(p.dim("↑↓ choisir · Entrée valider · q quitter")), "", width))
+	out = append(out, p.gap())
+	for _, l := range p.keys([]string{"↑↓ choisir", "Entrée valider", "q quitter"}, 0) {
+		out = append(out, fit(p.bar(l), "", width))
+	}
+	if p.frame {
+		out = append(out, p.end(""))
+	}
+	return out
 }
 
 // textWidth : la largeur des textes d'une question : celle du terminal, sans dépasser une longueur lisible.

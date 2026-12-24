@@ -562,15 +562,11 @@ func TestShortTexts(t *testing.T) {
 			t.Errorf("%q : %q", in, got)
 		}
 	}
-	if p := (palette{on: true}); p.ok("✓") != "\x1b[32m✓\x1b[0m" || (palette{}).ok("✓") != "✓" {
+	if p := (palette{on: true}); p.ok("✓") != "\x1b[38;5;114m✓\x1b[0m" || p.ok("") != "" || (palette{}).ok("✓") != "✓" {
 		t.Error("couleurs")
 	}
-	// le bleu de Docker, nulle part le cyan ni le violet du terminal
-	p := palette{on: true}
-	for _, got := range []string{p.title("Serveur", ""), p.bar("x"), p.end(""), p.delay("1 jour"), p.modeName("notify"), p.accent("x"), p.strong("x")} {
-		if !strings.Contains(got, "38;5;27m") {
-			t.Errorf("bleu attendu : %q", got)
-		}
+	if p := (palette{on: true, light: true}); p.ok("✓") == (palette{on: true}).ok("✓") || p.accent("x") == (palette{on: true}).accent("x") {
+		t.Error("un fond clair a des couleurs plus soutenues")
 	}
 }
 

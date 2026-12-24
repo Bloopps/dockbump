@@ -181,14 +181,24 @@ func (m *menu) autoServices(key string, before bool) map[string]string {
 
 // summary : le résumé montré avant d'écrire.
 func (m *menu) summary(p palette) []string {
+	p = p.screen(p.width, wideFrame)
 	out := []string{p.title("Changements", ""), p.bar("")}
+	add := func(l string, style func(string) string) {
+		if !p.frame {
+			out = append(out, p.bar("  "+style(l)))
+			return
+		}
+		for _, t := range wrapWords(l, p.text()-2) {
+			out = append(out, p.bar("  "+style(t)))
+		}
+	}
 	section := func(name string, lines []string) {
 		if len(lines) == 0 {
 			return
 		}
 		out = append(out, p.bar(p.accent(name)))
 		for _, l := range lines {
-			out = append(out, p.bar("  "+textutil.CleanText(l, 300)))
+			add(textutil.CleanText(l, 300), func(s string) string { return s })
 		}
 	}
 	var root []string
@@ -218,7 +228,7 @@ func (m *menu) summary(p palette) []string {
 	if len(auto) > 0 {
 		out = append(out, p.bar(""), p.bar(p.warn("⚠ S'installeront désormais seuls :")))
 		for _, l := range auto {
-			out = append(out, p.bar("  "+p.warn(l)))
+			add(l, p.warn)
 		}
 	}
 	return append(out, p.end(""))

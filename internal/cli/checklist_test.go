@@ -110,7 +110,7 @@ func TestPickListScreen(t *testing.T) {
 	}
 	got = strings.Join(simple.lines(palette{flat: true}, 0), "\n")
 	want := " ◆ 1/4  Quelles applications suivre ?\n\n     [x] app        sans sa base de données\n   > [ ] edge\n\n   Rien à suivre ici :\n         dbonly     base de données\n\n" +
-		"   1 application cochée\n   ↑↓ bouger · Espace cocher · a tout cocher · Entrée valider · q quitter"
+		"   1 application cochée\n   ↑↓ bouger · Espace cocher · a tout · Entrée valider · q quitter"
 	if got != want {
 		t.Errorf("liste simple :\n%s\nattendu :\n%s", got, want)
 	}

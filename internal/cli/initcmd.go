@@ -122,7 +122,9 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	pal := newPalette(env)
 	pal.flat = true
 	s := &setup{env: env, g: g, sub: sub, pal: pal, pr: newPrompter(env), run: run, p: p, ck: ck, log: log, yes: sub.flags["--yes"], passage: passage}
-	log(" " + pal.strong("dockbump") + pal.dim(" · installation"))
+	if !pal.tty { // au terminal, l'étiquette est dans le cadre
+		log(" " + pal.strong("dockbump") + pal.dim(" · installation"))
+	}
 	log("")
 	if !sub.flags["--no-install"] {
 		s.steps, s.reload = installPlan(env, p)
@@ -184,14 +186,13 @@ func splitValues(vals []string) []string {
 // askStacks : les applications à suivre : une liste à cocher au terminal, sinon leurs numéros. Celles qui ont quelque chose à suivre
 // sont prises d'office : Entrée suffit.
 func (s *setup) askStacks(cands []*candidate, delay string) error {
-	title := s.head("Quelles applications suivre ?")
 	l := newPickList(cands, delay)
-	l.simple, l.title = true, title
+	l.simple, l.title, l.step, l.label = true, "Quelles applications suivre ?", s.next(), "Applications"
 	if s.env.PickStacks != nil {
 		return s.env.PickStacks(s.pal, l)
 	}
 	log := s.log
-	log(s.pal.title(title, ""))
+	log(s.pal.title(l.step.numbered(l.title), ""))
 	log("")
 	stacksTable(s.pal, cands, log)
 	what := "toutes"

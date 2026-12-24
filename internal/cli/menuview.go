@@ -98,15 +98,16 @@ func (m *menu) keysHelp(r menuRow) string {
 }
 
 func (m *menu) lines(p palette, width int) []string {
-	inner := 0
-	if width > 0 {
-		inner = max(1, width-5)
-	}
+	p = p.screen(width, wideFrame)
+	inner := p.room(width, 5)
 	aside := ""
 	if n := m.changeCount(); n > 0 {
 		aside = fmt.Sprintf("%d %s", n, plural(n, "changement", "changements"))
 	}
-	out := []string{fit(p.title(m.title(), ""), "   "+p.wrap("33", aside), width), p.bar("")}
+	out := []string{fit(p.title(m.title(), ""), "   "+p.warn(aside), width), p.bar("")}
+	if p.frame {
+		out[0] = p.top(p.badge()+" "+p.wrap("1", m.title()), p.warn(aside))
+	}
 	sc := m.top()
 	rows := m.rows()
 	sc.cur = m.valid(rows, sc.cur, 1)
@@ -125,16 +126,16 @@ func (m *menu) lines(p palette, width int) []string {
 			out = append(out, p.bar(""))
 			continue
 		}
-		ptr, label := "  ", textutil.CleanText(r.label, 200)
+		here, label := i == sc.cur && r.pick, textutil.CleanText(r.label, 200)
 		value := textutil.CleanText(r.value, 200)
 		changeable := r.set != nil && (len(r.set.opts) > 0 || r.set.kind == kindBool)
 		if r.value != "" || r.note != "" {
 			label = padTo(label, labelW)
 		}
 		shown := "  " + value + "  "
-		if i == sc.cur && r.pick {
+		if here {
 			cur, curLine = r, len(out)
-			ptr, label = p.strong("> "), p.strong(label)
+			label = p.picked(label)
 			if changeable && sc.kind != screenHome {
 				shown = "‹ " + value + " ›"
 			}
@@ -142,7 +143,7 @@ func (m *menu) lines(p palette, width int) []string {
 			label = p.dim(label)
 		}
 		if r.value == "" && r.note == "" {
-			out = append(out, p.bar(fit(ptr+label, "", inner)))
+			out = append(out, p.bar(p.row(here, fit(label, "", less(inner, 2)))))
 			continue
 		}
 		pad := strings.Repeat(" ", max(0, valueW+4-visible(shown)))
@@ -155,7 +156,7 @@ func (m *menu) lines(p palette, width int) []string {
 		} else {
 			note = p.dim(note)
 		}
-		out = append(out, p.bar(fit(ptr+label+" "+shown, pad+" "+note, inner)))
+		out = append(out, p.bar(p.row(here, fit(label+" "+shown, pad+" "+note, less(inner, 2)))))
 	}
 
 	foot := []string{p.bar("")}
@@ -170,8 +171,7 @@ func (m *menu) lines(p palette, width int) []string {
 		if in.err != "" {
 			wrap("✗ "+in.err, p.bad)
 		}
-		foot = append(foot, p.end(fit(p.dim("Entrée valider · Échap annuler"), "", inner)))
-		return scrollWindow(p, m.height, out, curLine, foot)
+		return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, []string{"Entrée valider", "Échap annuler"}, inner))
 	}
 	if h := cur.help; h != "" {
 		if cur.set == nil || sc.kind == screenHome || sc.kind == screenList {
@@ -190,15 +190,26 @@ func (m *menu) lines(p palette, width int) []string {
 		wrap(m.msg, p.warn)
 	}
 	foot = append(foot, p.bar(""))
-	ks := wrapItems(strings.Split(m.keysHelp(cur), " · "), " · ", inner-1)
+	return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, strings.Split(m.keysHelp(cur), " · "), inner))
+}
+
+// keysFoot termine l'écran par les touches utiles.
+func (m *menu) keysFoot(p palette, foot, names []string, inner int) []string {
+	if p.frame && m.input != nil {
+		foot = append(foot, p.bar(""))
+	}
+	ks := p.keys(names, inner-1)
 	for i, l := range ks {
-		if i < len(ks)-1 {
-			foot = append(foot, p.bar(p.dim(l)))
+		if l = fit(l, "", inner); i < len(ks)-1 || p.frame {
+			foot = append(foot, p.bar(l))
 		} else {
-			foot = append(foot, p.end(p.dim(l)))
+			foot = append(foot, p.end(l))
 		}
 	}
-	return scrollWindow(p, m.height, out, curLine, foot)
+	if p.frame {
+		foot = append(foot, p.end(""))
+	}
+	return foot
 }
 
 func lowerFirst(s string) string {
@@ -269,7 +280,7 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		return 1, nil
 	}
 	pal := newPalette(env)
-	log(pal.dim("Détection des applications…"))
+	log(pal.dim(" Détection des applications…"))
 	run := env.NewRunner(g.dryRun, func(string) {})
 	detected, err := env.Detect(run, nil)
 	if err != nil {
