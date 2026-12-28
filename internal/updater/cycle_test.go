@@ -397,7 +397,7 @@ func TestModes_FloatingTagWarning(t *testing.T) {
 	b.world.Add("x", "/s/x", "x", "app:latest", 1)
 	u := b.make([]M{svcN("x", "/s/x", "x", nil)})
 	b.cycle(u, true)
-	b.in("flottante", b.logtext())
+	b.in("flottant", b.logtext())
 }
 
 func TestModes_RegctlBackend(t *testing.T) {

@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 3, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 4, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -98,10 +98,11 @@ function anchor(t, u) {
   if (!String(u || "").startsWith("https://")) return el("span", "", t);
   const a = el("a", "", el("span", "", t), icon("out")); a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer"; return a;
 }
+const chip = t => t ? [el("span", "tag", t), " "] : null;
 function version(a) {
   if (a.img) return el("span", "ver", "nouvelle image");
   if (a.to) return el("span", "ver", el("span", "nw", (a.from || "?") + " →"), " ", el("b", "nw", a.to));
-  return a.cur ? el("span", "ver", a.cur) : null;
+  return a.cur ? el("span", "ver", chip(a.tag), a.cur) : null;
 }
 
 // ── composants ─────────────────────────────────────────────────────────────
@@ -112,8 +113,16 @@ const GROUPS = ["Problèmes", "Sécurité", "Nouvelles versions", "Suivi incompl
 const SEV = { critical: ["critique", "critiques"], high: ["grave", "graves"], medium: ["moyenne", "moyennes"], low: ["faible", "faibles"], unknown: ["non publiée", "non publiées"] };
 const sev = s => SEV[s] ? s : "unknown";
 
+function copyBtn(t, what) {
+  const b = btn("", icon("copy", "i-copy"), icon("check", "i-ok")); b.id = nextId(); b.dataset.copy = t; b.setAttribute("aria-label", "Copier " + what); return b;
+}
+// un tag ou une version à changer : l'ancien, le nouveau (c'est lui qui se copie), puis la commande
+function swap(w) {
+  const old = el("span", "old", el("span", "sr", "de "), w.from), to = el("b", "", el("span", "sr", " à "), w.to), arrow = el("span", "arr", "→"); arrow.setAttribute("aria-hidden", "true");
+  return el("div", "", el("div", "do", tidy(w.label)), el("div", "cmd", el("code", "chg", old, arrow, to), copyBtn(w.to, w.to)), w.cmd ? [el("div", "next", "puis"), copyBox(w.cmd)] : null);
+}
 function copyBox(c) {
-  const b = btn("", icon("copy", "i-copy"), icon("check", "i-ok")); b.id = nextId(); b.dataset.copy = c; b.setAttribute("aria-label", "Copier la commande");
+  const b = copyBtn(c, "la commande");
   return el("div", "cmd", el("code", "", c.split(/( )/).map(w => w !== " " && w.length < 25 ? el("span", "nw", w) : w)), b);
 }
 function actBody(a) {
@@ -171,14 +180,21 @@ function facts(rows) {
 }
 function rest(list, plain) {
   return el("div", "rest", el("div", "rk", plain ? null : icon("check"), plain ? "Services" : "À jour"),
-    list.flatMap(s => [el("span", "rn", s.name), el("span", "ver", s.ver ? el("span", "nw", s.ver) : null, s.tag ? [" ", el("span", "tag", s.tag)] : null)]));
+    list.flatMap(s => [el("span", "rn", s.name), el("span", "ver", chip(s.tag), s.ver ? el("span", "nw", s.ver) : null)]));
+}
+// un service ou un plugin parmi plusieurs : une ligne, et le détail au toucher ; seul, son détail est déjà ouvert
+function item(i, alone, down, dl) {
+  const say = down && i.halt || i.say, more = [i.swap ? swap(i.swap) : null, i.acts ? actions(i.acts) : null, dl(i.rows)].filter(Boolean), fold = !alone && more.length;
+  const line = [icon(KIND[i.kind][1]), el("span", "head", el("span", "it-n", i.name), version(i)), say ? sayLine(say) : null, fold ? icon("chev", "chev") : null];
+  const body = more.length ? el("div", "it-d", more) : null, li = (...kids) => el("li", "k-" + i.kind, kids);
+  if (!fold) return li(el("div", "it", line), body);
+  const s = el("summary", "it", line), d = el("details", "", s, body); d.id = `${scope}-i-${i.name}`; s.id = d.id + "-s"; return li(d);
 }
 function sheet(d, down) {
   const keep = rows => (rows || []).filter(r => !(down && r.plan)), dl = rows => { const l = keep(rows); return l.length ? facts(l) : null; };
-  return el("div", "detail", d.acts ? actions(d.acts) : null,
-    d.items ? el("ul", "items", d.items.map(i => { const say = down && i.halt || i.say;
-      return el("li", "k-" + i.kind, el("div", "head", el("span", "it-n", icon(KIND[i.kind][1]), i.name), version(i)), say ? sayLine(say) : null, dl(i.rows), i.acts ? actions(i.acts) : null); })) : null,
-    dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
+  const top = [d.swap ? swap(d.swap) : null, d.acts ? actions(d.acts) : null].filter(Boolean);
+  return el("div", d.items ? "detail multi" : "detail", d.items && top.length ? el("div", "top", top) : top,
+    d.items ? el("ul", "items", d.items.map(i => item(i, d.items.length === 1, down, dl))) : null, dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
 }
 function row(a, down) {
   const [, ic, word] = KIND[a.kind], badge = el("span", "badge", icon(ic)), say = down && a.halt || a.say;
@@ -370,7 +386,7 @@ async function load() {
 
 // ── gestes ─────────────────────────────────────────────────────────────────
 function copy(b) {
-  const done = () => { b.classList.add("ok"); says.textContent = "Commande copiée"; clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("ok"); says.textContent = ""; }, 1800); };
+  const done = () => { b.classList.add("ok"); says.textContent = "Copié"; clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("ok"); says.textContent = ""; }, 1800); };
   // en http sur le réseau local, la page n'est pas un « contexte sécurisé » : l'API moderne manque, l'ancienne suffit
   const old = () => {
     const t = document.createElement("textarea"); t.value = b.dataset.copy; t.style.position = "fixed"; t.style.opacity = "0"; document.body.append(t); t.select();

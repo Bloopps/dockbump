@@ -9,14 +9,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - Bases de données : elles sont maintenant suivies quand leur version est écrite dans le compose (`postgres:17`, `mysql:8.4`, `redis:8`…), donc
   sans jamais changer de version majeure. Dans une pile déjà suivie, elles commencent à être annoncées. Elles ne s'installent seules que si
-  vous le choisissez pour elles : `auto` sur l'application ne suffit pas. Avec `latest` ou sans étiquette, elles restent écartées.
+  vous le choisissez pour elles : `auto` sur l'application ne suffit pas. Avec `latest` ou sans tag, elles restent écartées.
 - Beaucoup plus de bases sont reconnues (InfluxDB, Elasticsearch, ClickHouse, Neo4j, SQL Server…), et celles au nom inconnu le sont par le
   port que déclare leur image.
+- Page web : quand une nouvelle version demande de changer le tag, la fiche montre l'ancien et le nouveau, le fichier où l'écrire et la
+  commande à lancer ensuite. Si le tag vient d'une variable (`.env`), c'est elle qui est nommée. dockbump trouve tout seul, et ne propose
+  un tag que si le registre le connaît.
 
 ### Changé
 
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
-  prévient, ou elle est écartée si son étiquette ne fixe pas sa version.
+  prévient, ou elle est écartée si son tag ne fixe pas sa version.
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
@@ -42,6 +45,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
 - Page web : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
   restent seuls en bas de page.
+- Page web : les services d'une application tiennent en une ligne chacun, le détail s'ouvre au toucher. Le tag d'une application à jour se lit à
+  côté de sa version, sans ouvrir de fiche.
+- « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé

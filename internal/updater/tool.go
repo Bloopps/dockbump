@@ -132,7 +132,7 @@ func parseToolRelease(body any, asset string) (tag string, ready int64, err erro
 	m, _ := body.(map[string]any)
 	tag, _ = m["tag_name"].(string)
 	if _, ok := selfupdate.ParseTag(tag); !ok {
-		return "", 0, errors.New("étiquette inattendue")
+		return "", 0, errors.New("tag de release inattendu")
 	}
 	if textutil.Truthy(m["draft"]) || textutil.Truthy(m["prerelease"]) {
 		return "", 0, errors.New("pré-version")

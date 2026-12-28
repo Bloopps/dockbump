@@ -17,6 +17,8 @@ type RegistryInfo interface {
 	Description(image string) (string, error)
 	// Available : false si le registre ne connaît pas l'image (404) ou la refuse sans identifiants (401, 403).
 	Available(image string) (bool, error)
+	// TagDigest : empreinte de l'image que désigne une étiquette ("" sans erreur : elle n'existe pas).
+	TagDigest(image string) (string, error)
 }
 
 // errNoFinder : aucun registre branché (tests du cœur qui ne s'en servent pas) ; rien n'est journalisé ni mémorisé.
@@ -31,6 +33,8 @@ func (noFinder) VersionOf(string, string) (registry.Match, error) {
 func (noFinder) Description(string) (string, error) { return "", nil }
 
 func (noFinder) Available(string) (bool, error) { return false, errNoFinder }
+
+func (noFinder) TagDigest(string) (string, error) { return "", errNoFinder }
 
 // Délais de la mémoire des versions retrouvées par empreinte.
 const (
@@ -54,7 +58,7 @@ func (u *Updater) digestVersion(ref, digest string) string {
 	switch {
 	case err == nil:
 		u.state.Versions[key] = &state.Version{At: u.now(), V: m.Version}
-		u.log(fmt.Sprintf("  %s : version %s retrouvée par empreinte (étiquette %s)", textutil.CleanText(image, 120),
+		u.log(fmt.Sprintf("  %s : version %s retrouvée par empreinte (tag %s)", textutil.CleanText(image, 120),
 			textutil.CleanText(m.Version, 40), textutil.CleanText(m.Tag, 80)))
 		return m.Version
 	case errors.Is(err, registry.ErrNoMatch):

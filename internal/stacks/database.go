@@ -147,7 +147,7 @@ func fixedSeries(tag string, kind series) bool {
 func databaseExclusion(image string, kind series, created []Container) string {
 	if _, tag, _ := textutil.SplitRef(image); !fixedSeries(tag, kind) {
 		example := map[series]string{seriesMajor: "8", seriesMinor: "8.4", seriesPostgres: "17", seriesYear: "2022-latest"}[kind]
-		return fmt.Sprintf("base de données sans version précise : l'étiquette « %s » peut installer une version incompatible avec ses données. "+
+		return fmt.Sprintf("base de données sans version précise : le tag « %s » peut installer une version incompatible avec ses données. "+
 			"Pour la suivre, indiquez sa version dans le fichier compose, par exemple « %s »", textutil.CleanText(tag, 64), example)
 	}
 	for _, c := range created {

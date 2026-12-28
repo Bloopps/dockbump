@@ -68,7 +68,7 @@ func TestWriteIsAtomicReadableAndRoundTrips(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), Dir)
 	in := &Snapshot{Start: 100, End: 160, Cmd: "run", Exit: 1, Apps: []App{{Name: "web", Kind: KindSec, Ver: Ver{From: "1.0", To: "1.1"}, Say: [][]Part{{{K: PartIn, At: 500}}},
 		Sheet: &Sheet{Rows: []Row{{Label: "Étiquette", Parts: []Part{{K: PartTag, T: "v3"}}}}}}},
-		Off: &Off{Sum: "1 service", Items: []OffItem{{Name: "web/db", Why: "Image construite sur ce serveur"}}}, Settings: []string{"Alertes : Discord"}}
+		Off: &Off{Sum: "1 service", Items: []OffItem{{Name: "web/db", Why: "Image construite sur ce serveur"}}}, Settings: []string{"Notifications : Discord"}}
 	if err := Write(dir, in); err != nil {
 		t.Fatal(err)
 	}

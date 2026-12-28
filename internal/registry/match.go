@@ -13,7 +13,7 @@ import (
 
 // ErrNoMatch : aucune étiquette versionnée ne porte cette empreinte (construction `main`, version reconstruite sous la
 // même étiquette, étiquettes trop anciennes…). C'est une réponse définitive pour cette empreinte, pas une panne.
-var ErrNoMatch = errors.New("aucune étiquette versionnée ne porte cette empreinte")
+var ErrNoMatch = errors.New("aucun tag versionné ne porte cette empreinte")
 
 // Match est une version retrouvée : la version (sans variante, telle qu'écrite : « v1.8.1 », « 2.45.5 ») et
 // l'étiquette du registre qui la porte (« 0.21.2-alpine »).
@@ -75,6 +75,41 @@ func TagForm(tag string) string {
 		return TagMinor
 	}
 	return TagMajor
+}
+
+// NextTags : les étiquettes à essayer à la place de tag pour prendre la version d'une release : même forme (X.Y.Z, X.Y ou N) et
+// même variante, d'abord avec ou sans « v » comme aujourd'hui, puis l'inverse. Une release et son image n'ont pas toujours le
+// même « v » (release v3.10.0, image 3.10.0) : seul le registre dit laquelle existe. nil : rien de sûr à proposer.
+func NextTags(tag, release string) []string {
+	m, r := versionTagRE.FindStringSubmatch(tag), versionTagRE.FindStringSubmatch(release)
+	if m == nil || r == nil || r[3] != "" {
+		return nil
+	}
+	parts, n := strings.Split(r[2], "."), strings.Count(m[2], ".")+1
+	if len(parts) < n {
+		return nil
+	}
+	next := strings.Join(parts[:n], ".")
+	if m[3] != "" {
+		next += "-" + m[3]
+	}
+	if m[1] == "" {
+		return []string{next, "v" + next}
+	}
+	return []string{"v" + next, next}
+}
+
+// FullTag : l'étiquette complète d'une release, écrite comme tag (« v4 », 4.0.1 → « v4.0.1 » ; « 18-alpine », 18.6 →
+// « 18.6-alpine »). "" : l'une des deux est illisible.
+func FullTag(tag, release string) string {
+	m, r := versionTagRE.FindStringSubmatch(tag), versionTagRE.FindStringSubmatch(release)
+	if m == nil || r == nil || r[3] != "" {
+		return ""
+	}
+	if m[3] != "" {
+		return m[1] + r[2] + "-" + m[3]
+	}
+	return m[1] + r[2]
 }
 
 func numbers(s string) []int {

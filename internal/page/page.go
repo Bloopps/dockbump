@@ -22,7 +22,7 @@ import (
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
-const Schema = 3
+const Schema = 4
 
 // Dir est le sous-dossier du dossier d'état qui contient l'instantané : le serveur de la page n'y voit que lui.
 const Dir = "page"
@@ -51,7 +51,7 @@ var Rank = map[string]int{KindFail: 0, KindIssue: 1, KindGrave: 2, KindSec: 3, K
 // écrit et les tient à jour, tout le reste est composé par l'outil.
 const (
 	PartText  = "text"  // texte
-	PartTag   = "tag"   // étiquette Docker, adresse : chasse fixe
+	PartTag   = "tag"   // tag Docker, adresse : chasse fixe
 	PartLink  = "link"  // lien (T : texte, URL)
 	PartRed   = "red"   // texte rouge
 	PartAmber = "amber" // texte orange
@@ -145,6 +145,8 @@ type App struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Ver
+	// Tag : le tag du compose, quand c'est tout ce que la fiche aurait à dire : la ligne le montre, et il n'y a pas de fiche.
+	Tag string `json:"tag,omitempty"`
 	// Say : la phrase de la ligne, en fragments courts (« quoi », puis « quand »). Vide : à jour, rien à dire. Halt : la
 	// phrase à montrer quand l'outil ne tourne plus (absente : la même).
 	Say  [][]Part `json:"say,omitempty"`
@@ -159,6 +161,7 @@ type App struct {
 // services et plugins qui ont quelque chose à dire, quand il y en a plusieurs. Rest : ceux qui n'ont rien à dire ; Plain :
 // toute l'application est à jour (la liste s'appelle alors « Services »).
 type Sheet struct {
+	Swap  *Swap     `json:"swap,omitempty"`
 	Acts  []Command `json:"acts,omitempty"`
 	Items []Item    `json:"items,omitempty"`
 	Rows  []Row     `json:"rows,omitempty"`
@@ -173,8 +176,18 @@ type Item struct {
 	Ver
 	Say  [][]Part  `json:"say,omitempty"`
 	Halt [][]Part  `json:"halt,omitempty"`
+	Swap *Swap     `json:"swap,omitempty"`
 	Rows []Row     `json:"rows,omitempty"`
 	Acts []Command `json:"acts,omitempty"`
+}
+
+// Swap : un tag, ou la version d'un plugin, à changer à la main : quoi et où (Label), l'ancienne valeur, la nouvelle, et la
+// commande qui suit. From et To sont ce qui est écrit, et à écrire, dans le fichier : jamais une version remise en forme.
+type Swap struct {
+	Label string `json:"label"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Cmd   string `json:"cmd,omitempty"`
 }
 
 // Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (pastilles qui s'ouvrent), des issues,
@@ -238,7 +251,7 @@ type Hist struct {
 	Text string `json:"text"`
 }
 
-// Svc : un service ou un plugin qui n'a rien à dire : nom, version, étiquette.
+// Svc : un service ou un plugin qui n'a rien à dire : nom, version, tag.
 type Svc struct {
 	Name string `json:"name"`
 	Ver  string `json:"ver,omitempty"`

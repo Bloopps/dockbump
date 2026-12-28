@@ -19,9 +19,10 @@ import (
 // composer : ce qui est commun à toutes les phrases d'un instantané.
 type composer struct {
 	u      *Updater
-	common modeKey // réglage le plus courant : seul un réglage différent est dit dans une fiche
-	runs   bool    // le passage automatique installe (faux : il ne fait que vérifier, aucune installation n'est annoncée)
-	next   int64   // prochain passage prévu (0 : inconnu)
+	common modeKey                      // réglage le plus courant : seul un réglage différent est dit dans une fiche
+	runs   bool                         // le passage automatique installe (faux : il ne fait que vérifier, aucune installation n'est annoncée)
+	next   int64                        // prochain passage prévu (0 : inconnu)
+	raws   map[string]map[string]string // lignes « image » des compose, telles qu'écrites
 }
 
 // unit : un service (ou plusieurs qui disent exactement la même chose), ou un plugin.
@@ -34,6 +35,10 @@ type unit struct {
 	ver   page.Ver
 	say   [][]page.Part
 	halt  [][]page.Part // la même phrase quand l'outil ne tourne plus (nil : inchangée)
+	line  [][]page.Part // plugin : sa phrase dans la fiche, quand say n'en dit rien ; idle : la même quand l'outil ne tourne plus
+	idle  [][]page.Part
+	move  *tagMove // tag à changer dans le compose (nil : aucun, ou le nouveau n'est pas sûr)
+	swap  *page.Swap
 	rows  []page.Row
 	acts  []page.Command
 	inst  *install // nouvelle version (nil : aucune)
@@ -48,7 +53,9 @@ type unit struct {
 	done  int64    // heure d'une mise à jour réussie de moins de 24 h
 	fixed int      // failles qu'elle a corrigées
 	seen  int64    // hors auto : depuis quand la version est disponible
-	stamp []string // ce qui distingue cette annonce de la précédente (signature)
+	// saysMajor : la phrase annonce déjà la version majeure et sa date
+	saysMajor bool
+	stamp     []string // ce qui distingue cette annonce de la précédente (signature)
 }
 
 // kindOf : la nature que l'unité donne à l'application ; rank : son rang (0 : le plus pressant).
@@ -199,7 +206,7 @@ func (n *unit) how() []page.Part {
 func (n *unit) news() [][]page.Part {
 	switch {
 	case n.inst.byHand != "":
-		return say(frag(text("Étiquette à changer dans le compose")))
+		return say(frag(text("Tag à changer")))
 	case !n.inst.auto:
 		return say(frag(text("Disponible depuis "), livePart(page.PartSince, n.seen)))
 	case n.inst.at != 0 && n.inst.window == "":
@@ -289,8 +296,8 @@ func (c *composer) service(s *pageSvc) *unit {
 	default:
 		c.active(n, s)
 	}
-	if s.tag != "" && !slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label == "Étiquette" || namesTag(r, s.tag) }) {
-		n.row("Étiquette", tagPart(s.tag))
+	if s.tag != "" && !slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label == tagLabel || namesTag(r, s.tag) }) && n.move == nil {
+		n.row(tagLabel, tagPart(s.tag))
 	}
 	if k := modeKeyOf(s.e.Svc); k != c.common && c.runs && n.kind != page.KindHold {
 		n.row("Mode", text(modeWords(k)))
@@ -298,7 +305,20 @@ func (c *composer) service(s *pageSvc) *unit {
 	return n
 }
 
-// namesTag : la ligne « À faire » dit déjà l'étiquette à changer.
+// tagLabel : la ligne de fiche qui dit le tag du compose.
+const tagLabel = "Tag"
+
+// moveTag : le tag à changer dans le compose. Le nouveau est dit quand le registre le connaît ("" : seulement l'actuel).
+func (n *unit) moveTag(from, to string) {
+	if to == "" {
+		n.row("À faire", text("changer le tag "), tagPart(from), text(" dans le compose"))
+		return
+	}
+	n.move = &tagMove{from, to}
+	n.mark(to)
+}
+
+// namesTag : la ligne « À faire » dit déjà le tag à changer.
 func namesTag(r page.Row, tag string) bool {
 	return slices.ContainsFunc(r.Parts, func(p page.Part) bool { return p.K == page.PartTag && p.T == tag })
 }
@@ -393,7 +413,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		n.flaws, n.words = s.fixed, len(s.fixed) == 0
 		n.announce()
 	case s.bump != nil && (len(s.bump.fixed) > 0 || len(s.bump.words) > 0):
-		n.inst = &install{byHand: "étiquette à changer"}
+		n.inst = &install{byHand: "tag à changer"}
 		if s.bump.major {
 			n.inst.byHand = "version majeure"
 		}
@@ -408,7 +428,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 			n.say = append(n.say, frag(text("faille à confirmer")))
 		}
 	case s.bump != nil:
-		n.inst = &install{byHand: "étiquette à changer"}
+		n.inst = &install{byHand: "tag à changer"}
 		n.ver = page.Ver{From: s.cur, To: s.bump.to}
 		n.announce()
 		if s.bump.major {
@@ -421,6 +441,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		c.justDone(n, s)
 	case s.major != nil:
 		n.say = say(frag(text("Version majeure "+stripV(s.major.Tag))), frag(text("sortie le "+dayMonth(s.major.Pub))))
+		n.saysMajor = true
 		n.mark("majeure", s.major.Tag)
 	}
 	c.activeRows(n, s, left)
@@ -445,10 +466,11 @@ func (c *composer) openFlaws(n *unit, s *pageSvc) {
 			n.row("À faire", noRelease)
 		}
 	case registry.TagForm(s.tag) == registry.TagFull && s.bump == nil: // étiquette complète, dépôt pas confirmé : elle ne bougera pas
-		n.open, n.inst, n.flaws = false, &install{byHand: "étiquette à changer"}, fixedUpTo(s.vulns, fix)
+		n.open, n.inst, n.flaws = false, &install{byHand: "tag à changer"}, fixedUpTo(s.vulns, fix)
 		n.ver = page.Ver{From: s.cur, To: fix}
 		n.announce()
-		n.row("À faire", text("changer l'étiquette "), tagPart(s.tag), text(" dans le compose"))
+		next, _ := c.u.nextTag(s.e, fix)
+		n.moveTag(s.tag, next)
 	default:
 		n.say[1] = frag(text("image corrigée à venir"))
 		n.row("À faire", text("rien, l'image "+fix+" n'est pas encore publiée"))
@@ -518,12 +540,16 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 	if s.bump != nil {
 		switch {
 		case n.inst != nil && n.inst.byHand != "" && s.tag != "":
-			n.row("À faire", text("changer l'étiquette "), tagPart(s.tag), text(" dans le compose"))
+			n.moveTag(s.tag, s.bump.tag)
 			if s.waiting {
 				n.row("Disponible", text(orDefault(s.to, "nouvelle image")+", sans ce correctif"))
 			}
 		case s.tag != "":
-			n.row("Étiquette", tagPart(s.tag), text(" à changer pour "+s.bump.to))
+			if s.bump.tag != "" {
+				n.row(tagLabel, tagPart(s.tag), text(" à remplacer par "), tagPart(s.bump.tag), text(" pour la "+s.bump.to))
+			} else {
+				n.row(tagLabel, tagPart(s.tag), text(" à changer pour la "+s.bump.to))
+			}
 		}
 	}
 	if n.inst != nil && n.inst.auto && n.inst.at != 0 && n.inst.window == "" && n.kind != page.KindAuto {
@@ -545,11 +571,17 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 		n.row("Version", text("non indiquée par l'image"))
 	}
 	if m := s.major; m != nil {
-		if l := stripV(m.Tag); page.ValidReleaseURL(m.URL) {
-			n.row("Majeure", append(linkPart(l, m.URL), text(", sortie le "+dayMonth(m.Pub)))...)
-		} else {
-			n.row("Majeure", text(l+", sortie le "+dayMonth(m.Pub)))
+		parts := frag(text(stripV(m.Tag)))
+		if page.ValidReleaseURL(m.URL) {
+			parts = linkPart(stripV(m.Tag), m.URL)
 		}
+		if !n.saysMajor { // la ligne ne l'a pas déjà dit
+			parts = append(parts, text(", sortie le "+dayMonth(m.Pub)))
+		}
+		if s.majorTag != "" {
+			parts = append(parts, text(", avec le tag "), tagPart(s.majorTag))
+		}
+		n.row("Majeure", parts...)
 	}
 	c.gapRows(n, s)
 	if s.waiting {

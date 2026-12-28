@@ -456,3 +456,52 @@ func TestAvailable(t *testing.T) {
 		t.Error("registre injoignable : une erreur, pas « absente »")
 	}
 }
+
+// Une étiquette inconnue n'est pas une panne : l'une ne se propose pas, l'autre ne permet de rien conclure.
+func TestTagDigest(t *testing.T) {
+	f := newFake(t)
+	f.add("library/traefik", "v3", dg(1))
+	c := f.client()
+	if d, err := c.TagDigest("traefik:v3"); err != nil || d != dg(1) {
+		t.Errorf("obtenu %q, %v", d, err)
+	}
+	if d, err := c.TagDigest("traefik:v9"); err != nil || d != "" {
+		t.Errorf("étiquette inconnue : obtenu %q, %v", d, err)
+	}
+	if _, err := c.TagDigest("pas une image"); err == nil {
+		t.Error("référence invalide acceptée")
+	}
+	f.srv.Close()
+	if _, err := c.TagDigest("traefik:v3"); err == nil {
+		t.Error("registre injoignable : une erreur, pas « absente »")
+	}
+}
+
+func TestFullTag(t *testing.T) {
+	for _, c := range []struct{ tag, release, want string }{{"v4", "4.0.1", "v4.0.1"}, {"9", "v9.1.2", "9.1.2"}, {"18-alpine", "18.6", "18.6-alpine"},
+		{"latest", "4.0.1", ""}, {"v4", "nightly", ""}, {"v4", "4.0.1-rc1", ""}} {
+		if got := FullTag(c.tag, c.release); got != c.want {
+			t.Errorf("FullTag(%q, %q) = %q, attendu %q", c.tag, c.release, got, c.want)
+		}
+	}
+}
+
+func TestNextTags(t *testing.T) {
+	for _, c := range []struct{ tag, release, want string }{
+		{"v1.8.1", "v1.8.3", "v1.8.3 1.8.3"},
+		{"3.9.0", "v3.10.0", "3.10.0 v3.10.0"}, // l'image n'a pas le « v » de sa release
+		{"8", "9.1.2", "9 v9"},
+		{"v3", "v4.0.1", "v4 4"},
+		{"v3.6", "v4.1.2", "v4.1 4.1"},
+		{"18-alpine", "19.2.0", "19-alpine v19-alpine"},
+		{"0.21.2-alpine", "v0.22.0", "0.22.0-alpine v0.22.0-alpine"},
+		{"24.04.1", "24.10", ""},     // la release ne dit pas la version complète
+		{"latest", "v2.0.0", ""},     // rien à changer
+		{"v1.8.1", "nightly", ""},    // illisible
+		{"v1.8.1", "v2.0.0-rc1", ""}, // préversion
+	} {
+		if got := strings.Join(NextTags(c.tag, c.release), " "); got != c.want {
+			t.Errorf("NextTags(%q, %q) = %q, attendu %q", c.tag, c.release, got, c.want)
+		}
+	}
+}

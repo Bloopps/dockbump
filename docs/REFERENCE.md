@@ -113,7 +113,7 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
 
 - **Délai de sécurité mesuré par dockbump.** Une image n'est appliquée que si son *digest* est resté le même pendant `delai`
   (3 jours par défaut), compté depuis la première fois que dockbump l'a **vu**. Une date écrite dans l'image, qu'un éditeur peut
-  fausser, n'entre pas en jeu. Si l'étiquette bouge avant la fin, le compteur repart. Le délai ne joue qu'en `auto` : en `notify`, une
+  fausser, n'entre pas en jeu. Si le tag bouge avant la fin, le compteur repart. Le délai ne joue qu'en `auto` : en `notify`, une
   nouvelle version est annoncée à la vérification qui la voit, et reste « disponible » jusqu'à ce que vous l'installiez.
 - **Veille de sécurité.** Il lit les avis de sécurité publiés par les dépôts GitHub des projets suivis. Si un avis touche la
   version **en cours** et que l'image candidate n'est **plus** touchée, le délai est ramené à `delai_securite` (6 h par défaut).
@@ -123,7 +123,7 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
   sécurité. Jamais d'accélération.
 - **Plugins Traefik** : configuration statique de Traefik trouvée toute seule ; dockbump prévient des nouvelles versions, et ne les
   installe que si `plugins = "auto"` est écrit. Voir « Plugins Traefik ».
-- **Application exacte.** Il tire le digest évalué (pas « l'étiquette », qui a pu bouger), retague localement, puis recrée le
+- **Application exacte.** Il tire le digest évalué (pas le tag, qui a pu bouger), retague localement, puis recrée le
   service avec `docker compose -p PROJET --project-directory DOSSIER -f … --env-file … up -d --no-deps --pull never --wait`,
   avec exactement ce que Compose a utilisé pour créer le conteneur (ses étiquettes).
 - **Vérification après mise à jour, sans retour arrière automatique.** Voir « Vérification après mise à jour ». Si le service
@@ -143,8 +143,8 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
   partiel), ou une application suivie dont aucun conteneur ne reste, est une **ERREUR** signalée une fois (code de sortie 1). Pour une
   application disparue, le message cite son dernier emplacement connu et la commande `docker compose … up -d` qui la relance.
   `hold NOM` suspend cette erreur si l'arrêt est voulu.
-- **Étiquettes flottantes** (`latest`, `main`, `master`, `dev`, `edge`, `nightly`, `stable`) : un service en `auto` qui en suit
-  une reçoit un avertissement à chaque vérification (préférer une étiquette de version mineure).
+- **Tags flottants** (`latest`, `main`, `master`, `dev`, `edge`, `nightly`, `stable`) : un service en `auto` qui en suit
+  une reçoit un avertissement à chaque vérification (préférer un tag de version mineure).
 - **Fenêtre horaire** (`02:00-05:00`) : on observe tout le temps, on n'applique que dans la fenêtre. Un avis *critique* l'ignore.
 - **Groupes détectés** : les services d'une même application qui ont la même image cible **et le même emplacement** (dossier,
   fichiers) sont mis à jour ensemble, dans l'ordre de l'application.
@@ -230,7 +230,7 @@ ligne pour les services à jour et une pour les non suivis.
 | Mises à jour (`run`) | ✓ mise à jour réussie (`avant → après`, vérification, nettoyage) · ✗ échec (raison, images conservées, comment revenir) |
 | Nouvelles versions | en `auto` : ⏳ en attente (`dans 10 h (délai 1 j)`, ou délai de sécurité), puis ✓ prête (quand elle sera prise) · en `notify` : ✓ disponible, avec la commande `now` · ⚠ déjà tentée sans succès |
 | À lire | 🔒 avis de sécurité et notes de version qui annoncent des failles corrigées (une ligne par service, identifiants, liens) · 🧩 plugin Traefik en retard, avec le résultat des contrôles, et surveillance d'un plugin installé · · signal faible (« security » sans faille nommée) |
-| À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `docker login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, étiquette flottante en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
+| À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `docker login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, tag flottant en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
 | À jour | `nom version`, tous |
 | Non suivis | par raison (base de données, image construite sur ce serveur, épinglée par digest…) |
 
@@ -381,15 +381,15 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[applicati
 | Image cible | `docker compose config` (ce que `up` appliquera ; jamais journalisé) | ERREUR |
 | Ordre dans une application | `depends_on` du compose, à défaut étiquette `com.docker.compose.depends_on` ; dépendances d'abord, à égalité ordre alphabétique ; cycle signalé | ordre alphabétique |
 | Groupes | même application, même image cible, même emplacement | — |
-| Version en cours | étiquette `org.opencontainers.image.version` ; sinon nom de l'étiquette Docker s'il est une version complète (`v1.8.1`) et que l'image en cours est à jour ; sinon correspondance d'empreinte sur le registre | « version illisible » (alerte unique) |
-| Version candidate | nom de l'étiquette s'il est une version complète, sinon empreinte sur le registre, **sans télécharger l'image** | téléchargement (sans exécution) pour lire son étiquette |
+| Version en cours | étiquette `org.opencontainers.image.version` ; sinon le tag, s'il est une version complète (`v1.8.1`) et que l'image en cours est à jour ; sinon correspondance d'empreinte sur le registre | « version illisible » (alerte unique) |
+| Version candidate | le tag, s'il est une version complète, sinon empreinte sur le registre, **sans télécharger l'image** | téléchargement (sans exécution) pour lire son étiquette `org.opencontainers.image.version` |
 | Dépôt GitHub | voir « Dépôt GitHub détecté » | pas de veille, dit par `list` |
 | Configuration Traefik | conteneur dont l'image est `traefik` : argument `--configFile`, sinon emplacements par défaut de Traefik (`/etc/traefik/traefik.{toml,yaml,yml}`, dossier de travail), traduits en chemin hôte par le montage le plus précis ; plugins aussi lus dans les arguments `--experimental.plugins.*` (jamais journalisés) | « configuration Traefik introuvable » (journal) |
 | Outils | `docker compose` (plugin) ; `buildx` ou `regctl` | ERREUR claire à `validate` et `init` |
 
 **Exclus d'office**, avec la raison affichée par `list`, `check` et `init` :
 
-- base de données dont l'étiquette ne fixe pas la série, ou dont le compose a changé (voir « Bases de données ») ;
+- base de données dont le tag ne fixe pas la série, ou dont le compose a changé (voir « Bases de données ») ;
 - Watchtower et les proxys du socket Docker ;
 - images construites localement (`build` dans le compose, ou image sans empreinte de registre) ; avec le stockage d'images
   containerd, une image construite sur l'hôte porte aussi une empreinte : c'est alors le registre qui tranche (image introuvable :
@@ -401,7 +401,7 @@ Une image **privée** (ghcr.io…) n'est lisible que si dockbump a des identifia
 dockbump »), section `auths`. Un « credential helper » externe n'est pas appelé.
 
 **Bases de données.** Une base ne relit ses fichiers que dans la même série de versions ; passer à la suivante demande une migration, à
-faire à la main. dockbump n'installe jamais autre chose que l'étiquette du compose : une base est donc suivie quand cette étiquette fixe
+faire à la main. dockbump n'installe jamais autre chose que le tag du compose : une base est donc suivie quand ce tag fixe
 sa série.
 
 L'image est reconnue à son nom (une soixantaine de bases connues), sinon aux **ports qu'elle déclare** : un moteur garde le port de son
@@ -410,7 +410,7 @@ administration) n'en est pas une.
 
 | Base | Suivie | Écartée |
 |---|---|---|
-| PostgreSQL et ses variantes (PostGIS, pgvector, TimescaleDB…) | `17`, `17.5`, `17-alpine`, `0.8.0-pg17` (avant la 10 : `9.6`) | `latest`, `alpine`, sans étiquette |
+| PostgreSQL et ses variantes (PostGIS, pgvector, TimescaleDB…) | `17`, `17.5`, `17-alpine`, `0.8.0-pg17` (avant la 10 : `9.6`) | `latest`, `alpine`, sans tag |
 | Redis, Valkey, KeyDB, Dragonfly, Memcached, InfluxDB, Elasticsearch, OpenSearch, Neo4j, CouchDB, Couchbase, Solr, VictoriaMetrics, Firebird, Oracle | `8`, `7.4-alpine` | `alpine`, `latest` |
 | MySQL, MariaDB, Percona, MongoDB, Cassandra, ClickHouse, CockroachDB, ArangoDB, Meilisearch, Qdrant et les autres | `8.4`, `11.4.7` : le deuxième nombre peut changer le format | `8`, `11`, `lts`, `latest` |
 | SQL Server | `2022-latest` | `latest` |
@@ -424,13 +424,13 @@ Une base sous un nom inconnu, dont l'image ne déclare pas de port ou un port in
 - La plupart n'ont pas de releases sur GitHub : leurs nouvelles versions sont annoncées, mais pas leurs avis de sécurité.
 - dockbump ne sauvegarde rien. Remettre l'ancienne version (`revert`) peut échouer si la nouvelle a déjà changé les fichiers, même dans la
   série (MySQL ne sait pas revenir en arrière) : gardez une sauvegarde récente.
-- Une étiquette comme `17` peut changer de système de base (Debian 12 vers 13), et avec lui l'ordre de tri des textes : PostgreSQL le signale
-  dans son journal et demande un `REINDEX`. Une étiquette qui fixe le système, `17-bookworm`, l'évite.
+- Un tag comme `17` peut changer de système de base (Debian 12 vers 13), et avec lui l'ordre de tri des textes : PostgreSQL le signale
+  dans son journal et demande un `REINDEX`. Un tag qui fixe le système, `17-bookworm`, l'évite.
 
-**Version par correspondance d'empreinte.** Pour une étiquette flottante (`latest`, `1`, `main`…), dockbump compare l'empreinte de
-l'image (digest d'index) à celles des étiquettes versionnées du même dépôt d'images : Docker Hub par son API d'étiquettes puis
-confirmation par une requête `HEAD` sur le registre ; autres registres par l'API standard (étiquettes de même forme et même
-variante, de la plus récente à la plus ancienne, 30 requêtes `HEAD` au plus). Aucune image téléchargée. Plusieurs versions au même
+**Version par correspondance d'empreinte.** Pour un tag flottant (`latest`, `1`, `main`…), dockbump compare l'empreinte de
+l'image (digest d'index) à celles des tags versionnés du même dépôt d'images : Docker Hub par son API de tags puis
+confirmation par une requête `HEAD` sur le registre ; autres registres par l'API standard (tags de même forme et même
+variante, du plus récent au plus ancien, 30 requêtes `HEAD` au plus). Aucune image téléchargée. Plusieurs versions au même
 digest : la plus précise. Aucune correspondance : version illisible, jamais de version approchée. Mémoire dans l'état (30 jours ;
 « aucune correspondance » retentée au plus une fois par jour ; une panne n'est pas mémorisée).
 
@@ -459,7 +459,7 @@ alerte unique « Dépôt GitHub changé ».
 2. Il garde les avis récents (30 jours), non retirés, de sévérité ≥ `severite_min`.
 3. Il lit la version de l'image **en cours** (voir « Détections »). Illisible → alerte.
 4. Si cette version est dans une plage vulnérable de l'avis et qu'une image candidate existe, il lit la version de la candidate
-   (étiquette ou empreinte confirmée sur le registre ; à défaut, téléchargement **sans exécution**). Si elle est **sortie** de toutes
+   (tag ou empreinte confirmée sur le registre ; à défaut, téléchargement **sans exécution**). Si elle est **sortie** de toutes
    les plages : correctif confirmé. Sinon : alerte, délai normal.
 
    Une plage qui se contredit s'arrête à la version corrigée que l'avis donne : elle contient à la fois cette version
@@ -501,8 +501,8 @@ bornée). Rien n'y est écrit en simulation.
 
 **`revert SERVICE…`** remet la version d'avant la dernière mise à jour `faite` ou `echec` de ce service, avec **le même mécanisme
 qu'une mise à jour** : l'image précédente est reprise par son identifiant si elle est encore sur le disque ; sinon (le nettoyage l'a
-supprimée après le succès) elle est tirée **par l'empreinte gardée dans le journal, jamais par une étiquette** ; puis étiquetage
-local sur la référence du compose, `up` du seul service (mêmes options, mêmes fichiers) et la même vérification.
+supprimée après le succès) elle est tirée **par l'empreinte gardée dans le journal, jamais par un tag** ; puis elle reprend
+en local le tag du compose, `up` du seul service (mêmes options, mêmes fichiers) et la même vérification.
 
 - Il demande confirmation (`application/service : 3.3.0 → 3.2.0`, une ligne d'avertissement : « si 3.3.0 a migré ses données, 3.2.0 peut ne
   pas les relire », puis `[o/N]`) ; `--yes` passe la question ; `--dry-run` n'exécute rien.
@@ -556,14 +556,14 @@ image.
    nouveau après 7 jours sans lecture complète. Un échec de l'API n'est jamais une erreur.
 2. Version en cours : voir « Détections ». Illisible : **une seule information « Notes de version non lues »**, aucune note lue.
 3. Sont considérées les releases **strictement plus récentes** que la version en cours. Brouillons, pré-versions (drapeau GitHub
-   ou étiquette `-rc1`) et étiquettes illisibles sont ignorés.
+   ou tag `-rc1`) et tags illisibles sont ignorés.
 4. Motifs **forts** (mots entiers, insensibles à la casse, 64 premiers Kio de chaque note) : `CVE-AAAA-NNNN+`,
    `GHSA-xxxx-xxxx-xxxx`, `security fix(es)/update(s)/release(s)/patch(es)/advisory`, `vulnerab…`, `RCE`, `XSS`, `SSRF`, `CSRF`,
    `SQL injection`, `privilege escalation`, `auth… bypass`, `path traversal`. Alerte de niveau « avertissement ». Le mot
    **`security` seul** est un signal **faible** : alerte « info », regroupée (un message par service et par vérification).
 5. `notes_ignorer = ["npm audit", …]` : expressions régulières (insensibles à la casse) ; un motif dont l'extrait correspond à
    l'une d'elles est écarté.
-6. **Une alerte par (service, étiquette de release)**, mémorisée 120 jours : service, `version en cours → release`, points relevés, extrait
+6. **Une alerte par (service, tag de release)**, mémorisée 120 jours : service, `version en cours → release`, points relevés, extrait
    nettoyé et borné, lien de la release (reconstruit par dockbump, jamais copié de la réponse).
 7. **Avis et notes se complètent.** Une note qui cite un avis déjà suivi ne donne pas de second message : l'alerte de l'avis reçoit
    « Notes de version qui en parlent : … ». L'accélération reste décidée par l'**avis** seul.
@@ -572,16 +572,16 @@ image.
 Limites : la comparaison est numérique sur `X.Y[.Z]` ; une release d'une autre branche de maintenance plus récente que la vôtre est
 signalée aussi. Absence d'alerte ≠ absence de faille.
 
-## Ce que l'étiquette ne prendra jamais (alertes seulement)
+## Ce que le tag ne prendra jamais (alertes seulement)
 
 Pour un service dont le **dépôt est certain** (écrit dans la configuration, ou détecté au niveau certain) et dont les notes de
-release sont lues, dockbump compare l'étiquette du compose au flux de releases (stables seulement : ni brouillons, ni pré-versions) :
+release sont lues, dockbump compare le tag du compose au flux de releases (stables seulement : ni brouillons, ni pré-versions) :
 
-- **étiquette complète** (`v1.8.1`, `0.21.2-alpine`) : elle ne bougera jamais ; une version stable plus récente est **à choisir à
-  la main** dans le compose ;
-- **étiquette `N` ou `X.Y`** : elle suit sa branche ; une version **majeure** plus récente est signalée, car l'étiquette ne la
+- **tag complet** (`v1.8.1`, `0.21.2-alpine`) : il ne bougera jamais ; une version stable plus récente est **à choisir à
+  la main** dans le compose ; la page web donne le tag à écrire (voir « Tag à changer ») ;
+- **tag `N` ou `X.Y`** : il suit sa branche ; une version **majeure** plus récente est signalée, car le tag ne la
   prendra pas ;
-- étiquette flottante (`latest`, `main`…) : rien à dire.
+- tag flottant (`latest`, `main`…) : rien à dire.
 
 Rien n'est tiré ni appliqué, aucune notification n'est envoyée, le délai n'est jamais touché ; sans dépôt certain, rien n'est dit.
 La veille des plugins Traefik garde aussi, pour chaque plugin, sa version déclarée et s'il est **à jour** (version lisible,
@@ -700,7 +700,7 @@ que la page web montrera : la réponse en tête de page, une ligne par applicati
 installations prévues, ce qui n'est pas suivi. Le fichier est remplacé de façon atomique. Tout y est déjà composé en
 français ; les heures sont des secondes epoch UTC ; les liens sont construits par dockbump à partir d'identifiants validés
 (`github.com/<dépôt>/releases/tag/<tag>`, avis et issues GitHub, `cve.org`), jamais recopiés d'un texte extérieur. Le champ
-`schema` donne le numéro du format (2) ; il est défini dans `internal/page/page.go`.
+`schema` donne le numéro du format (4) ; il est défini dans `internal/page/page.go`.
 
 - **Natures** (`kind`), de la plus pressante à la moins pressante : `fail` (échec d'une mise à jour ou d'un retour), `issue` (issue
   signalée depuis une installation), `grave` (faille grave ou critique), `sec` (autre faille), `new` (version à installer soi-même),
@@ -717,18 +717,27 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
   une issue trouvée par la surveillance est un problème, avec la commande pour revenir.
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités
   par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige.
+- **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau, où il s'écrit, et la commande à
+  lancer ensuite. Il n'y a rien à régler.
+  - Le nouveau tag a la même forme que l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un
+    tag de branche comme `9`, dockbump vérifie aussi quelle version il donne ; trop ancienne ou illisible, il n'est pas proposé.
+  - L'endroit est lu dans les fichiers compose de l'application (`docker compose config --no-interpolate`). Si le tag vient d'une variable
+    qui existe déjà, la fiche nomme cette variable et son fichier (« Changer APP_VERSION dans .env ») et la commande relance tous les
+    services suivis qui l'utilisent. Si l'endroit n'est pas certain, il n'est pas nommé.
+  - Pour un plugin Traefik, c'est la version écrite dans la configuration de Traefik.
 - **« Revenir à »** n'est proposé que si `revert` accepte aujourd'hui de le faire (mêmes contrôles, rien n'est modifié).
-- **Pas de réseau en plus** : la page lit les releases déjà lues par la vérification ; seules les failles citées par les notes
-  sans avis du dépôt interrogent la base globale (au plus 40 par vérification, mémorisées).
+- **Peu de réseau en plus** : la page lit les releases déjà lues par la vérification. S'y ajoutent les failles citées par les notes
+  sans avis du dépôt (base globale, au plus 40 par vérification, mémorisées) et, pour un tag à changer, quelques questions au
+  registre, sans télécharger d'image.
 - **Minuteur** : l'état du minuteur et l'heure de sa prochaine vérification, lus par dockbump à la fin de la vérification (voir « Page web »).
 - **Jamais dedans** : URL de notification, jeton GitHub, environnement des conteneurs, sortie de `docker compose config`,
-  contenu de la configuration.
+  contenu de la configuration, contenu des fichiers `.env` (seule la ligne de la variable du tag y est cherchée).
 
 ## Page web (`dockbump page`)
 
 Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Puis les applications par
 groupe : **Problèmes**, **Sécurité**, **Nouvelles versions**, **Suivi incomplet**, **À jour**. Une ligne dit quoi et quand ; un toucher ouvre
-la fiche (commandes à copier, failles, issues, notes, étiquette, services, historique). « Installations prévues » place sur un axe ce que
+la fiche (commandes à copier, tag à changer, failles, issues, notes, services, historique). « Installations prévues » place sur un axe ce que
 dockbump installera seul. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne
 calcule que ce qui dépend de l'heure (décomptes, « il y a … », fuseau). `?theme=dark` ou `light` force le thème, `?ouvert=nom` ouvre une fiche.
 
@@ -828,7 +837,7 @@ leurs versions et les failles connues. La page ne donne pas l'adresse des applic
   ([guide](DEPLOIEMENT.md#essayer-sur-une-application-sans-importance)).
 - Pas de retour arrière automatique pour les images (`revert` le fait à la demande) : après un échec, le service reste dans l'état où il est (éventuellement arrêté ou en boucle)
   jusqu'à votre intervention. Surveillez les alertes « Échec ».
-- Le digest comparé est celui de l'index de l'étiquette ; si `check` annonce « nouvelle image » pour **tous** les services dès la
+- Le digest comparé est celui de l'index du tag ; si `check` annonce « nouvelle image » pour **tous** les services dès la
   première fois, la comparaison ne correspond pas à votre moteur : s'arrêter et ouvrir une issue.
 - Le nettoyage ne supprime que l'image remplacée. Une image téléchargée seulement pour lire sa version puis jamais appliquée reste
   sur le disque : `docker image prune` à la main de temps en temps.

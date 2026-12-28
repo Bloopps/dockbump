@@ -12,9 +12,9 @@ import (
 
 func pickCands() []*candidate {
 	db := stackSvc("app", "db", "postgres")
-	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	db.Excluded = "base de données sans version précise : avec le tag « latest »"
 	only := stackSvc("dbonly", "db", "postgres")
-	only.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	only.Excluded = "base de données sans version précise : avec le tag « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "dbonly", Services: []*stacks.Service{only}},
@@ -255,7 +255,7 @@ func groupedCands() []*candidate {
 	web, admin, migrate := stackSvc("boutique", "web", "ghcr.io/x/t:main"), stackSvc("boutique", "admin", "ghcr.io/x/t:main"), stackSvc("boutique", "migrate", "ghcr.io/x/m:1")
 	web.Group, admin.Group = "g1", "g1"
 	db := stackSvc("boutique", "db", "postgres:18")
-	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	db.Excluded = "base de données sans version précise : avec le tag « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
 		{Name: "boutique", Services: []*stacks.Service{db, migrate, web, admin}},

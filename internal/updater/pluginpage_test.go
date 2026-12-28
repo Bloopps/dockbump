@@ -59,14 +59,14 @@ func TestPluginPage_AWaitingPluginInAutoHasItsCountdownAndIsOnTheTimeline(t *tes
 	w.eq(sayText(s.End, a.Halt), "1 plugin en retard · installation suspendue")
 	w.eq(planText(s), "bouncer 1.8.1 → 1.8.5 dans 86400", "3 jours après la publication, avec le nom du plugin")
 	w.eq(s.Plan[0].App, "traefik", "la ligne à ouvrir")
-	w.eq(s.Settings, []string{"Installation : à la main", "Plugins Traefik : automatiques après 3 jours", "Alertes : Discord"})
+	w.eq(s.Settings, []string{"Installation : à la main", "Plugins Traefik : automatiques après 3 jours", "Notifications : Discord"})
 
 	// à prévenir : rien ne s'installera tout seul, donc ni décompte ni frise
 	s = w.passage(true, "notify")
 	w.voit(s, "traefik", `
 		new |  | 1 plugin en retard · à changer dans traefik.yml
 		* new bouncer | 1.8.1 → 1.8.5
-		  À faire : changer la version dans traefik.yml
+		  ~ Changer la version dans traefik.yml : v1.8.1 -> v1.8.5 ; sudo docker compose --project-directory /stack/traefik restart traefik
 		  Issues : vérifiées {dans 86400}`+plugNotes+plugRest)
 	w.eq(planText(s), "")
 	w.eq(verdictText(s), "blue | 1 application à mettre à jour")
@@ -91,7 +91,7 @@ func TestPluginPage_AReadyPluginSaysWhenItWillBeInstalled(t *testing.T) {
 	w.voit(w.passage(false, "notify"), "traefik", `
 		new |  | 1 plugin en retard · à changer dans traefik.yml
 		* new bouncer | 1.8.1 → 1.8.5
-		  À faire : changer la version dans traefik.yml
+		  ~ Changer la version dans traefik.yml : v1.8.1 -> v1.8.5 ; sudo docker compose --project-directory /stack/traefik restart traefik
 		  Issues : +aucune ne bloque+`+plugNotes+plugRest)
 }
 
@@ -105,10 +105,10 @@ func TestPluginPage_TheImageAndThePluginAreBothSaid(t *testing.T) {
 	w.voit(s, "traefik", `
 		auto | 3.6.2 → 3.6.3 | S'installe {dans 259200} · 1 plugin en retard
 		* auto traefik | 3.6.2 → 3.6.3 | S'installe {dans 259200} · {heure 259200}
-		  Étiquette : [v3.6]
+		  Tag : [v3.6]
 		  ! Installer sans attendre : sudo dockbump now traefik --yes
 		  ! Mettre en pause : sudo dockbump hold traefik
-		* auto bouncer | 1.8.1 → 1.8.5
+		* auto bouncer | 1.8.1 → 1.8.5 | S'installe {dans 86400}
 		  Installation : {dans 86400}, sauf issue bloquante`+plugNotes+`
 		= geo 1.2.1`)
 	w.eq(planText(s), "bouncer 1.8.1 → 1.8.5 dans 86400 ; traefik 3.6.2 → 3.6.3 dans 259200")
@@ -204,6 +204,19 @@ func TestPluginPage_EveryReasonToWaitSaysWhatToDo(t *testing.T) {
 				if !strings.HasPrefix(l, "Notes : ") {
 					got = append(got, l)
 				}
+			}
+			var rows []string // ce qu'il y a à changer a son bloc, avec la commande ; le reste est en lignes
+			label := ""
+			for _, l := range strings.Split(want, "\n") {
+				if strings.HasSuffix(l, change) {
+					label = strings.TrimPrefix(l, "À faire : ")
+					continue
+				}
+				rows = append(rows, l)
+			}
+			want = strings.Join(rows, "\n")
+			if (n.swap != nil) != (label != "") || (n.swap != nil && (lowerFirst(n.swap.Label) != label || n.swap.From != "v1.8.1" || n.swap.To != "v1.8.5")) {
+				t.Errorf("%s (auto %v) : à changer %+v, attendu %q", name, auto, n.swap, label)
 			}
 			if g := strings.Join(got, "\n"); g != want {
 				t.Errorf("%s (auto %v)\n--- obtenu\n%s\n--- attendu\n%s", name, auto, g, want)
@@ -304,8 +317,8 @@ func TestPluginPage_AFailedInstallIsAFailureFor24HoursThenByHand(t *testing.T) {
 	w.voit(w.passage(true, "auto"), "traefik", `
 		new |  | 1 plugin en retard · ~1 plugin bloqué~
 		* issue bouncer | 1.8.1 → 1.8.5
-		  Installation : ~bloquée~, déjà en échec le `+day+`
-		  À faire : changer la version dans traefik.yml`+plugNotes+plugRest)
+		  ~ Changer la version dans traefik.yml : v1.8.1 -> v1.8.5 ; sudo docker compose --project-directory /stack/traefik restart traefik
+		  Installation : ~bloquée~, déjà en échec le `+day+``+plugNotes+plugRest)
 }
 
 func TestPluginPage_AFailedRollbackGivesTheManualCommands(t *testing.T) {
@@ -332,8 +345,8 @@ func TestPluginPage_ARevertIsNeverReinstalledAndAFailedOneIsAFailure(t *testing.
 	w.voit(s, "traefik", `
 		new |  | 1 plugin en retard · ~1 plugin bloqué~
 		* issue bouncer | 1.8.1 → 1.8.5
-		  Installation : ~bloquée~, déjà en échec le `+day+`
-		  À faire : changer la version dans traefik.yml`+plugNotes+`
+		  ~ Changer la version dans traefik.yml : v1.8.1 -> v1.8.5 ; sudo docker compose --project-directory /stack/traefik restart traefik
+		  Installation : ~bloquée~, déjà en échec le `+day+``+plugNotes+`
 		Historique : bouncer : retour à 1.8.1 ; bouncer : 1.8.1 → 1.8.5`+plugRest)
 
 	w = newPluginPage(t)

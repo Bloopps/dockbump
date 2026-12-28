@@ -286,7 +286,7 @@ func (c *composer) settings(apps []*pageApp) []string {
 	case plugins && c.runs && (c.common.mode == "auto" || other > 0):
 		out = append(out, "Plugins Traefik : à la main")
 	}
-	return append(out, "Alertes : "+c.u.notifyName())
+	return append(out, "Notifications : "+c.u.notifyName())
 }
 
 // fast : le délai raccourci d'un correctif de sécurité, quand tous les services au réglage commun ont le même.

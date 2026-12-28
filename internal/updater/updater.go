@@ -441,8 +441,8 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		return &Eval{Svc: svc, Status: "skipped", Kind: "pinned", Detail: "image épinglée : sa version est figée dans le fichier compose", Ref: ref}, nil
 	}
 	if textutil.IsFloating(tag) && svc.Mode == "auto" {
-		u.log(fmt.Sprintf("  avertissement : %s suit l'étiquette flottante « %s » ; préférez une étiquette de version mineure", svc.Name, tag))
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "installation automatique avec l'étiquette « " + textutil.CleanText(tag, 40) + " », qui peut changer de version majeure. Préférez une étiquette comme « 1.2 »"})
+		u.log(fmt.Sprintf("  avertissement : %s suit le tag flottant « %s » ; préférez un tag de version mineure", svc.Name, tag))
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "installation automatique avec le tag « " + textutil.CleanText(tag, 40) + " », qui peut changer de version majeure. Préférez un tag comme « 1.2 »"})
 	}
 	remote, err := u.remoteDigest(ref)
 	if err != nil {

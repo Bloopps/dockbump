@@ -176,7 +176,7 @@ const initMid = "delai = \"3d\"\n\n# Une section [application] par application s
 func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
 	r := newInitRig(t)
 	only := stackSvc("dbonly", "db", "postgres")
-	only.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	only.Excluded = "base de données sans version précise : avec le tag « latest »"
 	broken := stackSvc("broken", "web", "nginx")
 	broken.Problem = "fichier compose illisible"
 	r.world = append(r.world, &stacks.Stack{Name: "dbonly", Services: []*stacks.Service{only}}, &stacks.Stack{Name: "broken", Services: []*stacks.Service{broken}})
@@ -555,7 +555,7 @@ func TestShortTexts(t *testing.T) {
 		t.Errorf("problème : %q", got)
 	}
 	for in, want := range map[string]string{
-		"base de données sans version précise : avec l'étiquette « construite »": "base sans version précise", "image épinglée : sa version est figée dans le fichier compose": "version figée",
+		"base de données sans version précise : avec le tag « construite »": "base sans version précise", "image épinglée : sa version est figée dans le fichier compose": "version figée",
 		"image construite sur ce serveur : aucune nouvelle version à rechercher": "image locale", "proxy du socket Docker : à mettre à jour à la main": "proxy d'accès à Docker",
 	} {
 		if got := shortReason(in); got != want {

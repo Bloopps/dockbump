@@ -295,14 +295,14 @@ func (c *Client) Tags(r Ref) ([]string, error) {
 		}
 		if resp.StatusCode != http.StatusOK {
 			drain(resp)
-			return nil, fmt.Errorf("registre %s : liste des étiquettes refusée (HTTP %d)", r.Host, resp.StatusCode)
+			return nil, fmt.Errorf("registre %s : liste des tags refusée (HTTP %d)", r.Host, resp.StatusCode)
 		}
 		var body struct {
 			Tags []string `json:"tags"`
 		}
 		next := nextLink(resp.Header.Get("Link"))
 		if err := readJSON(resp, &body); err != nil {
-			return nil, fmt.Errorf("registre %s : liste des étiquettes illisible", r.Host)
+			return nil, fmt.Errorf("registre %s : liste des tags illisible", r.Host)
 		}
 		for _, t := range body.Tags {
 			if tagRE.MatchString(t) && len(out) < MaxTags {
@@ -338,7 +338,7 @@ func nextLink(h string) string {
 // manifeste est lu et haché, comme le fait le registre).
 func (c *Client) Digest(r Ref, tag string) (string, error) {
 	if !tagRE.MatchString(tag) {
-		return "", fmt.Errorf("étiquette invalide")
+		return "", fmt.Errorf("tag invalide")
 	}
 	path := "/v2/" + r.Repo + "/manifests/" + tag
 	resp, err := c.do(http.MethodHead, r, path, manifestTypes)
@@ -376,6 +376,20 @@ func (c *Client) Digest(r Ref, tag string) (string, error) {
 	}
 	sum := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// TagDigest renvoie l'empreinte de l'image que désigne une référence complète (`traefik:v3`), sans la télécharger. "" sans
+// erreur : le registre ne connaît pas cette étiquette. Une erreur : panne ou refus, rien à conclure.
+func (c *Client) TagDigest(image string) (string, error) {
+	r, ok := ParseRef(image)
+	if !ok {
+		return "", fmt.Errorf("référence d'image invalide")
+	}
+	d, err := c.Digest(r, r.Tag)
+	if errors.Is(err, ErrNotFound) {
+		return "", nil
+	}
+	return d, err
 }
 
 // hubTag est une étiquette lue dans l'API Docker Hub.

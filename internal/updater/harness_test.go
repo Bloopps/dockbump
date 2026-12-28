@@ -1,6 +1,8 @@
 package updater
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,6 +95,8 @@ type env struct {
 	vers     map[string]string
 	verErr   error // panne du registre
 	verCalls []string
+	tagErr   error             // panne du registre pour les étiquettes
+	digCalls []string          // étiquettes demandées au registre
 	hubDesc  map[string]string // image (telle que dans le compose) -> description Docker Hub
 	hubErr   error             // panne de Docker Hub
 	absent   map[string]bool   // images que le registre ne connaît pas (Available faux)
@@ -131,8 +135,22 @@ func (f fakeFinder) Available(image string) (bool, error) {
 	return !f.b.absent[image], nil
 }
 
+// TagDigest : l'empreinte de l'image que le faux registre range sous cette référence ("" : étiquette inconnue).
+func (f fakeFinder) TagDigest(image string) (string, error) {
+	f.b.digCalls = append(f.b.digCalls, image)
+	if f.b.tagErr != nil {
+		return "", f.b.tagErr
+	}
+	raw, ok := f.b.world.Registry[image]
+	if !ok {
+		return "", nil
+	}
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
 func (b *env) finder() RegistryInfo {
-	if b.vers == nil && b.verErr == nil && b.hubDesc == nil && b.hubErr == nil && b.absent == nil {
+	if b.vers == nil && b.verErr == nil && b.hubDesc == nil && b.hubErr == nil && b.absent == nil && b.tagErr == nil {
 		return nil
 	}
 	return fakeFinder{b}

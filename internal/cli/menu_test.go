@@ -37,7 +37,7 @@ fenetre = "02:00-05:00"
 // menuWorld : « app » (web, worker et api liés, cron, base écartée), « edge » (Traefik), « other » (non suivie).
 func menuWorld() []*stacks.Stack {
 	db := stackSvc("app", "db", "postgres")
-	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	db.Excluded = "base de données sans version précise : avec le tag « latest »"
 	api, worker := stackSvc("app", "api", "ghcr.io/acme/back:1"), stackSvc("app", "worker", "ghcr.io/acme/back:1")
 	api.Group, worker.Group = "g", "g"
 	return []*stacks.Stack{

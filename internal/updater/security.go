@@ -579,7 +579,7 @@ func (u *Updater) noteAlert(s scanEntry, fresh []freshNote) {
 		keys[i] = n.key
 	}
 	if s.fixedTag != "" {
-		text += "Pour mettre à jour, changez l'étiquette « " + s.fixedTag + " » dans le fichier compose.\n"
+		text += "Pour mettre à jour, changez le tag « " + s.fixedTag + " » dans le fichier compose.\n"
 	}
 	u.alert(quiet(svc), keys, title, text, "warn", releaseLabel, "notes")
 }

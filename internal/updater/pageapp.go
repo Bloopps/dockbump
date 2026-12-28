@@ -89,7 +89,7 @@ func merge(units []*unit) []*unit {
 			out = append(out, n)
 			continue
 		}
-		data, _ := json.Marshal([]any{n.kind, n.ver, n.say, n.rows, n.acts, n.stamp})
+		data, _ := json.Marshal([]any{n.kind, n.ver, n.say, n.rows, n.acts, n.stamp, n.moveKey()})
 		if first := byKey[string(data)]; first != nil {
 			first.svcs = append(first.svcs, n.svcs...)
 			first.name += ", " + n.name
@@ -123,6 +123,9 @@ func (a *pageApp) main() *unit {
 func (c *composer) compose(a *pageApp) {
 	var loud, shown, quiet []*unit // qui parle sur la ligne ; qui a sa place dans la fiche ; qui n'a rien à dire
 	for _, n := range a.units {
+		if n.move != nil {
+			n.swap = c.swapOf(n)
+		}
 		if n.image != nil {
 			n.acts = append(c.installActs(n.svcs, n.image), n.acts...)
 		}
@@ -151,11 +154,33 @@ func (c *composer) compose(a *pageApp) {
 	}
 	out.Sig = a.sig(loud)
 	out.Sheet = c.sheet(a, main, shown, quiet)
+	if t := onlyTag(out); t != "" { // rien d'autre à dire : le tag se lit sur la ligne, sans fiche à ouvrir
+		out.Tag, out.Sheet = t, nil
+	}
+}
+
+// onlyTag : le tag d'une application à jour dont la fiche ne dirait rien de plus ("" : elle en dit plus).
+func onlyTag(a *page.App) string {
+	sh := a.Sheet
+	if a.Kind != page.KindOK || len(a.Say) > 0 || sh == nil || len(sh.Rows) != 1 || len(sh.Items)+len(sh.Rest)+len(sh.Acts) > 0 {
+		return ""
+	}
+	if r := sh.Rows[0]; r.Label == tagLabel && len(r.Parts) == 1 {
+		return r.Parts[0].T
+	}
+	return ""
+}
+
+func (n *unit) moveKey() string {
+	if n.move == nil {
+		return ""
+	}
+	return n.move.from + " " + n.move.to
 }
 
 // detailed : sans rien dire sur la ligne, l'unité a une fiche qui dit plus que son étiquette.
 func detailed(n *unit) bool {
-	return len(n.acts) > 0 || slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label != "Étiquette" && r.Label != "Mode" })
+	return len(n.acts) > 0 || slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label != tagLabel && r.Label != "Mode" })
 }
 
 func same(x, y [][]page.Part) bool {
@@ -273,6 +298,13 @@ func named(n *unit, stopped bool) [][]page.Part {
 		head[0].T = n.name + " : " + lowerFirst(head[0].T)
 	}
 	return append([][]page.Part{head}, list[1:]...)
+}
+
+func upperFirst(s string) string {
+	for _, r := range s {
+		return strings.ToUpper(string(r)) + s[len(string(r)):]
+	}
+	return s
 }
 
 func lowerFirst(s string) string {
@@ -430,7 +462,7 @@ func severalHow(svcs []*unit, stopped bool) []page.Part {
 		}
 	}
 	if oldest.inst.byHand != "" {
-		return frag(text("étiquettes à changer dans le compose"))
+		return frag(text("tags à changer"))
 	}
 	return frag(text("disponible depuis "), livePart(page.PartSince, oldest.seen))
 }
@@ -465,7 +497,7 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 		alone, quiet = quiet[0], nil
 	}
 	if alone != nil {
-		sh.Rows, sh.Acts = alone.rows, alone.acts
+		sh.Rows, sh.Acts, sh.Swap = alone.rows, alone.acts, alone.swap
 		if len(alone.svcs) > 1 {
 			if a.out.Kind == page.KindOK {
 				quiet = append(quiet, alone)
@@ -476,7 +508,7 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 	} else {
 		c.items(a, sh, shown, shared)
 		if shared != "" && len(a.svcs) > 1 {
-			sh.Rows = append(sh.Rows, page.Row{Label: "Étiquette", Parts: frag(tagPart(shared))})
+			sh.Rows = append(sh.Rows, page.Row{Label: tagLabel, Parts: frag(tagPart(shared))})
 		}
 	}
 	if len(a.svcs) == 1 && alone == nil {
@@ -503,7 +535,7 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 	if h := c.history(a, shown); len(h) > 0 {
 		sh.Rows = append(sh.Rows, page.Row{Label: "Historique", Hist: h})
 	}
-	if len(sh.Acts)+len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
+	if sh.Swap == nil && len(sh.Acts)+len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
 		return nil
 	}
 	return sh
@@ -529,18 +561,21 @@ func (c *composer) items(a *pageApp, sh *page.Sheet, shown []*unit, shared strin
 		sh.Acts = c.installActs(svcs, &all)
 	}
 	for _, n := range shown {
-		it := page.Item{Name: n.name, Kind: n.kind, Ver: n.ver, Acts: n.acts}
+		it := page.Item{Name: n.name, Kind: n.kind, Ver: n.ver, Acts: n.acts, Swap: n.swap}
 		if together && slices.Contains(waiting, n) {
 			it.Acts = n.acts[2:]
 		}
 		for _, r := range n.rows {
-			if r.Label == "Étiquette" && shared != "" && len(r.Parts) == 1 && len(a.svcs) > 1 {
+			if r.Label == tagLabel && shared != "" && len(r.Parts) == 1 && len(a.svcs) > 1 {
 				continue // dite une fois pour l'application
 			}
 			it.Rows = append(it.Rows, r)
 		}
-		if n.plug == nil && len(shown) > 1 { // plusieurs services : la ligne ne dit pas tout de chacun
+		if len(shown) > 1 { // la ligne de l'application ne dit pas tout de chacun
 			it.Say, it.Halt = n.say, n.halt
+			if len(it.Say) == 0 {
+				it.Say, it.Halt = n.line, n.idle
+			}
 			if len(it.Acts) == 0 {
 				it.Acts = nil
 			}

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// newDigestSec : Traefik en `v3.6` (étiquette flottante), image SANS étiquette de version ; un avis touche < 3.6.3.
+// newDigestSec : Traefik en `v3.6` (tag flottant), image SANS étiquette de version ; un avis touche < 3.6.3.
 func newDigestSec(t *testing.T) *env {
 	b := newBase(t)
 	b.traefik()

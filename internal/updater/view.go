@@ -144,7 +144,7 @@ func (u *Updater) viewServices(evals []*Eval) {
 		case "uptodate":
 			if tag := fixedTag(e); tag != "" { // l'image est la dernière de son étiquette, mais cette étiquette ne bougera plus
 				u.add(secNew, Fact{Mark: MarkWarn, Who: n, Text: strings.TrimLeft(textutil.CleanText(u.currentVersion(e, false), 40), "v") + " → " +
-					strings.TrimLeft(e.TagWatch.Stale.Tag, "v") + " · l'étiquette « " + tag + " » n'évoluera plus : à changer dans le fichier compose", More: []string{e.TagWatch.Stale.URL}})
+					strings.TrimLeft(e.TagWatch.Stale.Tag, "v") + " · le tag « " + tag + " » n'évoluera plus : à changer dans le fichier compose", More: []string{e.TagWatch.Stale.URL}})
 				break
 			}
 			u.view.UpToDate = append(u.view.UpToDate, Fact{Who: n, Text: strings.TrimLeft(textutil.CleanText(u.currentVersion(e, false), 40), "v")})
