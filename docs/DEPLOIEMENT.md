@@ -157,11 +157,11 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 | « Exec format error », « cannot execute binary file » | machine ARM (Raspberry Pi…) | à l'étape 1, télécharger `dockbump-arm64` à la place de `dockbump` (sans changer le reste) ; `update` choisit ensuite tout seul |
 | « Le fichier de réglages est modifiable par d'autres comptes que root » | propriétaire ou droits du fichier | les deux commandes affichées avec le message |
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
-| « pile suivie introuvable » | pile arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete PILE` |
+| « application introuvable » | pile arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete PILE` |
 | « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de la pile |
 | « image introuvable sur son registre » | image construite sur l'hôte, ou privée sans identifiants | identifiants (« Images privées ») ; sinon rien à surveiller |
 | « digest distant introuvable » | limite de Docker Hub atteinte, ou `buildx` absent | attendre, ou installer `buildx` ou `regctl` |
-| « … partagent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[pile]` |
+| « … utilisent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[pile]` |
 | `verifier_url` « INATTENDU » | code attendu à corriger, ou le serveur n'atteint pas son propre nom | adapter `codes_attendus` ou l'adresse |
 | « plugins = "auto" sans API de Traefik lisible » | entrée locale ou `api.insecure` absente, Traefik pas redémarré | voir « Plugins Traefik en `auto` » ; sinon `plugins = "notify"` |
 | plugin « non installé : fichier monté seul » | la configuration de Traefik est montée comme fichier | monter son dossier |

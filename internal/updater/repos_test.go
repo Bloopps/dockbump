@@ -54,7 +54,7 @@ func TestRepoDetection_ProbableRepoNeverFastTracks(t *testing.T) {
 	b.cycle(u, true)
 	b.in("traefik/traefik (probable", b.logtext())
 	b.in("Correctif de sécurité disponible", b.posted())
-	b.in("dépôt GitHub traefik/traefik seulement probable", b.posted())
+	b.in("dépôt GitHub traefik/traefik à confirmer", b.posted())
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0, "délai normal de 3 jours")

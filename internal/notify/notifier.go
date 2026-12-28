@@ -157,7 +157,7 @@ func (n *Notifier) Ready() bool { return n.URL() != "" }
 // Elle dit si le message est parti : faux seulement quand l'envoi a échoué (rien à renvoyer en simulation ou sans URL).
 func (n *Notifier) Send(title, text, level string) bool {
 	if n.DryRun {
-		n.Log("[simulation] notification : " + title)
+		n.Log("Simulation, message non envoyé : " + title)
 		return true
 	}
 	url := n.URL()
@@ -188,7 +188,7 @@ func (n *Notifier) Send(title, text, level string) bool {
 	}
 	if err := n.Post(url, body, headers); err != nil {
 		// jamais l'URL (ni le texte de l'erreur, qui peut la contenir) dans le journal
-		n.Log(fmt.Sprintf("notification non envoyée (%s)", ErrorKind(err)))
+		n.Log(fmt.Sprintf("Le message n'a pas pu être envoyé (%s).", ErrorKind(err)))
 		return false
 	}
 	return true

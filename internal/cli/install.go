@@ -74,7 +74,7 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 		a, errA := os.Stat(self)
 		b, errB := os.Stat(target)
 		if errA == nil && (errB != nil || (!os.SameFile(a, b) && !sameContent(self, target))) {
-			what := "installer le binaire dans " + filepath.Dir(target)
+			what := "installer le programme dans " + filepath.Dir(target)
 			if errB == nil {
 				what += " (remplace la version en place)"
 			}
@@ -90,7 +90,7 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 		reload = true
 		what := "installer l'unité systemd " + u.name
 		if u.name == pageUnit {
-			what += " (page de suivi, facultative ; jamais activée sans votre accord)"
+			what += " (page web facultative, activée seulement avec votre accord)"
 		}
 		steps = append(steps, installStep{what: what, kind: "unit", path: path, do: func() error {
 			if err := os.MkdirAll(env.UnitDir, 0o755); err != nil {
@@ -103,7 +103,7 @@ func installPlan(env *Env, p paths.Paths) (steps []installStep, reload bool) {
 	for _, c := range outdatedUnits(env, "") {
 		c := c
 		reload = true
-		steps = append(steps, installStep{what: "mettre à jour l'unité systemd " + c.name + " (ancienne version, sauvegardée)",
+		steps = append(steps, installStep{what: "mettre à jour l'unité systemd " + c.name + " (copie de l'ancienne conservée)",
 			kind: "unit", path: filepath.Join(env.UnitDir, c.name), replaces: true, do: func() error {
 				_, err := replaceUnit(env, c)
 				return err
@@ -169,9 +169,9 @@ func runInstall(run dockerx.Runner, steps []installStep, reload bool, log func(s
 	}
 	if reload {
 		if r := run.Run([]string{"systemctl", "daemon-reload"}, true, 60*time.Second); r.RC != 0 {
-			return fmt.Errorf("systemctl daemon-reload a échoué : %s", shortErr(r))
+			return fmt.Errorf("systemd n'a pas pu être rechargé : %s", shortErr(r))
 		}
-		log("✓ systemctl daemon-reload")
+		log("✓ systemd rechargé")
 	}
 	return nil
 }

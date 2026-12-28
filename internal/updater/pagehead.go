@@ -187,7 +187,7 @@ var offWhys = []struct{ prefix, why string }{
 	{"image construite", "Image construite sur ce serveur"},
 	{"image locale", "Image locale, absente des registres"},
 	{"image épinglée", "Version figée dans le compose"},
-	{"listé dans", "Ignoré dans les réglages"},
+	{"choisi dans", "Choisi dans les réglages"},
 	{"Watchtower", "Autre outil de mise à jour"},
 	{"proxy du socket", "Accès à Docker, à mettre à jour à la main"},
 }

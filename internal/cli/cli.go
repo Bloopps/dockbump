@@ -387,7 +387,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	case "validate":
 		return validate(env, g, runner, sub.flags["--online"], log)
 	case "list":
-		return listCmd(env, g, runner, sub.flags["--json"], sub.flags["--all"], log)
+		return listCmd(env, g, runner, sub.flags["--json"], sub.flags["--all"], sub.flags["--details"], log)
 	}
 	l, err := load(env, g, runner, false)
 	if err != nil {
@@ -396,7 +396,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	configOK(env, l.paths, cmd)
 	unlock, err := lock(l.paths.Lock)
 	if errors.Is(err, errBusy) && cmd == "check" { // demandé à la main, souvent juste après init : le résultat est attendu
-		log("un passage est déjà en cours, la vérification commence dès qu'il est fini (souvent moins d'une minute)")
+		log("Une vérification est déjà en cours. La vôtre commencera juste après, en général dans la minute.")
 		for i := 0; i < busyTries && errors.Is(err, errBusy); i++ {
 			env.Pause(time.Second)
 			unlock, err = lock(l.paths.Lock)
@@ -409,7 +409,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	}
 	if err != nil {
 		if errors.Is(err, errBusy) {
-			log("un autre passage est en cours : rien n'est fait, relancez la commande quand il sera fini")
+			log(busyText)
 			return 0, nil
 		}
 		return 0, err
@@ -418,18 +418,16 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	notifier := notify.New(l.cfg.Settings.NotifyURLFile, l.cfg.Settings.NotifyFormat, log, g.dryRun)
 	if cmd == "notify-test" {
 		if notifier.URL() == "" {
-			log("aucune URL de notification lisible : sudo dockbump set-webhook")
+			log(newPalette(env).failure("Les notifications ne sont pas configurées.\nPour les configurer :\n  sudo dockbump set-webhook"))
 			return 1, nil
 		}
-		notifier.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info")
-		log("message de test envoyé (ou signalé ci-dessus en cas d'échec)")
-		return 0, nil
+		return testResult(env, g, sendTest(notifier), log), nil
 	}
 	st, err := state.Load(l.cfg.Settings.StateFile)
 	if err != nil {
 		return 0, err
 	}
-	engineLog := log
+	engineLog := newPalette(env).styled(log)
 	if cmd == "check" || cmd == "run" {
 		engineLog = func(string) {} // le passage se lit dans sa vue (renderView), pas dans le journal détaillé du cœur
 	}
@@ -478,11 +476,11 @@ var errBusy = errors.New("verrou pris")
 // lock prend le verrou exclusif (non bloquant) : un seul passage à la fois. Le verrou est relâché à la fin du processus.
 func lock(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("verrou illisible : %w", err)
+		return nil, fmt.Errorf("Le dossier de dockbump n'est pas accessible.\n%w", err)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
 	if err != nil {
-		return nil, fmt.Errorf("verrou illisible : %w", err)
+		return nil, fmt.Errorf("Le dossier de dockbump n'est pas accessible.\n%w", err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
@@ -512,7 +510,7 @@ func setWebhook(env *Env, g globals, log func(string)) (int, error) {
 	p := toolPaths(env, g)
 	read := func() (string, error) {
 		if env.IsTerminal(env.Stdin) {
-			return env.ReadHidden("URL de notification (la saisie reste invisible) : ")
+			return env.ReadHidden("Adresse du webhook (saisie masquée) : ")
 		}
 		line, err := env.reader().ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -527,10 +525,20 @@ func setWebhook(env *Env, g globals, log func(string)) (int, error) {
 	if g.dryRun {
 		return 0, nil
 	}
-	if !sent {
-		log("le message de test n'est pas parti (voir ci-dessus) ; l'URL est enregistrée, « sudo dockbump notify-test » le retente")
-		return 1, nil
+	return testResult(env, g, sent, log), nil
+}
+
+// testResult dit si le message de test est parti ; la raison d'un échec est déjà affichée.
+func testResult(env *Env, g globals, sent bool, log func(string)) int {
+	pal := newPalette(env)
+	switch {
+	case g.dryRun:
+		log("Simulation : aucun message n'a été envoyé.")
+	case !sent:
+		log(pal.failure("Le message de test n'a pas pu être envoyé. L'adresse reste enregistrée.\nPour réessayer :\n  sudo dockbump notify-test"))
+		return 1
+	default:
+		log(pal.success("Message de test envoyé."))
 	}
-	log("message de test envoyé")
-	return 0, nil
+	return 0
 }

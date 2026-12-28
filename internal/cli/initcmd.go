@@ -110,17 +110,17 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		binary: env.InstallBin, getenv: env.Getenv, dial: env.Dial, trusted: env.CheckTrusted, oldUnits: oldUnits}
 	ck.pass, _ = schedule(env)
 	checks := ck.all(sub.flags["--skip-checks"])
+	pal := newPalette(env)
 	if sub.flags["--check"] { // le détail, ligne par ligne, pour le dépannage
-		log("Vérification de l'installation (lecture seule) :")
+		log("Contrôle de l'installation. Rien n'est modifié.")
 		blocked, warned := printChecks(checks, log)
 		if blocked+warned == 0 {
-			log("Aucun problème détecté")
+			log(pal.success("Aucun problème détecté."))
 			return 0, nil
 		}
-		log(fmt.Sprintf("%d point(s) bloquant(s), %d avertissement(s)", blocked, warned))
+		log(fmt.Sprintf("%d %s, %d %s.", blocked, plural(blocked, "problème bloquant", "problèmes bloquants"), warned, plural(warned, "avertissement", "avertissements")))
 		return 1, nil
 	}
-	pal := newPalette(env)
 	pal.flat = true
 	s := &setup{env: env, g: g, sub: sub, pal: pal, pr: newPrompter(env), run: run, p: p, ck: ck, log: log, yes: sub.flags["--yes"], passage: passage}
 	if !pal.tty { // au terminal, l'étiquette est dans le cadre

@@ -149,7 +149,7 @@ func TestFailures_FailedStartAlertsAndNeverRollsBack(t *testing.T) {
 	msg := b.allPosts()
 	b.eq(len(b.posts), 1)
 	b.in("Échecs de mise à jour", msg)
-	b.in("Aucun retour arrière automatique", msg)
+	b.in("dockbump ne revient jamais seul en arrière", msg)
 	b.in("id-traefik-old", msg, "l'image précédente est nommée pour un retour à la main")
 }
 
@@ -215,8 +215,8 @@ func TestFailures_SmokeTest(t *testing.T) {
 	b.eq(b.cycle(u, true), 1)
 	b.eq(b.containerImage("/stack/traefik", "traefik"), id(2), "verifier_url en échec : alerte, aucun retour arrière")
 	b.eq(len(b.world.Ups), 1)
-	b.in("verifier_url https://exemple.test/ : HTTP 0", b.logtext())
-	b.in("toujours ainsi après 180 s", b.logtext())
+	b.in("l'adresse à tester https://exemple.test/ répond HTTP 0 au lieu de 302 ou 401", b.logtext())
+	b.in("après 180 s d'attente", b.logtext())
 	five := 0
 	for _, s := range b.sleeps {
 		if s == 5*time.Second {
@@ -369,7 +369,7 @@ func TestModes_Skips(t *testing.T) {
 	b.eq(b.cycle(u, true), 0)
 	text := b.logtext()
 	b.in("épinglée", text)
-	b.in("sans digest", text)
+	b.in("absente des registres", text)
 	b.eq(len(b.world.Ups), 0)
 }
 
@@ -379,11 +379,11 @@ func TestModes_MissingContainerIsAnErrorReportedOnce(t *testing.T) {
 	b.world.Add("absent", "/s/a", "a", "app2:1", 1, fakeworld.Absent())
 	services := []M{svcN("absent", "/s/a", "a", nil)}
 	b.eq(b.cycle(b.make(services), false), 1, "check le signale")
-	b.in("absent: ERREUR — aucun conteneur, même arrêté", b.logtext())
+	b.in("absent: ERREUR — aucun conteneur n'existe pour ce service", b.logtext())
 	b.eq(b.cycle(b.make(services), true), 1)
 	b.eq(len(b.posts), 1)
-	b.in("aucun conteneur, même arrêté", b.allPosts())
-	b.in("« docker compose --project-directory /s/a up -d a »", b.allPosts())
+	b.in("aucun conteneur n'existe pour ce service", b.allPosts())
+	b.in("docker compose --project-directory /s/a up -d a", b.allPosts())
 	b.eq(b.cycle(b.make(services), true), 1)
 	b.eq(len(b.posts), 1, "une seule alerte tant que rien ne change")
 	u := b.make(services)
@@ -492,9 +492,9 @@ func TestGroups_FailureStopsThereAndLeavesEverythingAsIs(t *testing.T) {
 	}
 	b.eq(ups(b.world), []string{"migrate", "web", "admin"}, "aucun redémarrage en sens inverse")
 	msg := b.allPosts()
-	b.in("admin ne repart pas", msg)
+	b.in("admin ne démarre pas", msg)
 	b.in("migrate (id-migrate-old)", msg)
-	b.notIn("Pas touchés", msg, "tout le groupe avait été touché")
+	b.notIn("Non modifiés", msg, "tout le groupe avait été touché")
 }
 
 func TestGroups_StopsAtTheFirstFailureAndNamesTheUntouched(t *testing.T) {
@@ -504,8 +504,8 @@ func TestGroups_StopsAtTheFirstFailureAndNamesTheUntouched(t *testing.T) {
 	b.eq(b.cycle(u, true), 1)
 	b.eq(ups(b.world), []string{"migrate"}, "on s'arrête au premier échec")
 	msg := b.allPosts()
-	b.in("Aucun retour arrière automatique", msg)
-	b.in("Pas touchés : web, admin", msg)
+	b.in("dockbump ne revient jamais seul en arrière", msg)
+	b.in("Non modifiés : web, admin", msg)
 }
 
 func TestGroups_SharedRefKeepsTimerWhenOnlyOneMemberIsUpToDate(t *testing.T) {
@@ -558,7 +558,7 @@ func TestNow_NothingToDo(t *testing.T) {
 	b.traefik()
 	u := b.make([]M{svc(nil)})
 	b.eq(b.nowCmd(u, true, "traefik"), 0)
-	b.in("rien à mettre à jour", b.logtext())
+	b.in("Rien à installer", b.logtext())
 }
 
 func TestNow_StillRetriesAFailedDigest(t *testing.T) {
@@ -587,5 +587,5 @@ func TestDryRun_ChangesNothing(t *testing.T) {
 	b.eq(len(b.posts), 0)
 	_, err := os.Stat(b.statePath)
 	b.ok(os.IsNotExist(err), "la simulation n'écrit pas l'état")
-	b.in("[simulation]", b.logtext())
+	b.in("Simulation", b.logtext())
 }

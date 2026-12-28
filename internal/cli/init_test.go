@@ -80,7 +80,7 @@ func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 		want   []string
 		break_ func() func()
 	}{
-		{"docker", []string{"✗ Docker", "démarrer le démon"}, func() func() {
+		{"docker", []string{"✗ Docker", "systemctl start docker"}, func() func() {
 			return reply("docker version --format {{.Server.Version}}", dockerx.Result{RC: 1, Err: "Cannot connect"})
 		}},
 		{"compose", []string{"✗ Docker Compose", "docker-compose-plugin"}, func() func() { return reply("docker compose version --short", dockerx.Result{RC: 1}) }},
@@ -101,8 +101,8 @@ func TestInitCheckAllGreenAndEachFailure(t *testing.T) {
 			r.env.InstallBin = filepath.Join(r.dir, "nope")
 			return func() { r.env.InstallBin = old }
 		}},
-		{"webhook absent", []string{"⚠ Webhook", "set-webhook"}, rename(hook)},
-		{"webhook lisible", []string{"⚠ Webhook", "chmod 600"}, func() func() {
+		{"webhook absent", []string{"⚠ Adresse de notification", "set-webhook"}, rename(hook)},
+		{"webhook lisible", []string{"⚠ Adresse de notification", "chmod 600"}, func() func() {
 			os.Chmod(hook, 0o644)
 			return func() { os.Chmod(hook, 0o600) }
 		}},
@@ -158,7 +158,7 @@ func TestInitBlocksWhenTheConfigurationFolderCannotBeUsed(t *testing.T) {
 	if code := r.run("init", "--yes", "--skip-checks"); code != 1 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("✗ Dossier de configuration")
+	r.must("✗ Dossier des réglages")
 	r.must("install -d -m 755 -o root -g root")
 	if len(r.detected) != 0 {
 		t.Fatal("pas de détection")
@@ -476,7 +476,7 @@ func TestInitUpdatesAnOutdatedUnitAfterABackup(t *testing.T) {
 	if code := r.run("init", "--check"); code != 1 {
 		t.Fatalf("--check : code %d", code)
 	}
-	r.must("⚠ Unités systemd — dockbump.service d'une version plus ancienne")
+	r.must("⚠ Unités systemd : dockbump.service à mettre à jour")
 	r.must("sudo dockbump migrate")
 	r.fresh()
 	if code := r.run("init", "--yes"); code != 0 {
@@ -513,7 +513,7 @@ func TestInitSummaryAndTheLastScreen(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	r.must("   ✓ Docker 27.0.1 · Compose 2.29.0 · Internet\n")
-	r.mustNot("Webhook de notification") // pas un problème d'installation
+	r.mustNot("Adresse de notification") // pas un problème d'installation
 	r.must(" ✓ Installation terminée\n\n   Activer les notifications   sudo dockbump set-webhook\n   Activer la vérification     sudo systemctl enable --now dockbump.timer\n" +
 		"   Modifier les réglages       sudo dockbump edit\n")
 	r.must("Sans notifications ni page web")
@@ -555,8 +555,8 @@ func TestShortTexts(t *testing.T) {
 		t.Errorf("problème : %q", got)
 	}
 	for in, want := range map[string]string{
-		"base de données sans version précise : avec l'étiquette « construite »": "base sans version précise", "image épinglée par digest dans le compose : gérée à la main": "version figée",
-		"image construite localement (build dans le compose) : aucun registre": "image locale", "proxy du socket Docker : on n'y touche pas": "proxy d'accès à Docker",
+		"base de données sans version précise : avec l'étiquette « construite »": "base sans version précise", "image épinglée : sa version est figée dans le fichier compose": "version figée",
+		"image construite sur ce serveur : aucune nouvelle version à rechercher": "image locale", "proxy du socket Docker : à mettre à jour à la main": "proxy d'accès à Docker",
 	} {
 		if got := shortReason(in); got != want {
 			t.Errorf("%q : %q", in, got)

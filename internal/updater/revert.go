@@ -52,7 +52,7 @@ func (u *Updater) imageOnDisk(id string) bool {
 // ou une erreur quand une commande docker échoue. Ne modifie rien.
 func (u *Updater) revertCheck(svc *config.Service) (*revertItem, string, error) {
 	if u.held(svc) {
-		return nil, "en pause (unhold d'abord)", nil
+		return nil, "en pause. Pour la reprendre :\n  sudo dockbump unhold " + svc.Name, nil
 	}
 	if svc.Problem != "" {
 		return nil, "détection impossible : " + textutil.CleanText(svc.Problem, 120), nil
@@ -65,7 +65,7 @@ func (u *Updater) revertCheck(svc *config.Service) (*revertItem, string, error) 
 		}
 	}
 	if last < 0 {
-		return nil, "rien dans le journal", nil
+		return nil, "aucune mise à jour faite par dockbump", nil
 	}
 	en := entries[last]
 	for _, later := range entries[last+1:] {
@@ -87,7 +87,7 @@ func (u *Updater) revertCheck(svc *config.Service) (*revertItem, string, error) 
 		return nil, "", err
 	}
 	if en.Ref != "" && ref != en.Ref {
-		return nil, "l'image du compose a changé depuis le " + dayMonth(en.At), nil
+		return nil, "l'image indiquée dans le fichier compose a changé depuis le " + dayMonth(en.At), nil
 	}
 	cid, err := u.containerID(svc)
 	if err != nil {
@@ -122,11 +122,11 @@ func (u *Updater) revertCheck(svc *config.Service) (*revertItem, string, error) 
 		return nil, "l'image a changé depuis le " + dayMonth(en.At), nil
 	}
 	if !stillOld && en.FromID != "" && en.FromID == imageID {
-		return nil, "l'image précédente est déjà celle en cours", nil
+		return nil, "l'image précédente est déjà utilisée", nil
 	}
 	onDisk := u.imageOnDisk(en.FromID)
 	if !onDisk && !digestRE.MatchString(en.FromDigest) {
-		return nil, "l'image précédente n'est plus sur le disque et son empreinte est inconnue", nil
+		return nil, "l'image précédente n'est plus disponible", nil
 	}
 	item := &revertItem{svc: svc, entry: en, ref: ref, curID: imageID, curName: name, onDisk: onDisk,
 		left: shownOr(en.To, en.ToDigest), back: shownOr(en.From, en.FromDigest)}
@@ -172,7 +172,7 @@ func (u *Updater) revertUnit(names []string) ([]*config.Service, error) {
 	}
 	for _, s := range chosen {
 		if s.Unit() != unit {
-			return nil, errf("un seul service à la fois, ou les services d'un même groupe : %s et %s ne sont pas ensemble", chosen[0].Name, s.Name)
+			return nil, errf("%s et %s ne se mettent pas à jour ensemble. Rien n'a été modifié.\nIndiquez un seul des deux.", chosen[0].Name, s.Name)
 		}
 	}
 	if len(members) != len(chosen) {
@@ -180,7 +180,7 @@ func (u *Updater) revertUnit(names []string) ([]*config.Service, error) {
 		for i, m := range members {
 			list[i] = m.Name
 		}
-		return nil, errf("%s est mis à jour avec %s (même image) : sudo dockbump revert %s", chosen[0].Name, strings.Join(list[1:], ", "), strings.Join(list, " "))
+		return nil, errf("Les services %s utilisent la même image et reviennent en arrière ensemble.\nPour le faire :\n  sudo dockbump revert %s", strings.Join(list, ", "), strings.Join(list, " "))
 	}
 	return members, nil // dans l'ordre du fichier
 }
@@ -201,7 +201,7 @@ func (u *Updater) wholeStack(name string) ([]*config.Service, error) {
 	case len(in) == 0:
 		return nil, u.unknown(name)
 	case !one:
-		return nil, errf("%s a plusieurs services, dites lequel : %s", name, strings.Join(names, ", "))
+		return nil, errf("%s a plusieurs services. Indiquez lequel : %s", name, strings.Join(names, ", "))
 	}
 	return in, nil
 }
@@ -235,13 +235,13 @@ func (u *Updater) RevertCmd(names []string, ask func(question string) bool) (int
 	for _, it := range items {
 		u.log(fmt.Sprintf("%s : %s → %s", it.svc.Name, it.left, it.back))
 	}
-	u.log(fmt.Sprintf("si %s a migré ses données, %s peut ne pas les relire", items[0].left, items[0].back))
+	u.log(fmt.Sprintf("Attention : si %s a converti ses données, %s pourrait ne plus les lire.", items[0].left, items[0].back))
 	if u.run.DryRun() {
-		u.log("simulation : rien n'a été modifié")
+		u.log("Simulation : rien n'a été modifié.")
 		return 0, nil
 	}
 	if ask != nil && !ask("Revenir à "+items[0].back+" ?") {
-		u.log("rien n'a été fait")
+		u.log("Rien n'a été modifié.")
 		return 1, nil
 	}
 	ok := u.revertApply(items)
@@ -280,11 +280,11 @@ func (u *Updater) revertApply(items []*revertItem) bool {
 		// jamais une étiquette : seule l'empreinte gardée dans le journal désigne la version d'avant
 		source = repo + "@" + first.entry.FromDigest
 		if r := u.mutate(1800*time.Second, "docker", "pull", source); r.RC != 0 {
-			return u.revertFail(items, nil, fmt.Sprintf("tirage de %s impossible, rien n'a été modifié (%s)", repo, textutil.Truncate(textutil.Strip(r.Err), 150)), true)
+			return u.revertFail(items, nil, fmt.Sprintf("téléchargement impossible de l'image %s (%s). Rien n'a été modifié", repo, textutil.Truncate(textutil.Strip(r.Err), 150)), true)
 		}
 	}
 	if r := u.mutate(dockerxDefault, "docker", "tag", source, first.ref); r.RC != 0 {
-		return u.revertFail(items, nil, "étiquetage local de "+first.ref+" impossible, rien n'a été modifié", true)
+		return u.revertFail(items, nil, "préparation impossible de l'image "+first.ref+". Rien n'a été modifié", true)
 	}
 	// l'empreinte quittée n'est plus proposée : dès l'étiquette changée, le retour est voulu
 	u.markTried(first.ref, first.entry.ToDigest)
@@ -303,7 +303,7 @@ func (u *Updater) revertApply(items []*revertItem) bool {
 			return u.revertFail(items, touched, e.VerifyText, false)
 		}
 	}
-	u.log(fmt.Sprintf("%s : retour réussi", name))
+	u.log(fmt.Sprintf("✓ %s : retour à %s réussi", name, first.back))
 	for i, e := range evals {
 		it := items[i]
 		en := state.JournalEntry{At: u.now(), Name: it.svc.Name, Stack: it.svc.Stack, Type: state.JournalBack, Ref: textutil.CleanText(it.ref, 200),
@@ -344,9 +344,9 @@ func (u *Updater) revertFail(items []*revertItem, touched []*Eval, reason string
 	}
 	text := reason
 	if !intact {
-		text += "\nAucun retour arrière automatique : intervention manuelle."
+		text += "\ndockbump ne tente rien de plus : c'est à vous d'intervenir."
 	}
-	u.log(fmt.Sprintf("%s : retour impossible (%s)", strings.Join(names, ", "), reason))
+	u.log(fmt.Sprintf("✗ %s : retour impossible.\n%s", strings.Join(names, ", "), textutil.UpperFirst(reason)))
 	u.report.Add("echec", "Retour impossible : "+strings.Join(names, ", "), text, "error")
 	u.doing = nil
 	return false

@@ -110,7 +110,7 @@ func TestPluginCheck_AllChecksPassAndNothingIsInstalled(t *testing.T) {
 	}
 	w.eq(len(w.world.Cmds("docker", "exec")), 2, "API lue : routeurs et middlewares")
 	w.eq(len(w.world.Ups)+len(w.world.Restarts), 0, "rien n'est installé hors de la fenêtre horaire")
-	w.in("installation remise (hors de la fenêtre horaire)", w.logtext())
+	w.in("installation reportée (hors de la fenêtre horaire)", w.logtext())
 	w.notIn("Plugin Traefik bloqué", w.posted())
 	w.notIn("SECRET", w.logtext()+w.posted(), "la configuration des middlewares (secrets) n'est jamais reprise")
 	// la période des issues commence à la publication de la première version sautée (v1.8.2)

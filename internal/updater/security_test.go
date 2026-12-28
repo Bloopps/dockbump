@@ -316,7 +316,7 @@ func TestSecurity_CheckNeverPullsOrNotifies(t *testing.T) {
 	b.cycle(u, false)
 	b.eq(len(b.cmds("docker", "pull")), 0)
 	b.eq(len(b.posts), 0)
-	b.in("prochain passage", b.logtext())
+	b.in("prochaine vérification", b.logtext())
 	b.eq(len(u.state.Alerts), 0)
 }
 
@@ -328,7 +328,7 @@ func TestSecurity_DryRunNeitherPullsNorPersists(t *testing.T) {
 	b.eq(len(b.world.Ups), 0)
 	_, err := os.Stat(b.statePath)
 	b.ok(os.IsNotExist(err))
-	b.in("simulation", b.logtext())
+	b.in("Simulation", b.logtext())
 	b.notIn("pas lisible", b.posted(), "pas de fausse alerte en simulation")
 }
 
@@ -501,7 +501,7 @@ func TestSecurity_NotifyModeServiceGetsAnAlertNotAnAcceleration(t *testing.T) {
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
-	b.in("mode non automatique", b.posted())
+	b.in("mode Prévenir", b.posted())
 	b.in("dockbump now traefik --yes", b.posted())
 	b.notIn("Mise à jour accélérée", b.posted())
 }

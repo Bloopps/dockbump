@@ -63,7 +63,7 @@ func TestView_AFixedTagWithANewerReleaseIsNotUpToDate(t *testing.T) {
 	b.eq(len(v.UpToDate), 0)
 	b.eq(len(v.New), 1)
 	b.in("1.32.0 → 1.33.0", v.New[0].Text)
-	b.in("« 1.32.0-alpine » ne bouge pas", v.New[0].Text)
+	b.in("« 1.32.0-alpine » n'évoluera plus", v.New[0].Text)
 	b2, u2 := twSetup(t, "1.32.0-alpine", "1.32.0", "1.32.0")
 	b2.cycle(u2, false)
 	b2.eq(len(u2.View().UpToDate), 1, "la dernière release : à jour")
@@ -98,5 +98,5 @@ func TestRevert_AStackNameIsEnoughWhenItLeavesNoDoubt(t *testing.T) {
 	for _, s := range u2.cfg.Services {
 		s.Stack = "deux"
 	}
-	b2.refused(u2, "deux a plusieurs services, dites lequel : p, q", "deux")
+	b2.refused(u2, "deux a plusieurs services. Indiquez lequel : p, q", "deux")
 }

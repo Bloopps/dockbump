@@ -109,7 +109,7 @@ func TestDatabaseWithAChangedComposeIsLeftAlone(t *testing.T) {
 			compose: map[string]string{"/srv/app": composeJSON("app", map[string][3]string{"db": {"postgres:18", "", ""}, "web": {"x/web:2", "", ""}})},
 		}
 		st := detect(t, f, nil)[0]
-		if db := find(t, st, "db"); (db.Excluded == "") != followed || (!followed && !strings.Contains(db.Excluded, "le compose a changé")) {
+		if db := find(t, st, "db"); (db.Excluded == "") != followed || (!followed && !strings.Contains(db.Excluded, "le fichier compose a changé")) {
 			t.Errorf("conteneur en %s : %q", created, db.Excluded)
 		}
 		if web := find(t, st, "web"); web.Excluded != "" {

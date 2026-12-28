@@ -187,10 +187,10 @@ func failedCheck(tag string, at int64) *PluginCheck {
 func (u *Updater) issuesCheck(repo string, since int64, target textutil.Release) *PluginCheck {
 	issues, ok, more := u.pluginIssues(repo, u.issuesPeriod(repo, since))
 	if !ok {
-		return &PluginCheck{State: CheckBlocked, Why: "issues GitHub illisibles : nouvel essai au prochain passage", key: whyNoIssues}
+		return &PluginCheck{State: CheckBlocked, Why: "issues GitHub illisibles : nouvel essai à la prochaine vérification", key: whyNoIssues}
 	}
 	if more {
-		return &PluginCheck{State: CheckBlocked, Why: fmt.Sprintf("plus de %d issues depuis la première version sautée : impossible de conclure", maxIssuesPage),
+		return &PluginCheck{State: CheckBlocked, Why: fmt.Sprintf("plus de %d issues à examiner depuis la version installée", maxIssuesPage),
 			key: whyManyIssue, alert: true}
 	}
 	found := u.blockingIssues(repo, issues, since, target.Pub, textutil.CleanText(target.Tag, 40))

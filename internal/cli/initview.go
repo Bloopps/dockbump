@@ -174,15 +174,9 @@ func modeVerb(m string) string {
 	return v
 }
 
-// modeColor : prévenir en bleu, installer en jaune, ignorer estompé.
+// modeColor : le mode en un mot, dans sa couleur.
 func (p palette) modeColor(m string) string {
-	switch m {
-	case "notify":
-		return p.accent(modeVerb(m))
-	case "auto":
-		return p.warn(modeVerb(m))
-	}
-	return p.dim(modeVerb(m))
+	return p.paint(m, modeVerb(m))
 }
 
 func (p palette) delay(s string) string { return p.accent(s) }
@@ -229,7 +223,7 @@ func (p palette) mark(k check) string {
 
 // problemLines : un contrôle en échec, et la commande qui le corrige.
 func problemLines(p palette, k check, log func(string)) {
-	p.para(p.mark(k)+" ", k.label+" — "+k.detail, nil, log)
+	p.para(p.mark(k)+" ", k.label+" : "+k.detail, nil, log)
 	if k.fix != "" {
 		log(p.bar("    " + p.dim("→ ") + p.strong(k.fix)))
 	}
@@ -305,7 +299,7 @@ func shortReason(excluded string) string {
 		return strings.Replace(firstClause(excluded), "base de données", "base", 1)
 	case strings.Contains(r, "épinglée"):
 		return "version figée"
-	case strings.Contains(r, "construite") || strings.Contains(r, "jamais tirée"):
+	case strings.HasPrefix(r, "image construite") || strings.HasPrefix(r, "image locale"):
 		return "image locale"
 	case strings.Contains(r, "watchtower"):
 		return "outil de mise à jour"
@@ -326,7 +320,7 @@ func shortProblem(pb string) string {
 }
 
 func plural(n int, one, many string) string {
-	if n == 1 {
+	if n < 2 {
 		return one
 	}
 	return many

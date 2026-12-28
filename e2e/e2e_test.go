@@ -253,17 +253,17 @@ func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
 func TestFullLife(t *testing.T) {
 	r := newRig(t)
-	mustContain(t, r.ok("validate"), "OK")
+	mustContain(t, r.ok("validate"), "Réglages valides")
 
 	out := r.ok("--dry-run", "run") // simulation : rien ne bouge
-	mustContain(t, out, "[simulation]")
-	r.wantImage("id-old", "simulation")
+	mustContain(t, out, "Simulation")
+	r.wantImage("id-old", "Simulation")
 	if exists(r.state) {
 		t.Fatal("la simulation a écrit l'état")
 	}
 
 	r.writeCfg("1d", "")
-	mustContain(t, r.ok("check"), "nouvelle version : "+name, "(délai 1 j)", "(observation : rien n'est installé)") // observe seulement
+	mustContain(t, r.ok("check"), "nouvelle version : "+name, "(délai 1 j)", "(rien n'est installé)") // observe seulement
 	r.wantImage("id-old", "check")
 	if _, ok := readState(t, r.state)["images"].(map[string]any)["traefik:v3.6"]; !ok {
 		t.Fatal("check n'a pas mémorisé l'image")
@@ -335,7 +335,7 @@ func TestStoppedContainerIsLeftAlone(t *testing.T) {
 	for _, args := range [][]string{{"run"}, {"check"}, {"now", name, "--yes"}} {
 		r.ok(args...)
 	}
-	mustContain(t, r.ok("run"), "conteneur arrêté (exited), non touché")
+	mustContain(t, r.ok("run"), "conteneur arrêté (exited), non vérifié")
 	r.wantImage("id-old", "conteneur arrêté")
 	w = r.world()
 	if s := w.Containers[r.dir+"|traefik"].Status; s != "exited" {
@@ -409,8 +409,8 @@ func TestContainerRenamedByUpIsAFailureNotASuccess(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("code = %d\n%s", code, out)
 	}
-	mustContain(t, out, "s'appelle maintenant traefik-traefik-1 (avant : traefik)", "aucun retour arrière")
-	mustNotContain(t, out, "mise à jour réussie")
+	mustContain(t, out, "s'appelle maintenant traefik-traefik-1 au lieu de traefik", "ne démarre pas avec la nouvelle image")
+	mustNotContain(t, out, "✓ Mise à jour réussie")
 	if got := r.world().Removed; len(got) != 0 {
 		t.Fatalf("l'image précédente doit rester : supprimées = %v", got)
 	}
@@ -423,7 +423,7 @@ func TestFailureAlertsWithoutRollbackAndExitsWith1(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("code = %d\n%s", code, out)
 	}
-	mustContain(t, out, "aucun retour arrière automatique")
+	mustContain(t, out, "ne démarre pas avec la nouvelle image")
 	ups := r.logWhere(func(c []string) bool { return c[0] == "compose" && slices.Contains(c, "up") })
 	if len(ups) != 1 {
 		t.Fatalf("un seul `up` : pas de second pour revenir en arrière, obtenu %d", len(ups))
@@ -432,7 +432,7 @@ func TestFailureAlertsWithoutRollbackAndExitsWith1(t *testing.T) {
 		t.Fatalf("l'étiquette est revenue en arrière : %s", got)
 	}
 	code, out = r.du("run") // pas de nouvelle tentative sur le même digest
-	mustContain(t, out, "déjà tentée")
+	mustContain(t, out, "installation déjà échouée")
 	if code != 0 {
 		t.Fatalf("code = %d", code)
 	}
@@ -443,7 +443,7 @@ func TestHoldThenList(t *testing.T) {
 	r.ok("hold", "traefik")
 	mustContain(t, r.ok("run"), "en pause")
 	r.wantImage("id-old", "pause")
-	mustContain(t, r.ok("list"), "traefik : Installer automatiquement", "EN PAUSE")
+	mustContain(t, r.ok("list"), "traefik : Installer automatiquement · en pause")
 	r.ok("unhold", "traefik")
 	r.ok("run")
 	r.wantImage(idOf(2), "après unhold")
@@ -542,7 +542,7 @@ func TestAdvisoryConfirmedFixIsAppliedDespiteTheLongCooldown(t *testing.T) {
 	srv := advisoryServer(t)
 	r.writeWorld(2, nil, "3.6.2", "3.6.3")
 	r.cfgAdvisories(srv.URL)
-	mustContain(t, r.ok("run"), "corrigé dans 3.6.3 (en cours : 3.6.2) : délai ramené", "fait : "+name, "correctif de sécurité appliqué")
+	mustContain(t, r.ok("run"), "corrigé dans 3.6.3 (version installée : 3.6.2). Délai réduit", "fait : "+name, "correctif de sécurité appliqué")
 	r.wantImage(idOf(2), "appliqué alors que le délai normal est de 3 jours")
 	if got := srv.Gets(); !slices.Equal(got, []string{"/repos/acme/proxy/security-advisories?per_page=50"}) {
 		t.Fatalf("requêtes = %v", got)
@@ -554,7 +554,7 @@ func TestAdvisoryCandidateStillVulnerableWaitsTheNormalDelay(t *testing.T) {
 	srv := advisoryServer(t)
 	r.writeWorld(2, nil, "3.6.2", "3.6.2")
 	r.cfgAdvisories(srv.URL)
-	mustContain(t, r.ok("run"), "la nouvelle image (3.6.2) n'est pas corrigée : délai normal")
+	mustContain(t, r.ok("run"), "La nouvelle version (3.6.2) ne la corrige pas : le délai normal s'applique")
 	r.wantImage("id-old", "candidate encore touchée")
 }
 
@@ -567,7 +567,7 @@ func TestAdvisoryCheckDoesNotPullEvenWithAnAdvisory(t *testing.T) {
 	if got := r.pulls(); len(got) != 0 {
 		t.Fatalf("pulls = %v", got)
 	}
-	mustContain(t, out, "la nouvelle image sera évaluée par run")
+	mustContain(t, out, "La nouvelle image sera analysée à la prochaine vérification automatique")
 }
 
 func TestAdvisoryUnreachableAPIIsNotFatal(t *testing.T) {
@@ -656,7 +656,7 @@ func TestReleaseCheckReportsButSendsNothing(t *testing.T) {
 	srv := serve(t, "/releases", []any{rel("v3.6.3", "Fixes CVE-2026-12345", false)}, 200)
 	r.writeWorld(2, nil, "3.6.2", "")
 	r.cfgReleases(srv.URL, "3d", "")
-	mustContain(t, r.ok("check"), "à lire : "+name+" 3.6.3 corrige des failles (en cours : 3.6.2)", "CVE-2026-12345")
+	mustContain(t, r.ok("check"), "à lire : "+name+" 3.6.3 corrige des failles de sécurité (version installée : 3.6.2)", "CVE-2026-12345")
 	if n := len(srv.Posts()); n != 0 {
 		t.Fatalf("%d messages", n)
 	}
@@ -783,7 +783,7 @@ func TestANewServiceInAFollowedStackIsFollowedAndAnnouncedOnce(t *testing.T) {
 		t.Fatalf("première observation : %d message(s)", n)
 	}
 	r.addService("whoami")
-	mustContain(t, r.ok("list"), "whoami : Installer automatiquement")
+	mustContain(t, r.ok("list", "--details"), "whoami : Installer automatiquement")
 	r.ok("check") // observation : rien n'est envoyé, et l'annonce n'est pas perdue pour autant
 	if n := len(srv.Posts()); n != 0 {
 		t.Fatalf("check n'envoie rien : %d message(s)", n)
@@ -800,7 +800,7 @@ func TestANewServiceInAFollowedStackIsFollowedAndAnnouncedOnce(t *testing.T) {
 	}
 	// ignoré : plus suivi, et dit comme tel
 	r.writeCfg("0", `ignorer = ["whoami"]`)
-	mustContain(t, r.ok("list"), "whoami : non suivi — listé dans « ignorer »")
+	mustContain(t, r.ok("list", "--details"), "whoami : non suivi : choisi dans les réglages")
 }
 
 func TestAStackThatDisappearedIsReportedNotSilentlyDropped(t *testing.T) {
@@ -813,7 +813,7 @@ func TestAStackThatDisappearedIsReportedNotSilentlyDropped(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("code = %d\n%s", code, out)
 	}
-	mustContain(t, out, "pile suivie introuvable", "dernier emplacement connu : "+r.dir, "docker compose -p traefik --project-directory "+r.dir+" up -d")
+	mustContain(t, out, "application introuvable", "dernier dossier connu : "+r.dir, "docker compose -p traefik --project-directory "+r.dir+" up -d")
 	if st := readState(t, r.state); st["stacks"].(map[string]any)["traefik"] == nil {
 		t.Fatal("la pile reste connue dans l'état")
 	}
@@ -826,7 +826,7 @@ func TestAddFollowsAnotherDetectedStack(t *testing.T) {
 	w.Compose[other] = map[string]string{"web": "traefik/whoami:1"}
 	w.Containers[other+"|web"] = &container{ID: "cid-w", ImageID: "id-old", Status: "running"}
 	r.saveWorld(w)
-	mustContain(t, r.ok("list", "--all"), "piles non suivies : whoami (1 service(s))")
+	mustContain(t, r.ok("list", "--all"), "Applications non suivies : 1\n  whoami : 1 service")
 	code, out := r.du("add", "nulle", "--yes")
 	if code != 1 {
 		t.Fatalf("code = %d", code)
@@ -837,7 +837,7 @@ func TestAddFollowsAnotherDetectedStack(t *testing.T) {
 	if !strings.HasSuffix(string(b), "\n[whoami]\n") {
 		t.Fatalf("fichier :\n%s", b)
 	}
-	mustContain(t, r.ok("list"), "whoami — "+other, "web : Prévenir")
+	mustContain(t, r.ok("list", "--details"), "whoami\n  dossier "+other, "web : Prévenir")
 }
 
 // ── Instantané de la page ──

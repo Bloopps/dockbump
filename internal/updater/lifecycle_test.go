@@ -28,7 +28,7 @@ func TestCleanup_PreviousImageIsRemovedAfterASuccessfulUpdate(t *testing.T) {
 	u := b.goCleanup(nil, nil)
 	b.eq(b.cycle(u, true), 0)
 	b.eq(b.world.Removed, []string{"id-traefik-old"})
-	b.in("nettoyage : image précédente de traefik:v3.6 supprimée", b.logtext())
+	b.in("image précédente de traefik:v3.6 supprimée", b.logtext())
 	var kinds []string
 	for _, c := range b.world.Calls {
 		switch {
@@ -169,7 +169,7 @@ func TestStopped_AStoppedServiceIsNotTouchedAtAll(t *testing.T) {
 			b.stop(status)
 			u := b.mkStopped(nil)
 			b.eq(b.cycle(u, true), 0)
-			b.in("conteneur arrêté ("+status+"), non touché", b.logtext())
+			b.in("conteneur arrêté ("+status+"), non vérifié", b.logtext())
 			b.eq(len(b.world.Ups), 0)
 			for _, sub := range [][]string{{"docker", "pull"}, {"docker", "tag"}, {"docker", "image", "rm"},
 				{"docker", "buildx", "imagetools"}, {"regctl"}} {
@@ -199,7 +199,7 @@ func TestStopped_NowDoesNotStartOrUpdateAStoppedService(t *testing.T) {
 	b.stop("exited")
 	u := b.mkStopped(M{"mode": "notify"})
 	b.eq(b.nowCmd(u, true, "traefik"), 0)
-	b.in("rien à mettre à jour", b.logtext())
+	b.in("Rien à installer", b.logtext())
 	b.eq(len(b.world.Ups), 0)
 	b.eq(b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Status, "exited")
 }
@@ -463,7 +463,7 @@ func TestApply_ContainerRenamedByUpIsAFailure(t *testing.T) {
 	b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Name = "/traefik"
 	b.world.RenameOnUp["traefik"] = "traefik-traefik-1"
 	b.eq(b.cycle(u, true), 1)
-	b.in("s'appelle maintenant traefik-traefik-1 (avant : traefik)", b.logtext())
+	b.in("s'appelle maintenant traefik-traefik-1 au lieu de traefik", b.logtext())
 	b.notIn("mise à jour réussie", b.logtext())
 	b.eq(len(b.world.Removed), 0, "l'image précédente reste")
 	b.ok(u.state.Images["traefik:v3.6"].Failed, "image marquée en échec")

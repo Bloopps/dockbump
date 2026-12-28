@@ -17,18 +17,29 @@ var (
 	discordLikeRE    = regexp.MustCompile(`(?i)^[a-z]*:?/*[^/\s]*discord`)
 )
 
+// FormatName : le format d'un webhook, tel qu'on le montre.
+func FormatName(format string) string {
+	switch format {
+	case FormatDiscord:
+		return "Discord"
+	case FormatNtfy:
+		return "ntfy"
+	}
+	return "webhook"
+}
+
 // CheckWebhookURL valide l'URL saisie. Les messages d'erreur ne répètent jamais l'URL (c'est un secret).
 func CheckWebhookURL(url, format string) (string, error) {
 	url = strings.TrimSpace(url)
 	if url == "" || utf8.RuneCountInString(url) > 600 {
-		return "", &config.Error{Msg: "URL de notification vide ou trop longue"}
+		return "", &config.Error{Msg: "Adresse vide ou trop longue."}
 	}
 	if format == FormatDiscord {
 		if !discordWebhookRE.MatchString(url) {
-			return "", &config.Error{Msg: "ce n'est pas une URL de webhook Discord (attendu : https://discord.com/api/webhooks/<id>/<jeton>)"}
+			return "", &config.Error{Msg: "Adresse de webhook Discord non valide.\nElle a cette forme : https://discord.com/api/webhooks/<id>/<jeton>"}
 		}
 	} else if !genericURLRE.MatchString(url) {
-		return "", &config.Error{Msg: "URL de notification invalide (attendu : http(s)://hôte/chemin)"}
+		return "", &config.Error{Msg: "Adresse non valide.\nElle commence par https:// ou http://, par exemple https://ntfy.exemple.fr/dockbump"}
 	}
 	return url, nil
 }
@@ -85,11 +96,11 @@ func DetectFormat(url string, probe func(string) int) string {
 func ReadWebhook(read func() (string, error), probe func(string) int) (url, format string, err error) {
 	raw, err := read()
 	if err != nil {
-		return "", "", &config.Error{Msg: "URL de notification vide ou trop longue"}
+		return "", "", &config.Error{Msg: "Adresse vide ou trop longue."}
 	}
 	format = DetectFormat(raw, probe)
 	if format != FormatDiscord && discordLikeRE.MatchString(strings.TrimSpace(raw)) {
-		return "", "", &config.Error{Msg: "cette adresse ressemble à un webhook Discord mais n'en a pas la forme (attendu : https://discord.com/api/webhooks/<id>/<jeton>)"}
+		return "", "", &config.Error{Msg: "Adresse de webhook Discord incomplète.\nElle a cette forme : https://discord.com/api/webhooks/<id>/<jeton>"}
 	}
 	url, err = CheckWebhookURL(raw, format)
 	return url, format, err
@@ -112,12 +123,12 @@ func SetWebhook(path, fmtPath string, dryRun bool, read func() (string, error), 
 		return "", err
 	}
 	if dryRun {
-		log(fmt.Sprintf("[simulation] URL valide (format %s) ; elle serait enregistrée dans %s (droits 600)", format, path))
+		log(fmt.Sprintf("Simulation : l'adresse est valide (%s). Elle n'a pas été enregistrée.", FormatName(format)))
 		return format, nil
 	}
 	if err := SaveWebhook(path, fmtPath, url, format); err != nil {
 		return "", err
 	}
-	log(fmt.Sprintf("URL enregistrée dans %s (droits 600, jamais affichée), format détecté : %s", path, format))
+	log(fmt.Sprintf("Adresse enregistrée (%s).", FormatName(format)))
 	return format, nil
 }

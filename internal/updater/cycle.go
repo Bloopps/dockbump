@@ -125,7 +125,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 	}
 	start := u.now()
 	u.startOfPass = start
-	u.view = &View{Apply: apply, Services: len(services)}
+	u.view = &View{Apply: apply && !u.run.DryRun(), Services: len(services)}
 	if len(names) > 0 {
 		list := make([]string, len(services))
 		for i, s := range services {
@@ -203,7 +203,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 				}
 				u.log(fmt.Sprintf("  verifier_url %s: HTTP %d %s", e.Svc.Name, code, verdict))
 				if verdict != "OK" {
-					u.add(secCheck, Fact{Mark: MarkWarn, Who: e.Svc.Name, Text: fmt.Sprintf("verifier_url répond HTTP %d, attendu %s", code, pyIntList(e.Svc.SmokeExpect))})
+					u.add(secCheck, Fact{Mark: MarkWarn, Who: e.Svc.Name, Text: fmt.Sprintf("l'adresse à tester répond HTTP %d au lieu de %s", code, codesText(e.Svc.SmokeExpect))})
 				}
 			}
 		}
@@ -226,7 +226,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 			}
 			inWin := textutil.InWindow(todo[0].Svc.Window, minutes)
 			if !inWin && !urgent {
-				u.log(g.name + ": prêt mais hors de la fenêtre horaire, repris au prochain passage")
+				u.log(g.name + ": prêt mais hors de la fenêtre horaire, repris à la prochaine vérification")
 				for _, e := range todo {
 					e.OutOfWindow = true
 				}
@@ -306,7 +306,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 	if notifyReport {
 		if !u.run.DryRun() && u.notifier.URL() == "" {
 			u.log("rapport non envoyé : aucune URL de notification lisible (sudo dockbump set-webhook)")
-			u.add(secCheck, Fact{Mark: MarkErr, Who: "notifications", Text: "rapport non envoyé : aucune URL de notification lisible", More: []string{"sudo dockbump set-webhook"}})
+			u.add(secCheck, Fact{Mark: MarkErr, Who: "notifications", Text: "message non envoyé : aucune adresse n'est enregistrée", More: []string{"sudo dockbump set-webhook"}})
 			failures++
 		}
 		for _, e := range evals {
@@ -327,6 +327,26 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 		return 0, err
 	}
 	return code, nil
+}
+
+// codesText : « 200 ou 302 ».
+func codesText(l []int) string {
+	parts := make([]string, len(l))
+	for i, n := range l {
+		parts[i] = itoa(n)
+	}
+	return strings.Join(parts, " ou ")
+}
+
+// modeLabel : le nom d'un mode, le même que dans les réglages.
+func modeLabel(mode string) string {
+	switch mode {
+	case "auto":
+		return "Installer automatiquement"
+	case "manual":
+		return "Ignorer"
+	}
+	return "Prévenir"
 }
 
 // pyIntList écrit une liste d'entiers comme repr() d'une liste Python : [302, 401].
@@ -351,28 +371,33 @@ func (u *Updater) NowCmd(names []string, yes bool) (int, error) {
 		}
 	}
 	if len(held) > 0 {
-		return 0, errf("en pause : %s (utilisez d'abord `unhold`)", strings.Join(held, ", "))
+		return 0, errf("%s est en pause. Rien n'a été installé.\nPour la reprendre :\n  sudo dockbump unhold %s", strings.Join(held, ", "), strings.Join(names, " "))
 	}
 	evals := make([]*Eval, len(selected))
 	for i, s := range selected {
 		evals[i] = u.evaluate(s)
 	}
 	u.trackOutside(evals)
-	for _, e := range evals {
-		u.log(u.describe(e))
-	}
 	var todoAll []*Eval
 	for _, e := range evals {
-		if e.Status == "pending" {
+		switch e.Status {
+		case "pending":
 			todoAll = append(todoAll, e)
+			u.log(e.Svc.Name + " : " + u.moveText(e))
+		case "uptodate":
+			u.log(e.Svc.Name + " : à jour")
+		case "error":
+			u.log("✗ " + e.Svc.Name + " : " + e.Detail)
+		default:
+			u.log(e.Svc.Name + " : " + e.Detail)
 		}
 	}
 	if len(todoAll) == 0 {
-		u.log("rien à mettre à jour")
+		u.log("Rien à installer.")
 		return 0, u.saveState()
 	}
 	if !yes {
-		u.log("simulation : ajoutez --yes pour appliquer (le délai est ignoré pour ces services)")
+		u.log("Rien n'a été installé. Pour installer maintenant, sans attendre le délai :\n  sudo dockbump now " + strings.Join(names, " ") + " --yes")
 		return 0, nil
 	}
 	failures := 0
@@ -408,23 +433,37 @@ func (u *Updater) Hold(names []string, on bool) (int, error) {
 			return 0, u.unknown(n)
 		}
 	}
+	var said []string
 	for _, n := range names {
 		i := indexOf(u.state.Holds, n)
-		if on && i < 0 {
+		switch {
+		case on && i < 0:
 			u.state.Holds = append(u.state.Holds, n)
-		}
-		if !on && i >= 0 {
+			said = append(said, "✓ "+n+" est en pause : dockbump ne vérifie et n'installe plus ses nouvelles versions.\nPour la reprendre :\n  sudo dockbump unhold "+n)
+		case on:
+			said = append(said, n+" est déjà en pause.")
+		case i >= 0:
 			u.state.Holds = append(u.state.Holds[:i:i], u.state.Holds[i+1:]...)
+			said = append(said, "✓ "+n+" n'est plus en pause.")
+		default:
+			said = append(said, n+" n'est pas en pause.")
 		}
 	}
 	if err := u.saveState(); err != nil {
 		return 0, err
 	}
-	list := strings.Join(u.state.Holds, ", ")
-	if list == "" {
-		list = "(rien)"
+	for _, s := range said {
+		u.log(s)
 	}
-	u.log("en pause : " + list)
+	var others []string
+	for _, h := range u.state.Holds {
+		if !contains(names, h) {
+			others = append(others, h)
+		}
+	}
+	if len(others) > 0 {
+		u.log("Aussi en pause : " + strings.Join(others, ", "))
+	}
 	return 0, nil
 }
 
@@ -475,7 +514,7 @@ func (u *Updater) watchStacks(apply bool) {
 		now := u.stacks[name]
 		prev := u.state.Stacks[name]
 		if prev != nil && len(now.Services) == 0 {
-			continue // pile introuvable à ce passage (signalée ailleurs) : on garde ce qu'on en savait
+			continue // pile introuvable pendant cette vérification (signalée ailleurs) : on garde ce qu'on en savait
 		}
 		rec := *now
 		if prev != nil && !apply {
@@ -490,8 +529,8 @@ func (u *Updater) watchStacks(apply bool) {
 					u.alert(modes[full] == "manual", []string{"new-service:" + full}, "Nouveau service suivi : "+full,
 						fmt.Sprintf("Le service %s est apparu dans la pile suivie %s : il est suivi dans le mode %s. "+
 							"Pour l'écarter : ignorer = [\"%s\"] dans [%s].", svc, name, orDefault(modes[full], "notify"), svc, name), "info", "INFO pile", "info")
-					u.add(secCheck, Fact{Mark: MarkInfo, Who: full, Text: "nouveau service, suivi en " + orDefault(modes[full], "notify"),
-						More: []string{fmt.Sprintf("pour l'écarter : ignorer = [\"%s\"] dans [%s] (sudo dockbump edit)", svc, name)}})
+					u.add(secCheck, Fact{Mark: MarkInfo, Who: full, Text: "nouveau service, maintenant suivi. Mode : " + modeLabel(modes[full]),
+						More: []string{"Pour ne pas le suivre, ouvrez « Services » dans les réglages :", "sudo dockbump edit " + name}})
 				}
 			}
 		}

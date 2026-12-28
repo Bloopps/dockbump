@@ -46,16 +46,16 @@ func (u *Updater) detectRepos(evals []*Eval) {
 		}
 		res, err := u.resolveRepo(e)
 		if err != nil {
-			u.log(fmt.Sprintf("  %s : dépôt GitHub non vérifié (%s), nouvel essai au prochain passage", svc.Name, textutil.CleanText(err.Error(), 150)))
-			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "dépôt GitHub non vérifié (" + textutil.CleanText(err.Error(), 150) + ") : nouvel essai au prochain passage"})
+			u.log(fmt.Sprintf("  %s : dépôt GitHub non vérifié (%s), nouvel essai à la prochaine vérification", svc.Name, textutil.CleanText(err.Error(), 150)))
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "dépôt GitHub non vérifié (" + textutil.CleanText(err.Error(), 150) + "). Nouvel essai à la prochaine vérification"})
 			if prev != nil {
 				e.useRepo(prev)
 			}
 			var ge *sources.GitHubError
 			if errors.As(err, &ge) && ge.Throttled() {
 				halted = true
-				u.log("  détection des dépôts GitHub suspendue jusqu'au prochain passage (un jeton GitHub relève la limite de débit)")
-				u.add(secCheck, Fact{Mark: MarkWarn, Who: "GitHub", Text: "limite de débit atteinte : détection des dépôts reprise au prochain passage (un jeton GitHub relève la limite)"})
+				u.log("  détection des dépôts GitHub suspendue jusqu'à la prochaine vérification (un jeton GitHub relève la limite de débit)")
+				u.add(secCheck, Fact{Mark: MarkWarn, Who: "GitHub", Text: "limite de requêtes atteinte. La recherche des dépôts reprendra à la prochaine vérification"})
 			}
 			continue
 		}

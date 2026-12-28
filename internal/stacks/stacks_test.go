@@ -276,16 +276,16 @@ func TestDetect_MissingBuiltPinnedOneOffIncomplete(t *testing.T) {
 	if s := find(t, st, "worker"); !strings.Contains(s.Problem, "aucun conteneur") || s.Location.WorkDir != "/srv/p" {
 		t.Errorf("worker : %+v", s)
 	}
-	if s := find(t, st, "front"); !strings.Contains(s.Excluded, "construite localement") {
+	if s := find(t, st, "front"); !strings.Contains(s.Excluded, "construite sur ce serveur") {
 		t.Errorf("front : %+v", s)
 	}
-	if s := find(t, st, "tool"); !strings.Contains(s.Excluded, "construite localement") || s.Problem != "" {
+	if s := find(t, st, "tool"); !strings.Contains(s.Excluded, "construite sur ce serveur") || s.Problem != "" {
 		t.Errorf("tool (construit, sans conteneur : exclu, pas d'erreur) : %+v", s)
 	}
 	if s := find(t, st, "pinned"); !strings.Contains(s.Excluded, "épinglée") {
 		t.Errorf("pinned : %+v", s)
 	}
-	if s := find(t, st, "odd"); !strings.Contains(s.Problem, "étiquettes Compose incomplètes") {
+	if s := find(t, st, "odd"); !strings.Contains(s.Problem, "dossier ou fichiers compose inconnus") {
 		t.Errorf("odd : %+v", s)
 	}
 }
@@ -302,7 +302,7 @@ func TestDetect_ComposeFailures(t *testing.T) {
 	if a.Problem != "docker compose config a échoué : open /srv/a/.env: no such file or directory" {
 		t.Errorf("a : %q", a.Problem)
 	}
-	if b := find(t, sts[1], "web"); !strings.Contains(b.Problem, "compose voit le projet autre, pas b") {
+	if b := find(t, sts[1], "web"); !strings.Contains(b.Problem, "correspond au projet autre, et non b") {
 		t.Errorf("b : %q", b.Problem)
 	}
 }
@@ -450,7 +450,7 @@ func TestTraefik_MostPreciseMountAndPrefixBoundary(t *testing.T) {
 	}
 }
 
-// Image jamais tirée d'un registre : exclue ; même image créée avec d'autres fichiers : deux groupes distincts.
+// Image absente des registres : exclue ; même image créée avec d'autres fichiers : deux groupes distincts.
 func TestDetect_LocalImageExcludedAndGroupsSplitByLocation(t *testing.T) {
 	two := "/srv/t/compose.yml,/srv/t/compose.web.yml"
 	f := &fakeDocker{
@@ -468,7 +468,7 @@ func TestDetect_LocalImageExcludedAndGroupsSplitByLocation(t *testing.T) {
 		local: map[string]bool{"sha256:imgserver": true},
 	}
 	st := detect(t, f, nil)[0]
-	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "jamais tirée d'un registre") {
+	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "absente des registres") {
 		t.Errorf("server : %+v", s)
 	}
 	web, admin, sync, egress := find(t, st, "web"), find(t, st, "admin"), find(t, st, "sync"), find(t, st, "egress")
@@ -477,7 +477,7 @@ func TestDetect_LocalImageExcludedAndGroupsSplitByLocation(t *testing.T) {
 	}
 	f.imgFail = true
 	for _, s := range detect(t, f, nil)[0].Services {
-		if strings.Contains(s.Excluded, "jamais tirée") {
+		if strings.Contains(s.Excluded, "absente des registres") {
 			t.Error("inspect en échec : rien n'est exclu")
 		}
 	}
@@ -496,10 +496,10 @@ func TestDetect_LocalImageWhenContainerImageIsGone(t *testing.T) {
 		refs:  map[string]string{"w/server:local": "0"},
 	}
 	st := detect(t, f, nil)[0]
-	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "jamais tirée") {
+	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "absente des registres") {
 		t.Errorf("server (image du compose locale) : %+v", s)
 	}
-	if s := find(t, st, "other"); !strings.Contains(s.Excluded, "jamais tirée") {
+	if s := find(t, st, "other"); !strings.Contains(s.Excluded, "absente des registres") {
 		t.Errorf("other (décrit malgré l'absence d'une autre image) : %+v", s)
 	}
 	if s := find(t, st, "api"); s.Excluded != "" {

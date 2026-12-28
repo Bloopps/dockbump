@@ -144,7 +144,7 @@ func (u *Updater) viewServices(evals []*Eval) {
 		case "uptodate":
 			if tag := fixedTag(e); tag != "" { // l'image est la dernière de son étiquette, mais cette étiquette ne bougera plus
 				u.add(secNew, Fact{Mark: MarkWarn, Who: n, Text: strings.TrimLeft(textutil.CleanText(u.currentVersion(e, false), 40), "v") + " → " +
-					strings.TrimLeft(e.TagWatch.Stale.Tag, "v") + " · l'étiquette « " + tag + " » ne bouge pas : à changer dans le fichier compose", More: []string{e.TagWatch.Stale.URL}})
+					strings.TrimLeft(e.TagWatch.Stale.Tag, "v") + " · l'étiquette « " + tag + " » n'évoluera plus : à changer dans le fichier compose", More: []string{e.TagWatch.Stale.URL}})
 				break
 			}
 			u.view.UpToDate = append(u.view.UpToDate, Fact{Who: n, Text: strings.TrimLeft(textutil.CleanText(u.currentVersion(e, false), 40), "v")})
@@ -162,7 +162,7 @@ func (u *Updater) viewServices(evals []*Eval) {
 				u.view.Excluded = append(u.view.Excluded, Fact{Who: n, Text: shortReason(e.Detail)})
 			case "absent":
 				host := registryHost(e.Ref)
-				u.add(secCheck, Fact{Mark: MarkErr, Who: n, Text: "image introuvable sur " + host + " : privée sans identifiants lisibles, ou construite sur l'hôte", Login: host})
+				u.add(secCheck, Fact{Mark: MarkErr, Who: n, Text: "image introuvable sur " + host + ". Si elle est privée, connectez-vous :", Login: host})
 			default:
 				u.add(secCheck, Fact{Mark: MarkInfo, Who: n, Text: e.Detail})
 			}
@@ -195,32 +195,35 @@ func (u *Updater) pendingFact(e *Eval) Fact {
 	switch {
 	case e.FailedBefore && u.reverted(e):
 		f.Mark = MarkInfo
-		f.Text += " · écartée par votre retour en arrière : attend une autre version"
+		f.Text += " · refusée par votre retour en arrière, jusqu'à la version suivante"
 		f.More = []string{"sudo dockbump now " + n + " --yes"}
 	case e.FailedBefore:
 		f.Mark = MarkWarn
-		f.Text += " · déjà tentée sans succès : attend une autre version"
+		f.Text += " · installation déjà échouée, en attente de la version suivante"
 		f.More = []string{"sudo dockbump now " + n + " --yes"}
 	case e.Eligible:
 		f.Mark = MarkReady
 		switch {
+		case e.Svc.Mode == "auto" && u.passage == "check": // le minuteur n'installe rien : le dire plutôt que promettre
+			f.Text += " · prête, mais la vérification automatique n'installe rien"
+			f.More = []string{"sudo dockbump now " + n + " --yes"}
 		case e.Svc.Mode == "auto" && e.OutOfWindow:
-			f.Text += " · prête, installée dans la fenêtre horaire " + windowText(e.Svc.Window)
+			f.Text += " · prête, sera installée dans la plage horaire " + windowText(e.Svc.Window)
 		case e.Svc.Mode == "auto":
-			f.Text += " · prête : installée au prochain passage run"
+			f.Text += " · prête, sera installée à la prochaine vérification automatique"
 		case e.Svc.Mode == "manual":
-			f.Text += " · disponible (mode ne rien faire)"
+			f.Text += " · disponible (mode Ignorer)"
 		default:
 			f.Text += " · disponible"
 			if age >= 60 {
-				f.Text += ", vue depuis " + textutil.FmtDuration(age)
+				f.Text += " depuis " + textutil.FmtDuration(age)
 			}
 			f.More = []string{"sudo dockbump now " + n + " --yes"}
 		}
 	case e.Fast:
-		f.Text += " · dans " + textutil.FmtDuration(max(0, u.readyAt(e)-u.now())) + " (délai de sécurité)"
+		f.Text += " · installation dans " + textutil.FmtDuration(max(0, u.readyAt(e)-u.now())) + " (délai réduit)"
 	default:
-		f.Text += " · dans " + textutil.FmtDuration(max(0, e.Svc.Cooldown-age)) + " (délai " + textutil.FmtDuration(e.Svc.Cooldown) + ")"
+		f.Text += " · installation dans " + textutil.FmtDuration(max(0, e.Svc.Cooldown-age)) + " (délai " + textutil.FmtDuration(e.Svc.Cooldown) + ")"
 	}
 	if e.Fast {
 		f.Text += " · correctif de sécurité " + strings.Join(e.SecIDs, ", ")
@@ -248,34 +251,34 @@ func (u *Updater) viewWatch(e *Eval) {
 		loose := u.currentVersion(e, false)
 		switch {
 		case loose == "":
-			what := "avis et notes de release non lus"
+			what := "les failles de sécurité et les notes de version ne sont pas vérifiées"
 			switch {
 			case !notes:
-				what = "avis de sécurité non évalués"
+				what = "les failles de sécurité ne sont pas vérifiées"
 			case !advisories:
-				what = "notes de release non lues"
+				what = "les notes de version ne sont pas vérifiées"
 			}
-			u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "version introuvable (ni étiquette, ni empreinte connue du registre) : " + what})
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "version installée inconnue : " + what})
 		case advisories && u.currentVersion(e, true) == "":
-			u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "version « " + textutil.CleanText(loose, 40) + " » incomplète (X.Y.Z attendu) : avis de sécurité non évalués"})
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "version « " + textutil.CleanText(loose, 40) + " » incomplète (il faut une version comme 1.2.3) : les failles de sécurité ne sont pas vérifiées"})
 		}
 	}
 	if len(e.Svc.Advisories) > 0 {
 		return
 	}
 	r := u.state.Repos[n]
-	table := "[" + strings.Replace(n, "/", ".", 1) + "]"
-	edit := func(repo string) string {
-		return "sudo dockbump edit   →   depot = \"" + repo + "\" dans " + table
+	stack, _, _ := strings.Cut(n, "/")
+	edit := func(verb string) []string {
+		return []string{"Pour l'" + verb + ", ouvrez « Réglages avancés », puis « Dépôt GitHub » :", "sudo dockbump edit " + stack}
 	}
 	switch {
 	case r == nil, r.Repo == "" && e.Svc.Database:
 	case r.Repo == "":
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "aucun dépôt GitHub trouvé : ni avis ni notes de release", More: []string{edit("propriétaire/dépôt")}})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: n, Text: "dépôt GitHub introuvable : les failles de sécurité et les notes de version ne sont pas vérifiées", More: edit("indiquer")})
 	case len(r.Others) > 0:
-		u.add(secCheck, Fact{Mark: MarkGuess, Who: n, Text: "dépôt GitHub ambigu : " + joinAnd(append([]string{r.Repo}, r.Others...)) + " · alertes seulement", More: []string{edit("…")}})
+		u.add(secCheck, Fact{Mark: MarkGuess, Who: n, Text: "plusieurs dépôts GitHub possibles : " + joinAnd(append([]string{r.Repo}, r.Others...)), More: edit("indiquer")})
 	case r.Level != string(sources.Certain):
-		u.add(secCheck, Fact{Mark: MarkGuess, Who: n, Text: "dépôt deviné (" + r.Source + ") : " + r.Repo + " · alertes seulement", More: []string{edit(r.Repo)}})
+		u.add(secCheck, Fact{Mark: MarkGuess, Who: n, Text: "dépôt GitHub à confirmer : " + r.Repo + " (trouvé par : " + r.Source + ")", More: []string{"Pour le confirmer, ouvrez « Réglages avancés », puis « Dépôt GitHub » :", "sudo dockbump edit " + stack}})
 	}
 }
 
@@ -298,7 +301,15 @@ func (u *Updater) advisoryLinks(svcName string, advs []textutil.Advisory) []stri
 	return out
 }
 
-// advisoryIDs : « GHSA-… (high) / CVE-… », pour les lignes de la vue.
+// sevText : la gravité d'une faille, en français.
+func sevText(sev string) string {
+	if w := map[string]string{"critical": "critique", "high": "élevée", "medium": "moyenne", "low": "faible"}[sev]; w != "" {
+		return w
+	}
+	return orDefault(sev, "gravité inconnue")
+}
+
+// advisoryIDs : « GHSA-… / CVE-… (élevée) », pour les lignes de la vue.
 func advisoryIDs(advs []textutil.Advisory) string {
 	parts := make([]string, len(advs))
 	for i, a := range advs {
@@ -307,7 +318,7 @@ func advisoryIDs(advs []textutil.Advisory) string {
 			parts[i] += " / " + a.CVE
 		}
 		if a.Sev != "" {
-			parts[i] += " (" + a.Sev + ")"
+			parts[i] += " (" + sevText(a.Sev) + ")"
 		}
 	}
 	return joinCapped(parts, 4)
@@ -324,10 +335,10 @@ func (u *Updater) viewNotes(svcName, current string, tags, ids, words, links []s
 	}
 	f := Fact{Mark: MarkSec, Who: svcName}
 	if len(ids) > 0 {
-		f.Text = joinCapped(tags, 4) + verb + " des failles (en cours : " + current + ")"
+		f.Text = joinCapped(tags, 4) + verb + " des failles de sécurité (version installée : " + current + ")"
 		f.More = []string{strings.Join(capped(ids, 4), " · ")}
 	} else {
-		f.Text = joinCapped(tags, 4) + " annonce" + map[bool]string{true: "nt", false: ""}[len(tags) > 1] + " : " + joinCapped(words, 3) + " (en cours : " + current + ")"
+		f.Text = joinCapped(tags, 4) + " annonce" + map[bool]string{true: "nt", false: ""}[len(tags) > 1] + " : " + joinCapped(words, 3) + " (version installée : " + current + ")"
 	}
 	f.More = append(f.More, capped(links, 3)...)
 	u.add(secRead, f)

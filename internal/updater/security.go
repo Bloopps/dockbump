@@ -185,7 +185,7 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			u.secAlert(svc, "inconnue:"+svc.Name+":"+a.ID, "Avis de sécurité récent : "+svc.Name,
 				fmt.Sprintf("%s (%s) %s. Impossible de savoir si la version en cours est touchée (ni étiquette de version dans l'image, ni étiquette versionnée de même empreinte sur le registre). Vérifiez à la main.",
 					a.ID, orDefault(a.Sev, "sévérité ?"), a.Summary)+u.notesLine(svc, []textutil.Advisory{a}), "warn")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "avis récent " + advisoryIDs([]textutil.Advisory{a}) + " : version en cours inconnue, à vérifier à la main",
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "faille publiée : " + advisoryIDs([]textutil.Advisory{a}) + ". Version installée inconnue : vérifiez si elle est touchée",
 				More: append([]string{external(a.Summary, 120)}, u.advisoryLinks(svc.Name, []textutil.Advisory{a})...)})
 			continue
 		}
@@ -202,7 +202,7 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			u.secAlert(svc, "plage:"+svc.Name+":"+a.ID, "Avis de sécurité à vérifier : "+svc.Name,
 				fmt.Sprintf("%s %s — plage de versions illisible, à comparer à la version %s.", a.ID, a.Summary, current)+
 					u.notesLine(svc, []textutil.Advisory{a}), "warn")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "avis " + advisoryIDs([]textutil.Advisory{a}) + " : plage de versions illisible, à comparer à " + current,
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "faille publiée : " + advisoryIDs([]textutil.Advisory{a}) + ". Versions touchées illisibles, à comparer à la version installée (" + current + ")",
 				More: append([]string{external(a.Summary, 120)}, u.advisoryLinks(svc.Name, []textutil.Advisory{a})...)})
 		}
 		if len(affecting) == 0 {
@@ -221,13 +221,13 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			u.secAlert(svc, fmt.Sprintf("sans-correctif:%s:%s:%s", svc.Name, current, affecting[0].ID), "VULNÉRABLE : "+svc.Name+" "+current,
 				names+". L'étiquette suivie ne propose pas encore d'image corrigée. Surveillez la publication d'une version corrigée."+
 					u.notesLine(svc, affecting), "error")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: "VULNÉRABLE en " + current + " : " + advisoryIDs(affecting) + " ; pas encore d'image corrigée pour l'étiquette suivie",
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". Aucune image corrigée n'est encore disponible",
 				More: u.advisoryLinks(svc.Name, affecting)})
 			continue
 		}
 		if !allowPull {
-			u.log(fmt.Sprintf("  %s: la version en cours (%s) est touchée par %s ; l'image candidate sera évaluée au prochain passage `run`", svc.Name, current, names))
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " touchée par " + advisoryIDs(affecting) + " : la nouvelle image sera évaluée par run",
+			u.log(fmt.Sprintf("  %s: la version installée (%s) est concernée par %s. La nouvelle version sera examinée à la prochaine vérification", svc.Name, current, names))
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". La nouvelle image sera analysée à la prochaine vérification automatique",
 				More: u.advisoryLinks(svc.Name, affecting)})
 			continue
 		}
@@ -237,12 +237,12 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 				fmt.Sprintf("Avis de sécurité : %s %s touché", svc.Name, current),
 				fmt.Sprintf("%s. Une nouvelle image existe mais sa version n'est pas lisible : je NE l'accélère PAS. À vous de juger : `sudo dockbump now %s --yes`.", names, svc.Name)+
 					u.notesLine(svc, affecting), "error")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " touchée par " + advisoryIDs(affecting) + " ; version de la nouvelle image illisible : pas d'accélération",
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". Version de la nouvelle image inconnue : le délai normal s'applique",
 				More: append([]string{"sudo dockbump now " + svc.Name + " --yes"}, u.advisoryLinks(svc.Name, affecting)...)})
 			continue
 		}
 		if candidate == "(simulation)" {
-			u.log(fmt.Sprintf("  %s: simulation — l'image candidate serait téléchargée pour lire sa version", svc.Name))
+			u.log(fmt.Sprintf("  %s : Simulation, la nouvelle image serait téléchargée pour lire sa version", svc.Name))
 			continue
 		}
 		var fixed []textutil.Advisory
@@ -256,7 +256,7 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 				fmt.Sprintf("Avis de sécurité : pas de correctif dans la nouvelle image de %s", svc.Name),
 				fmt.Sprintf("%s. L'image candidate (%s) est elle aussi concernée ou non confirmée : délai normal conservé.", names, candidate)+
 					u.notesLine(svc, affecting), "warn")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " touchée par " + advisoryIDs(affecting) + " ; la nouvelle image (" + candidate + ") n'est pas corrigée : délai normal",
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". La nouvelle version (" + candidate + ") ne la corrige pas : le délai normal s'applique",
 				More: u.advisoryLinks(svc.Name, affecting)})
 			continue
 		}
@@ -283,20 +283,20 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			u.secAlert(svc, fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité détecté : "+svc.Name,
 				fmt.Sprintf("%s corrigé dans %s (en cours : %s). Mise à jour accélérée : délai ramené à %s.", fixedNames, candidate, current,
 					textutil.FmtDuration(svc.SecurityCooldown))+u.notesLine(svc, fixed), "warn")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: advisoryIDs(fixed) + " corrigé dans " + candidate + " (en cours : " + current + ") : délai ramené à " + textutil.FmtDuration(svc.SecurityCooldown),
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: advisoryIDs(fixed) + " corrigé dans " + candidate + " (version installée : " + current + "). Délai réduit à " + textutil.FmtDuration(svc.SecurityCooldown),
 				More: u.advisoryLinks(svc.Name, fixed)})
 		} else {
-			why := "politique « alert »"
+			why := "le délai réduit est désactivé dans vos réglages"
 			switch {
 			case svc.Mode != "auto":
-				why = "mode non automatique"
+				why = "mode " + modeLabel(svc.Mode)
 			case !e.fastAllowed():
-				why = "dépôt GitHub " + e.Repo + " seulement probable"
+				why = "dépôt GitHub " + e.Repo + " à confirmer"
 			}
 			u.secAlert(svc, fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité disponible : "+svc.Name,
 				fmt.Sprintf("%s corrigé dans %s (en cours : %s). Pas de mise à jour automatique (%s) : `sudo dockbump now %s --yes` pour l'appliquer.",
 					fixedNames, candidate, current, why, svc.Name)+u.notesLine(svc, fixed), "warn")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: advisoryIDs(fixed) + " corrigé dans " + candidate + " (en cours : " + current + ") ; pas de mise à jour automatique : " + why,
+			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: advisoryIDs(fixed) + " corrigé dans " + candidate + " (version installée : " + current + "). Pas d'installation automatique : " + why,
 				More: append([]string{"sudo dockbump now " + svc.Name + " --yes"}, u.advisoryLinks(svc.Name, fixed)...)})
 		}
 	}
@@ -528,11 +528,11 @@ func (u *Updater) releaseAlerts(scan []scanEntry) {
 				tags = append(tags, strings.TrimLeft(external(w.tag, 40), "v"))
 				links = append(links, w.url)
 			}
-			verb := " cite"
+			verb := " mentionne"
 			if len(tags) > 1 {
-				verb = " citent"
+				verb = " mentionnent"
 			}
-			u.add(secRead, Fact{Mark: MarkWeak, Who: svc.Name, Text: joinCapped(tags, 4) + verb + " « security », sans faille nommée", More: capped(links, 3)})
+			u.add(secRead, Fact{Mark: MarkWeak, Who: svc.Name, Text: joinCapped(tags, 4) + verb + " la sécurité, sans faille identifiée", More: capped(links, 3)})
 		}
 	}
 }

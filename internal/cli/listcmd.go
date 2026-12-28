@@ -56,7 +56,7 @@ type listStack struct {
 
 // listCmd : piles suivies, leurs services avec les réglages effectifs et ce qui a été détecté (avec la source), les
 // pauses et la dernière erreur connue. Lecture seule ; aucun réseau (les dépôts viennent de l'état).
-func listCmd(env *Env, g globals, run dockerx.Runner, asJSON, all bool, log func(string)) (int, error) {
+func listCmd(env *Env, g globals, run dockerx.Runner, asJSON, all, details bool, log func(string)) (int, error) {
 	l, err := load(env, g, run, all)
 	if err != nil {
 		return 0, err
@@ -74,83 +74,7 @@ func listCmd(env *Env, g globals, run dockerx.Runner, asJSON, all bool, log func
 		fmt.Fprintln(env.Stdout, string(b))
 		return 0, nil
 	}
-	followed := 0
-	for _, s := range out {
-		if !s.Followed {
-			continue
-		}
-		followed++
-		head := s.Name
-		if s.Dir != "" {
-			head += " — " + s.Dir
-		}
-		log(head)
-		if s.Problem != "" {
-			log("  ERREUR : " + s.Problem)
-		}
-		for _, v := range s.Services {
-			name := strings.TrimPrefix(v.Name, s.Name+"/")
-			switch {
-			case v.Error:
-				log(fmt.Sprintf("  %s : ERREUR — %s", name, v.Reason))
-				continue
-			case !v.Followed:
-				log(fmt.Sprintf("  %s : non suivi — %s", name, v.Reason))
-				continue
-			}
-			parts := []string{modeWord(v.Mode)}
-			if v.Mode == "auto" { // délai et fenêtre ne jouent que sur les installations faites par l'outil
-				parts = append(parts, "délai "+textutil.FmtDuration(v.DelaySeconds), v.Window)
-			}
-			if v.Group != "" {
-				parts = append(parts, "groupe "+v.Group)
-			}
-			switch {
-			case v.Repo != "" && v.RepoSource == "":
-				parts = append(parts, "dépôt "+v.Repo+" (écrit)")
-			case v.Repo != "":
-				parts = append(parts, fmt.Sprintf("dépôt %s (%s, %s)", v.Repo, v.RepoLevel, v.RepoSource))
-			case v.RepoLevel != "":
-				parts = append(parts, "aucun dépôt GitHub détecté")
-			default:
-				parts = append(parts, "dépôt pas encore détecté (au prochain passage)")
-			}
-			if !v.Notes {
-				parts = append(parts, "notes de release désactivées")
-			}
-			if v.TraefikConfig != "" {
-				parts = append(parts, "configuration Traefik "+v.TraefikConfig)
-			}
-			if v.Held {
-				parts = append(parts, "EN PAUSE")
-			}
-			log(fmt.Sprintf("  %s : %s", name, strings.Join(parts, ", ")))
-			if v.Image != "" {
-				log("      image " + v.Image)
-			}
-			if len(v.OtherDirs) > 0 {
-				log("      autres conteneurs du service créés depuis : " + strings.Join(v.OtherDirs, ", ") + " (non pilotés)")
-			}
-			if v.LastError != "" {
-				log("      dernière erreur : " + v.LastError)
-			}
-		}
-	}
-	if followed == 0 {
-		log("aucune pile suivie (dockbump add PILE, ou init)")
-	}
-	var others []string
-	for _, s := range out {
-		if !s.Followed {
-			others = append(others, fmt.Sprintf("%s (%d service(s))", s.Name, len(s.Services)))
-		}
-	}
-	switch {
-	case all && len(others) > 0:
-		log("piles non suivies : " + strings.Join(others, ", ") + " — dockbump add PILE pour en suivre une")
-	case !all:
-		log("(list --all montre aussi les piles non suivies)")
-	}
+	renderList(newPalette(env), out, details, all, log)
 	return 0, nil
 }
 
@@ -222,7 +146,7 @@ func serviceRow(sc *config.StackChoice, d *stacks.Service, svc *config.Service, 
 	row := listService{Name: full, Image: d.Image}
 	switch {
 	case slices.Contains(sc.Ignorer, d.Name):
-		row.Reason = "listé dans « ignorer »"
+		row.Reason = "choisi dans les réglages"
 		return row
 	case d.Excluded != "":
 		row.Reason = d.Excluded
@@ -258,71 +182,66 @@ func validate(env *Env, g globals, run dockerx.Runner, online bool, log func(str
 	if err != nil {
 		return 0, err
 	}
+	pal := newPalette(env)
 	problems := 0
-	errorf := func(format string, a ...any) {
-		log("ERREUR : " + fmt.Sprintf(format, a...))
+	errorf := func(msg string) {
+		log(pal.failure(msg))
 		problems++
 	}
 	if r := run.Run([]string{"docker", "compose", "version", "--short"}, false, 30*time.Second); r.RC != 0 {
-		errorf("« docker compose » indisponible : %s", shortErr(r))
+		errorf("Docker Compose ne répond pas : " + shortErr(r))
 	}
-	tool := l.cfg.Settings.RegistryTool
-	if tool == "buildx" {
+	if l.cfg.Settings.RegistryTool == "buildx" {
 		if r := run.Run([]string{"docker", "buildx", "version"}, false, 30*time.Second); r.RC != 0 {
-			errorf("ni « docker buildx » ni regctl : impossible de lire les manifestes distants")
+			errorf("Docker Buildx n'est pas installé : les nouvelles versions ne peuvent pas être recherchées.\nPour l'installer :\n  sudo apt install docker-buildx-plugin")
 		}
-	}
-	log(fmt.Sprintf("outils : docker compose, lecture des registres par %s", tool))
-	if old := outdatedUnits(env, l.paths.Config); len(old) > 0 {
-		log("AVERTISSEMENT : unité(s) systemd d'une version plus ancienne que celle de cet outil ; `sudo dockbump migrate` les met à jour")
 	}
 	followed := 0
 	for _, s := range l.cfg.Services {
 		if s.Problem != "" {
-			errorf("%s : %s", s.Name, s.Problem)
+			errorf(s.Name + " : " + s.Problem)
 			continue
 		}
 		followed++
-		if s.TraefikConfig != "" {
-			if _, err := traefik.ReadPlugins(s.TraefikConfig); err != nil {
-				errorf("%s : configuration Traefik illisible : %s (%v)", s.Name, s.TraefikConfig, err)
-			} else {
-				log(fmt.Sprintf("%s : configuration Traefik %s (plugins surveillés)", s.Name, s.TraefikConfig))
-			}
-			if s.PluginsMode == "auto" {
-				if why := updater.TraefikAPIProblem(run, s); why != "" {
-					errorf("%s : plugins = \"auto\" sans API de Traefik lisible dans le conteneur (%s) : ajouter l'entrée locale 127.0.0.1:8080 (docs/DEPLOIEMENT.md, « Plugins Traefik »)", s.Name, why)
-				} else {
-					log(fmt.Sprintf("%s : plugins en auto, API de Traefik lisible", s.Name))
-				}
+		if s.TraefikConfig == "" {
+			continue
+		}
+		if _, err := traefik.ReadPlugins(s.TraefikConfig); err != nil {
+			errorf(fmt.Sprintf("%s : le fichier de configuration de Traefik est illisible.\n%s : %v", s.Name, s.TraefikConfig, err))
+		}
+		if s.PluginsMode == "auto" {
+			if why := updater.TraefikAPIProblem(run, s); why != "" {
+				errorf(fmt.Sprintf("%s : les plugins ne peuvent pas être installés automatiquement, car l'API de Traefik ne répond pas dans son conteneur (%s).\n"+
+					"Pour l'activer sur 127.0.0.1:8080, voir docs/DEPLOIEMENT.md, « Plugins Traefik ».", s.Name, why))
 			}
 		}
 	}
-	for _, sk := range l.skipped {
-		log(fmt.Sprintf("%s : non suivi (%s)", sk.Name, sk.Reason))
+	if old := outdatedUnits(env, l.paths.Config); len(old) > 0 {
+		log(pal.caution("Les services systemd de dockbump datent d'une version précédente.\nPour les mettre à jour :\n  sudo dockbump migrate"))
 	}
 	if fi, err := os.Stat(l.paths.Webhook); err != nil || !fi.Mode().IsRegular() {
-		log("AVERTISSEMENT : aucune URL de notification (sudo dockbump set-webhook) : rien ne sera notifié")
+		log(pal.caution("Les notifications ne sont pas configurées : aucun message ne sera envoyé.\nPour les configurer :\n  sudo dockbump set-webhook"))
 	} else if fi.Mode().Perm()&0o077 != 0 {
-		log(fmt.Sprintf("AVERTISSEMENT : %s est lisible par d'autres comptes (chmod 600)", l.paths.Webhook))
+		log(pal.caution("L'adresse de notification est lisible par d'autres comptes de ce serveur.\nPour la protéger :\n  sudo chmod 600 " + l.paths.Webhook))
 	}
 	if online {
-		problems += checkRepos(env, l, log)
+		problems += checkRepos(env, pal, l, log)
 	}
-	verdict := "OK"
-	if problems > 0 {
-		verdict = fmt.Sprintf("%d problème(s)", problems)
+	if n := len(l.skipped); n > 0 {
+		log(pal.message(pal.dim("·"), fmt.Sprintf("%d %s. Pour savoir pourquoi :\n  sudo dockbump list --details", n, plural(n, "service n'est pas suivi", "services ne sont pas suivis"))))
 	}
-	log(fmt.Sprintf("%d pile(s) suivie(s), %d service(s) suivi(s), %d écarté(s) : %s", len(l.choices.Stacks), followed, len(l.skipped), verdict))
 	if problems > 0 {
+		log(pal.failure(fmt.Sprintf("%d %s à corriger.", problems, plural(problems, "problème", "problèmes"))))
 		return 1, nil
 	}
+	apps := len(l.choices.Stacks)
+	log(pal.success(fmt.Sprintf("Réglages valides : %d %s, %d %s.", apps, plural(apps, "application suivie", "applications suivies"), followed, plural(followed, "service", "services"))))
 	return 0, nil
 }
 
 // checkRepos vérifie que chaque dépôt écrit dans `depot` existe (`validate --online`). Dépôt absent (404) : erreur.
 // Réseau coupé, limite de débit, accès refusé : avertissement (on ne conclut rien). Le jeton n'est jamais affiché.
-func checkRepos(env *Env, l *loaded, log func(string)) int {
+func checkRepos(env *Env, pal palette, l *loaded, log func(string)) int {
 	users := map[string][]string{}
 	for _, s := range l.cfg.Services {
 		for _, r := range s.Advisories {
@@ -337,7 +256,7 @@ func checkRepos(env *Env, l *loaded, log func(string)) int {
 	}
 	sort.Strings(repos)
 	if len(repos) == 0 {
-		log("aucun dépôt écrit dans « depot » : les dépôts détectés sont vérifiés à chaque passage")
+		log(pal.message(pal.dim("·"), "Aucun dépôt GitHub n'est indiqué dans les réglages : les dépôts trouvés sont contrôlés à chaque vérification."))
 	}
 	token := ""
 	if p := l.cfg.Settings.GithubTokenFile; p != "" {
@@ -351,14 +270,14 @@ func checkRepos(env *Env, l *loaded, log func(string)) int {
 		code, _, _ := env.GHGet(fmt.Sprintf("%s/repos/%s", l.cfg.Settings.GithubAPI, r), token, "")
 		switch {
 		case code >= 200 && code < 300:
-			log(fmt.Sprintf("dépôt %s : trouvé (%s)", r, who))
+			log(pal.success(fmt.Sprintf("Dépôt GitHub %s trouvé (%s)", r, who)))
 		case code == 404:
-			log(fmt.Sprintf("ERREUR : dépôt GitHub introuvable : %s (depot de %s) ; faute de frappe, dépôt renommé ou privé sans jeton", r, who))
+			log(pal.failure(fmt.Sprintf("Dépôt GitHub %s introuvable (%s).\nVérifiez son nom. Un dépôt privé demande un jeton GitHub.", r, who)))
 			problems++
 		case code == 0:
-			log(fmt.Sprintf("AVERTISSEMENT : dépôt %s non vérifié (GitHub injoignable)", r))
+			log(pal.caution(fmt.Sprintf("Dépôt GitHub %s non vérifié : GitHub ne répond pas.", r)))
 		default:
-			log(fmt.Sprintf("AVERTISSEMENT : dépôt %s non vérifié (réponse HTTP %d : limite de débit ou accès refusé ?)", r, code))
+			log(pal.caution(fmt.Sprintf("Dépôt GitHub %s non vérifié : GitHub a répondu HTTP %d. La limite de requêtes est peut-être atteinte.", r, code)))
 		}
 	}
 	return problems

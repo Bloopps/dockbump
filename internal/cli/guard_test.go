@@ -40,7 +40,7 @@ func TestCommandsAskForSudoWhenTheStateIsNotReadable(t *testing.T) {
 	os.Chmod(r.stateDir, 0o700)
 	r.fresh()
 	r.run("validate")
-	if strings.Contains(r.errOut.String(), "droits insuffisants") {
+	if strings.Contains(r.errOut.String(), "droits d'administrateur") {
 		t.Error("état accessible (essai dans un dossier à soi) : rien à redire")
 	}
 }
@@ -81,7 +81,7 @@ func TestABrokenConfigurationIsNotifiedOnce(t *testing.T) {
 	if len(bodies) != n+1 || n == 0 {
 		t.Fatalf("envois : %d (dont %d refusés), un seul réussi attendu", len(bodies), n)
 	}
-	for _, want := range []string{"passages arrêtés", "updates.toml", "sudo dockbump init"} {
+	for _, want := range []string{"vérifications arrêtées", "updates.toml", "sudo dockbump init"} {
 		if !strings.Contains(bodies[n], want) {
 			t.Errorf("%q absent de %s", want, bodies[n])
 		}
@@ -157,8 +157,8 @@ func TestInitTakesOverAVersion01Installation(t *testing.T) {
 		if string(b) != url+"\n" || fi.Mode().Perm() != 0o600 {
 			t.Fatal("webhook non repris en 600")
 		}
-		r.must("à revoir (sudo dockbump edit) : smoke_url")
-		r.must("adresse de notification de la version 0.1 reprise")
+		r.must("à revoir avec sudo dockbump edit : smoke_url")
+		r.must("Adresse de notification de la version 0.1 reprise")
 		r.mustNot("AbCdEf")
 		r.mustNot("Activer les notifications")
 		if b, _ := os.ReadFile(old); string(b) != oldFile {

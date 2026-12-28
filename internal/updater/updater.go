@@ -73,7 +73,7 @@ type Deps struct {
 	GHGet    github.GetFunc                     // lecture de l'API GitHub
 	Head     func(url string) int               // catalogue des plugins Traefik : code HTTP d'un HEAD (0 : injoignable)
 	Registry RegistryInfo                       // registres : version par empreinte, description Docker Hub ; nil : aucun
-	// Stacks : piles suivies détectées à ce passage (services suivis, emplacement principal) ; nil : pas de détection
+	// Stacks : piles suivies détectées pendant cette vérification (services suivis, emplacement principal) ; nil : pas de détection
 	// de piles (configuration construite autrement, tests du cœur).
 	Stacks map[string]*state.Stack
 	// Skipped : services des piles suivies écartés d'office, avec la raison (journalisés par check).
@@ -121,7 +121,7 @@ type Eval struct {
 	NewImageID, Container, VerifyText string
 	// TagWatch : ce que l'étiquette du compose ne prendra jamais (version à changer à la main, majeure plus récente).
 	TagWatch TagWatch
-	// Applied : une mise à jour a été tentée à ce passage (réussie ou non : dite dans « Faites »). OutOfWindow : prête
+	// Applied : une mise à jour a été tentée pendant cette vérification (réussie ou non : dite dans « Faites »). OutOfWindow : prête
 	// en auto, mais hors de la fenêtre horaire.
 	Applied, OutOfWindow bool
 }
@@ -187,13 +187,13 @@ type Updater struct {
 	notes map[string]map[string][2]string
 	// lastEvals : les évaluations du dernier passage (pour la page).
 	lastEvals []*Eval
-	// plugins : service Traefik -> plugins déclarés, tels que la veille les a vus à ce passage (pour la page).
+	// plugins : service Traefik -> plugins déclarés, tels que la veille les a vus pendant cette vérification (pour la page).
 	plugins map[string][]PluginInfo
-	// catalog : réponses du catalogue des plugins Traefik à ce passage (lien -> code HTTP).
+	// catalog : réponses du catalogue des plugins Traefik pendant cette vérification (lien -> code HTTP).
 	catalog map[string]int
-	// pluginJobs : plugins prêts à installer à ce passage (plugins en auto, contrôles passés), dans l'ordre.
+	// pluginJobs : plugins prêts à installer pendant cette vérification (plugins en auto, contrôles passés), dans l'ordre.
 	pluginJobs []pluginJob
-	// issuesFrom : dépôt de plugin -> début de la période d'issues d'une surveillance en cours à ce passage.
+	// issuesFrom : dépôt de plugin -> début de la période d'issues d'une surveillance en cours pendant cette vérification.
 	issuesFrom map[string]int64
 	// view : la vue du passage en cours (check, run) ; doing : ce que la mise à jour en cours a fait (vérification,
 	// nettoyage), pour sa ligne dans « Faites ».
@@ -286,7 +286,7 @@ func with(prefix []string, more ...string) []string {
 func (u *Updater) containerID(svc *config.Service) (string, error) {
 	r := u.sh(with(base(svc), "ps", "-q", "--all", svc.Service)...)
 	if r.RC != 0 {
-		return "", errf("compose ps a échoué : %s", textutil.Truncate(textutil.Strip(r.Err), 200))
+		return "", errf("Docker Compose ne répond pas : %s", textutil.Truncate(textutil.Strip(r.Err), 200))
 	}
 	if f := textutil.Fields(r.Out); len(f) > 0 {
 		return f[0], nil
@@ -312,10 +312,10 @@ func containerName(raw string) string {
 func (u *Updater) imageRef(svc *config.Service) (string, error) {
 	r := u.sh(with(base(svc), "config", "--format", "json")...)
 	if r.RC != 0 {
-		return "", errf("compose config a échoué : %s", textutil.Truncate(textutil.Strip(r.Err), 200))
+		return "", errf("fichier compose non valide : %s", textutil.Truncate(textutil.Strip(r.Err), 200))
 	}
 	// Jamais la sortie de `compose config` dans un message : elle contient l'environnement du service.
-	notFound := errf("service %s introuvable ou sans « image: » dans le compose", svc.Service)
+	notFound := errf("le service %s n'existe pas dans le fichier compose, ou n'indique pas d'image", svc.Service)
 	var doc map[string]any
 	if err := json.Unmarshal([]byte(r.Out), &doc); err != nil {
 		return "", notFound
@@ -352,7 +352,7 @@ func (u *Updater) remoteDigest(ref string) (string, error) {
 			if why == "" {
 				why = "sortie inattendue"
 			}
-			return "", errf("manifeste distant illisible pour %s (%s)", full, why)
+			return "", errf("le registre ne répond pas pour %s (%s)", full, why)
 		}
 		sum := sha256.Sum256(raw)
 		return "sha256:" + hex.EncodeToString(sum[:]), nil
@@ -364,7 +364,7 @@ func (u *Updater) remoteDigest(ref string) (string, error) {
 		if why == "" {
 			why = "sortie inattendue"
 		}
-		return "", errf("digest distant introuvable pour %s (%s)", full, why)
+		return "", errf("le registre ne répond pas pour %s (%s)", full, why)
 	}
 	return out, nil
 }
@@ -408,7 +408,7 @@ func (u *Updater) evaluate(svc *config.Service) *Eval {
 
 func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	if u.held(svc) {
-		return &Eval{Svc: svc, Status: "skipped", Kind: "hold", Detail: "en pause (hold)"}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "hold", Detail: "en pause"}, nil
 	}
 	if svc.Problem != "" {
 		return nil, errf("%s", svc.Problem)
@@ -421,8 +421,8 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		// Erreur et non simple « ignoré » : un `down` partiel ou une pile mal désignée ne doit pas passer inaperçu.
 		// Signalé une fois (comme toute erreur) ; `hold` le fait taire si le service est retiré exprès. La commande
 		// conseillée reprend tous les `-f` : un simple `docker compose up -d` recréerait une pile à plusieurs fichiers de travers.
-		return nil, &Error{Kind: kindGone, Msg: fmt.Sprintf("aucun conteneur, même arrêté (down partiel ?) ; "+
-			"« %s » le recrée, « dockbump hold %s » si c'est voulu", strings.Join(with(base(svc), "up", "-d", svc.Service), " "), svc.Name)}
+		return nil, &Error{Kind: kindGone, Msg: fmt.Sprintf("aucun conteneur n'existe pour ce service. "+
+			"Pour le recréer : %s. Si c'est voulu : sudo dockbump hold %s", strings.Join(with(base(svc), "up", "-d", svc.Service), " "), svc.Name)}
 	}
 	status, name, err := u.containerStatus(cid)
 	if err != nil {
@@ -430,7 +430,7 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	}
 	if !contains(runningStates, status) {
 		// un service arrêté (volontairement) n'est touché en rien : ni registre, ni mise à jour, ni veille, ni nettoyage
-		return &Eval{Svc: svc, Status: "skipped", Kind: "stopped", Detail: fmt.Sprintf("conteneur arrêté (%s), non touché", status)}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "stopped", Detail: fmt.Sprintf("conteneur arrêté (%s), non vérifié", status)}, nil
 	}
 	ref, err := u.imageRef(svc)
 	if err != nil {
@@ -438,19 +438,19 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	}
 	_, tag, pinned := textutil.SplitRef(ref)
 	if pinned != "" {
-		return &Eval{Svc: svc, Status: "skipped", Kind: "pinned", Detail: "image épinglée par digest dans le compose (gérée à la main)", Ref: ref}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "pinned", Detail: "image épinglée : sa version est figée dans le fichier compose", Ref: ref}, nil
 	}
 	if textutil.IsFloating(tag) && svc.Mode == "auto" {
 		u.log(fmt.Sprintf("  avertissement : %s suit l'étiquette flottante « %s » ; préférez une étiquette de version mineure", svc.Name, tag))
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "suit l'étiquette flottante « " + textutil.CleanText(tag, 40) + " » en mode auto : préférez une étiquette de version mineure"})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "installation automatique avec l'étiquette « " + textutil.CleanText(tag, 40) + " », qui peut changer de version majeure. Préférez une étiquette comme « 1.2 »"})
 	}
 	remote, err := u.remoteDigest(ref)
 	if err != nil {
 		if ok, aerr := u.registry.Available(ref); aerr == nil && !ok {
 			// Ni une panne ni une erreur à répéter : le registre ne connaît pas l'image (construite sur l'hôte, ou privée
 			// sans identifiants lisibles par l'outil). Rien à surveiller ; dit une fois et dans l'état des services.
-			why := "image introuvable sur son registre (construite sur l'hôte, ou privée sans identifiants lisibles) : rien à surveiller"
-			u.alert(quiet(svc), []string{"absent:" + svc.Name + ":" + ref}, "Service non surveillé : "+svc.Name, why, "info", "INFO registre", "info")
+			why := "image introuvable sur son registre : elle est privée, ou construite sur ce serveur"
+			u.alert(quiet(svc), []string{"absent:" + svc.Name + ":" + ref}, "Service non vérifié : "+svc.Name, why, "info", "INFO registre", "info")
 			return &Eval{Svc: svc, Status: "skipped", Kind: "absent", Detail: why, Ref: ref}, nil
 		}
 		return nil, err
@@ -460,7 +460,7 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		return nil, err
 	}
 	if len(local) == 0 {
-		return &Eval{Svc: svc, Status: "skipped", Kind: "local", Detail: "image locale sans digest (construite ici ?)", Ref: ref}, nil
+		return &Eval{Svc: svc, Status: "skipped", Kind: "local", Detail: "image locale, absente des registres", Ref: ref}, nil
 	}
 	if contains(local, remote) {
 		return &Eval{Svc: svc, Status: "uptodate", Ref: ref, Remote: remote, OldImageID: imageID, OldDigest: local[0], OldName: name}, nil

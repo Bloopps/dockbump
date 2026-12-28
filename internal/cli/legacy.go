@@ -138,10 +138,10 @@ func legacyWebhook(env *Env, p paths.Paths, pal palette, log func(string)) {
 		return
 	}
 	if _, err := notify.SetWebhook(p.Webhook, p.WebhookFmt, false, func() (string, error) { return string(b), nil }, env.Probe, func(string) {}); err != nil {
-		log(" " + pal.warn("⚠") + " adresse de notification de la version 0.1 non reprise (illisible) : sudo dockbump set-webhook")
+		log(" " + pal.warn("⚠") + " Adresse de notification de la version 0.1 illisible. Pour l'enregistrer : sudo dockbump set-webhook")
 		return
 	}
-	log(" " + pal.ok("✓") + " adresse de notification de la version 0.1 reprise")
+	log(" " + pal.ok("✓") + " Adresse de notification de la version 0.1 reprise")
 }
 
 // legacyNotice : ce que l'ancien fichier réglait et qui n'est pas repris.
@@ -150,7 +150,7 @@ func legacyNotice(pal palette, p paths.Paths, old *legacy, log func(string)) {
 		return
 	}
 	if len(old.lost) > 0 {
-		log(" " + pal.warn("⚠") + " réglages de la version 0.1 à revoir (sudo dockbump edit) : " + strings.Join(old.lost, ", "))
+		log(" " + pal.warn("⚠") + " Réglages de la version 0.1 à revoir avec sudo dockbump edit : " + strings.Join(old.lost, ", "))
 	}
-	log("   " + pal.dim("l'ancien fichier reste en place, il n'est plus lu : "+config.OldFile(p.Config)))
+	log("   " + pal.dim("Ancien fichier conservé, plus utilisé : "+config.OldFile(p.Config)))
 }

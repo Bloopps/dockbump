@@ -26,7 +26,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 		return "sudo env DOCKER_CONFIG=" + dockerConfig + " docker login " + host + " -u <compte> --password-stdin"
 	}
 	sections := []viewSection{
-		{"Faites", "fait", v.Done, []string{updater.MarkFail, updater.MarkOK}},
+		{"Mises à jour", "fait", v.Done, []string{updater.MarkFail, updater.MarkOK}},
 		{"Nouvelles versions", "nouvelle version", v.New, []string{updater.MarkReady, updater.MarkWarn, updater.MarkWait}},
 		{"À lire", "à lire", v.Read, []string{updater.MarkSec, updater.MarkPlugin, updater.MarkWeak}},
 		{"À vérifier", "à vérifier", v.Check, []string{updater.MarkErr, updater.MarkWarn, updater.MarkGuess, updater.MarkInfo}},
@@ -57,7 +57,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 			head += " · limité à " + strings.Join(v.Scope, ", ")
 		}
 		if !v.Apply {
-			head += " (observation : rien n'est installé)"
+			head += " (rien n'est installé)"
 		}
 		log(head)
 		for _, s := range sections {
@@ -77,7 +77,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 			log("à jour : " + strings.Join(upToDate, ", "))
 		}
 		if len(excluded) > 0 {
-			log("écartés d'office : " + strings.Join(excluded, " ; "))
+			log("non suivis : " + strings.Join(excluded, " ; "))
 		}
 		return
 	}
@@ -91,10 +91,10 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 		head += pal.dim(" · limité à " + strings.Join(v.Scope, ", "))
 	}
 	if !v.Apply {
-		note := pal.dim(" · observation : rien n'est installé")
+		note := pal.dim(" · rien n'est installé")
 		if width > 0 && visible(head+note) > width {
 			log(head)
-			head = " " + strings.Repeat(" ", visible("dockbump · "+cmd)+3) + pal.dim("observation : rien n'est installé") // sous le nombre de services
+			head = " " + strings.Repeat(" ", visible("dockbump · "+cmd)+3) + pal.dim("rien n'est installé") // sous le nombre de services
 		} else {
 			head += note
 		}
@@ -127,10 +127,10 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 			}
 		}
 	} else if v.Services > 0 {
-		log(" " + pal.dim("aucun service à jour"))
+		log(" " + pal.dim("Aucun service à jour"))
 	}
 	if len(excluded) > 0 {
-		label := fmt.Sprintf("Écartés d'office (%d)", len(v.Excluded))
+		label := fmt.Sprintf("Non suivis (%d)", len(v.Excluded))
 		first := true
 		for _, e := range excluded {
 			for _, l := range wrapWords(e, width-26) {
@@ -163,7 +163,7 @@ func renderFrames(p palette, v *updater.View, cmd, when string, sections []viewS
 		log(" " + head + "  " + p.dim(l))
 	}
 	log("")
-	colors := map[string]string{"Faites": p.green(), "À vérifier": p.amber()}
+	colors := map[string]string{"Mises à jour": p.green(), "À vérifier": p.amber()}
 	for _, s := range sections {
 		if len(s.facts) == 0 {
 			continue
@@ -189,10 +189,10 @@ func renderFrames(p palette, v *updater.View, cmd, when string, sections []viewS
 		}
 		log(p.end(""))
 	} else if v.Services > 0 {
-		log(" " + p.dim("aucun service à jour"))
+		log(" " + p.dim("Aucun service à jour"))
 	}
 	if len(excluded) > 0 {
-		log(p.titled(p.grey(), "Écartés d'office", strconv.Itoa(len(v.Excluded))))
+		log(p.titled(p.grey(), "Non suivis", strconv.Itoa(len(v.Excluded))))
 		for _, e := range excluded {
 			for _, l := range wrapWords(e, p.inner()) {
 				log(p.bar(p.dim(l)))
@@ -278,7 +278,7 @@ func rank(order []string, mark string) int {
 
 func countOf(s viewSection, n int) string {
 	switch s.title {
-	case "Faites":
+	case "Mises à jour":
 		fails := 0
 		for _, f := range s.facts {
 			if f.Mark == updater.MarkFail {
@@ -362,15 +362,16 @@ func colorVersions(pal palette, items []string) []string {
 	return out
 }
 
-// excludedGroups : « base de données : immich/database, portabase/db », une entrée par raison, dans l'ordre d'arrivée.
+// excludedGroups : « image locale : boutique/api, boutique/web », une entrée par raison, dans l'ordre d'arrivée.
 func excludedGroups(facts []updater.Fact) []string {
 	var reasons []string
 	names := map[string][]string{}
 	for _, f := range facts {
-		if _, ok := names[f.Text]; !ok {
-			reasons = append(reasons, f.Text)
+		why := shortReason(f.Text)
+		if _, ok := names[why]; !ok {
+			reasons = append(reasons, why)
 		}
-		names[f.Text] = append(names[f.Text], f.Who)
+		names[why] = append(names[why], f.Who)
 	}
 	out := make([]string, len(reasons))
 	for i, r := range reasons {

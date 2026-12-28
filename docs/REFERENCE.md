@@ -232,7 +232,7 @@ ligne pour les services à jour et une pour ceux écartés d'office.
 | À lire | 🔒 avis de sécurité et notes de release qui annoncent des failles corrigées (une ligne par service, identifiants, liens) · 🧩 plugin Traefik en retard, avec le résultat des contrôles, et surveillance d'un plugin installé · · signal faible (« security » sans faille nommée) |
 | À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `docker login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, étiquette flottante en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
 | À jour | `nom version`, tous |
-| Écartés d'office | par raison (base de données, image construite localement, épinglée par digest…) |
+| Écartés d'office | par raison (base de données, image construite sur ce serveur, épinglée par digest…) |
 
 Les lignes identiques de plusieurs services d'une pile n'en font qu'une (`boutique (5 services)`, puis leur liste). Au terminal,
 la vue est en bandeau et repliée à sa largeur, sauf les commandes et les liens, jamais coupés. Ailleurs (journal systemd, tube),
@@ -376,7 +376,7 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[pile]`.
 
 | Fait | Source, dans l'ordre | Si rien n'est trouvé |
 |---|---|---|
-| Services d'une pile suivie | conteneurs du projet Compose (étiquette `com.docker.compose.project`), y compris arrêtés ; conteneurs ponctuels (`run`) ignorés | ERREUR « pile suivie introuvable » |
+| Services d'une pile suivie | conteneurs du projet Compose (étiquette `com.docker.compose.project`), y compris arrêtés ; conteneurs ponctuels (`run`) ignorés | ERREUR « application introuvable » |
 | Dossier, fichiers `-f`, `--env-file`, `-p` | étiquettes Compose **du conteneur lui-même** (`project.working_dir`, `project.config_files`, `project.environment_file`, `project`) | ERREUR pour ce service |
 | Image cible | `docker compose config` (ce que `up` appliquera ; jamais journalisé) | ERREUR |
 | Ordre dans une pile | `depends_on` du compose, à défaut étiquette `com.docker.compose.depends_on` ; dépendances d'abord, à égalité ordre alphabétique ; cycle signalé | ordre alphabétique |
@@ -394,7 +394,7 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[pile]`.
 - images construites localement (`build` dans le compose, ou image sans empreinte de registre) ; avec le stockage d'images
   containerd, une image construite sur l'hôte porte aussi une empreinte : c'est alors le registre qui tranche (image introuvable :
   « Service non surveillé », dit une fois, pas une erreur à chaque passage) ;
-- image épinglée par digest dans le compose (gérée à la main) ;
+- image épinglée : sa version est figée dans le fichier compose ;
 - services listés dans `ignorer`.
 
 Une image **privée** (ghcr.io…) n'est lisible que si l'outil a des identifiants : `DOCKER_CONFIG` de l'unité (section « Fichiers de

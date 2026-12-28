@@ -144,7 +144,7 @@ func TestRevert_AsksForConfirmationAndNothingIsDoneWithoutIt(t *testing.T) {
 	b.eq(b.containerImage("/stack/traefik", "traefik"), id(2))
 	// le résumé et l'avertissement unique sont dits avant la question
 	b.in("traefik : 3.6.3 → 3.6.2", b.logtext())
-	b.in("si 3.6.3 a migré ses données, 3.6.2 peut ne pas les relire", b.logtext())
+	b.in("si 3.6.3 a converti ses données, 3.6.2 pourrait ne plus les lire", b.logtext())
 	// confirmé
 	rc, _ = b.revert(u, func(string) bool { return true })
 	b.eq(rc, 0)
@@ -160,7 +160,7 @@ func TestRevert_DryRunChangesNothing(t *testing.T) {
 	rc, err := b.revert(dry, func(string) bool { t.Error("pas de question en simulation"); return true })
 	b.eq(err, nil)
 	b.eq(rc, 0)
-	b.in("simulation", b.logtext())
+	b.in("Simulation", b.logtext())
 	for _, c := range b.world.Calls[mark:] {
 		b.ok(!(len(c) > 1 && (c[1] == "pull" || c[1] == "tag" || slices.Contains(c, "up"))), strings.Join(c, " "))
 	}
@@ -189,7 +189,7 @@ func TestRevert_RefusesAnUnknownServiceAndNothingInTheJournal(t *testing.T) {
 	b2.traefik()
 	b2.newRemote(1)
 	u2 := b2.make([]M{svc(nil)})
-	b2.refused(u2, "rien dans le journal")
+	b2.refused(u2, "aucune mise à jour faite par dockbump")
 }
 
 func TestRevert_RefusesWhenTheImageChangedSinceTheUpdate(t *testing.T) {
@@ -218,7 +218,7 @@ func TestRevert_RefusesWhenTheComposeNowNamesAnotherImage(t *testing.T) {
 	b, u := updated(t, true)
 	b.world.Compose["/stack/traefik"]["traefik"] = "traefik:v3.7"
 	b.world.Tags["traefik:v3.7"] = id(2)
-	b.refused(u, "l'image du compose a changé")
+	b.refused(u, "l'image indiquée dans le fichier compose a changé")
 }
 
 func TestRevert_RefusesAPausedServiceAStoppedContainerAndALostPreviousImage(t *testing.T) {
@@ -233,7 +233,7 @@ func TestRevert_RefusesAPausedServiceAStoppedContainerAndALostPreviousImage(t *t
 	for i := range u.state.Journal {
 		u.state.Journal[i].FromDigest = ""
 	}
-	b.refused(u, "n'est plus sur le disque")
+	b.refused(u, "n'est plus disponible")
 }
 
 func TestRevert_WhatAFailedUpdateDidNotChangeCannotBeUndone(t *testing.T) {
@@ -259,7 +259,7 @@ func TestRevert_AFailedVerificationAlertsAndStops(t *testing.T) {
 	b.in("restarting", j[1].Text)
 	c := b.posted()
 	b.in("Retour impossible", c)
-	b.in("Aucun retour arrière automatique", c)
+	b.in("dockbump ne tente rien de plus", c)
 	// l'empreinte quittée reste « déjà tentée » : le retour est voulu
 	b.eq(u.state.Get("traefik:v3.6").Failed, true)
 }
@@ -298,7 +298,7 @@ func TestRevert_NextAutoPassSkipsTheLeftDigestButTakesANewerOne(t *testing.T) {
 	b.eq(len(b.upCommands()), upsBefore, "la version quittée n'est pas réinstallée")
 	b.eq(b.containerImage("/stack/traefik", "traefik"), id(1))
 	b.eq(len(u2.View().New), 1)
-	b.in("écartée par votre retour en arrière", u2.View().New[0].Text)
+	b.in("refusée par votre retour en arrière", u2.View().New[0].Text)
 	b.notIn("sans succès", u2.View().New[0].Text)
 	// une version plus récente sort : elle est installée
 	b.newRemote(3)
@@ -322,7 +322,7 @@ func TestRevert_AGroupIsRevertedAsAWholeAndNeverPartly(t *testing.T) {
 	b := newBase(t)
 	u := b.make(b.stack(2), mk{Settings: M{"default_cooldown": "0"}})
 	b.eq(b.cycle(u, true), 0)
-	b.refused(u, "migrate est mis à jour avec web (même image) : sudo dockbump revert migrate web", "migrate")
+	b.refused(u, "Les services migrate, web utilisent la même image et reviennent en arrière ensemble", "migrate")
 	rc, err := u.RevertCmd([]string{"web", "migrate"}, nil)
 	b.eq(err, nil)
 	b.eq(rc, 0, b.logtext())
@@ -338,7 +338,7 @@ func TestRevert_TwoUnrelatedServicesAreRefused(t *testing.T) {
 	b.world.Registry["ghcr.io/example/other:1"] = manifest(2)
 	u := b.make([]M{svc(nil), svcN("other", "/stack/other", "", nil)}, mk{Settings: M{"default_cooldown": "0"}})
 	b.eq(b.cycle(u, true), 0)
-	b.refused(u, "un seul service à la fois", "traefik", "other")
+	b.refused(u, "ne se mettent pas à jour ensemble", "traefik", "other")
 }
 
 func TestRevert_AMemberNeverTouchedIsSkippedNotRefused(t *testing.T) {

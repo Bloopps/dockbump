@@ -227,15 +227,7 @@ func (s *setup) askAlertScreen(in *secretInput) error {
 	}
 }
 
-func formatName(format string) string {
-	switch format {
-	case notify.FormatDiscord:
-		return "Discord"
-	case notify.FormatNtfy:
-		return "ntfy"
-	}
-	return "webhook"
-}
+func formatName(format string) string { return notify.FormatName(format) }
 
 // askPage : la page n'a pas de mot de passe, elle n'est activée que sur un « oui ».
 func (s *setup) askPage() error {

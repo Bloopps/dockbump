@@ -30,13 +30,13 @@ func TestDetected_ProblemIsAnErrorReportedOnce(t *testing.T) {
 	b := newBase(t)
 	b.traefik()
 	u := b.make([]M{svc(nil)})
-	u.cfg.Services[0].Problem = "déclaré dans le compose, aucun conteneur (même arrêté)"
+	u.cfg.Services[0].Problem = "présent dans le fichier compose, mais aucun conteneur n'existe"
 	calls := len(b.world.Calls)
 	b.eq(b.cycle(u, true), 1)
 	b.eq(len(b.world.Calls), calls, "aucune commande pour un service en problème")
-	b.in("aucun conteneur (même arrêté)", b.posted())
+	b.in("aucun conteneur n'existe", b.posted())
 	b.cycle(u, true)
-	b.eq(strings.Count(b.posted(), "aucun conteneur (même arrêté)"), 1, "une seule fois")
+	b.eq(strings.Count(b.posted(), "aucun conteneur n'existe"), 1, "une seule fois")
 }
 
 // Image que le registre ne connaît pas (construite sur l'hôte, ou privée sans identifiants) : ignorée avec sa
@@ -48,10 +48,10 @@ func TestDetected_ImageUnknownToRegistryIsSkippedNotAnError(t *testing.T) {
 	b.absent = map[string]bool{"traefik:v3.6": true}
 	u := b.make([]M{svc(nil)}, mk{Tool: "regctl"})
 	b.eq(b.cycle(u, true), 0, "pas une erreur")
-	b.in("Service non surveillé : traefik", b.posted())
+	b.in("Service non vérifié : traefik", b.posted())
 	b.in("introuvable sur son registre", b.posted())
 	b.cycle(u, true)
-	b.eq(strings.Count(b.posted(), "Service non surveillé"), 1)
+	b.eq(strings.Count(b.posted(), "Service non vérifié"), 1)
 	b.absent = map[string]bool{}
 	b.eq(b.cycle(b.make([]M{svc(nil)}, mk{Tool: "regctl"}), true), 1, "le registre connaît l'image : la panne reste une erreur")
 }
@@ -89,7 +89,7 @@ func TestDetected_NewServiceAnnouncedOnce(t *testing.T) {
 	b.in(`ignorer = ["worker"] dans [app]`, b.posted())
 	pass("web", "worker")
 	b.eq(strings.Count(b.posted(), "Nouveau service"), 1)
-	pass() // pile introuvable à ce passage
+	pass() // pile introuvable pendant cette vérification
 	st, _ := state.Load(b.statePath)
 	b.eq(st.Stacks["app"].Services, []string{"web", "worker"}, "mémoire gardée")
 	pass("web", "worker")

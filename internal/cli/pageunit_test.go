@@ -26,9 +26,9 @@ func TestMigratePageUnit(t *testing.T) {
 	if code := r.run("migrate"); code != 0 {
 		t.Fatalf("code %d : %s", code, r.out)
 	}
-	r.must("dockbump-page.service : absente")
+	r.must("dockbump-page.service n'est pas installée")
 	r.must("+ExecStart=/usr/local/sbin/dockbump page")
-	r.must("page de suivi non installée")
+	r.must("La page web n'a pas été installée")
 	if _, there := exists(unit); there {
 		t.Fatal("unité écrite malgré le refus")
 	}
@@ -61,12 +61,12 @@ func TestMigratePageUnit(t *testing.T) {
 	if join(r.docker.mutated) != "systemctl daemon-reload" {
 		t.Fatalf("commandes : %v (ni enable ni start)", r.docker.mutated)
 	}
-	r.must("pour l'activer : sudo systemctl enable --now dockbump-page.service")
+	r.must("Pour activer la page web :\n    sudo systemctl enable --now dockbump-page.service")
 
 	// installée : plus rien à proposer
 	r.fresh()
 	r.run("migrate", "--yes")
-	r.must("unités systemd à jour")
+	r.must("unités systemd sont à jour")
 }
 
 func TestMigratePageUnitOlderVersionKeepsTheChosenPort(t *testing.T) {
@@ -101,7 +101,7 @@ func TestMigratePageUnitOlderVersionKeepsTheChosenPort(t *testing.T) {
 	os.WriteFile(unit, []byte(strings.Replace(renderUnit(r.env, deploy.PageService), "RestartSec=10s", "RestartSec=30s", 1)), 0o644)
 	r.fresh()
 	r.run("migrate", "--yes")
-	r.must("unités systemd à jour")
+	r.must("unités systemd sont à jour")
 	if b, _ := os.ReadFile(unit); !strings.Contains(string(b), "RestartSec=30s") {
 		t.Fatal("unité adaptée de la version courante écrasée")
 	}

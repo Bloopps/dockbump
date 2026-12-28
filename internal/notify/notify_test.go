@@ -245,7 +245,7 @@ func TestNotifierDiscordPayloadAndSecretNeverLogged(t *testing.T) {
 	}
 	(&Notifier{URLFile: uf, Format: FormatDiscord, Log: func(s string) { logs = append(logs, s) }, Post: boom}).Send("t", "m", "info")
 	joined := strings.Join(logs, "\n")
-	if !strings.Contains(joined, "non envoyée") {
+	if !strings.Contains(joined, "n'a pas pu être envoyé") {
 		t.Errorf("l'échec doit être journalisé : %q", joined)
 	}
 	if strings.Contains(joined, "TOP-SECRET") || strings.Contains(joined, "discord.test") {
@@ -348,7 +348,7 @@ func TestNotifierDryRunOnlyLogs(t *testing.T) {
 	var logs []string
 	n := &Notifier{URLFile: writeURLFile(t, "https://x.test/t"), Format: FormatDiscord, DryRun: true, Log: func(s string) { logs = append(logs, s) }, Post: recorder(&got)}
 	n.Send("Titre", "m", "info")
-	if len(got) != 0 || !slices.Equal(logs, []string{"[simulation] notification : Titre"}) {
+	if len(got) != 0 || !slices.Equal(logs, []string{"Simulation, message non envoyé : Titre"}) {
 		t.Errorf("%v %v", got, logs)
 	}
 }
@@ -396,7 +396,7 @@ func TestSetWebhookURLIsWrittenWith600AndNeverPrinted(t *testing.T) {
 	if info, _ := os.Stat(target); info.Mode().Perm() != 0o600 {
 		t.Errorf("droits %o", info.Mode().Perm())
 	}
-	if strings.Contains(out, "AbCdEfGh") || strings.Contains(out, "123456789012345678") || !strings.Contains(out, "format détecté : discord") {
+	if strings.Contains(out, "AbCdEfGh") || strings.Contains(out, "123456789012345678") || !strings.Contains(out, "Adresse enregistrée (Discord)") {
 		t.Errorf("sortie : %q", out)
 	}
 	entries, _ := os.ReadDir(filepath.Dir(target))
@@ -506,7 +506,7 @@ func TestSetWebhookDryRunWritesNothing(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Dir(target)); statErr == nil {
 		t.Error("pas même le dossier")
 	}
-	if !strings.Contains(out, "[simulation]") || strings.Contains(out, "AbCdEfGh") {
+	if !strings.Contains(out, "Simulation : ") || strings.Contains(out, "AbCdEfGh") {
 		t.Errorf("sortie : %q", out)
 	}
 }

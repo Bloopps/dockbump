@@ -13,6 +13,7 @@ import (
 	"github.com/Bloopps/dockbump/internal/page"
 	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/selfupdate"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // `uninstall` retire tout ce que l'outil a posé : minuteur, page, unités systemd, binaire, réglages, état. Il ne supprime que
@@ -94,7 +95,7 @@ func matchAny(patterns []string, name string) bool {
 // planUninstall relève ce qui est installé. Rien n'est modifié ici.
 func planUninstall(env *Env, p paths.Paths, keepData bool) (uninstallPlan, error) {
 	var pl uninstallPlan
-	units := removal{what: "unités systemd"}
+	units := removal{what: "services systemd"}
 	for _, u := range providedUnits() {
 		path := filepath.Join(env.UnitDir, u.name)
 		if present(path) {
@@ -122,8 +123,8 @@ func planUninstall(env *Env, p paths.Paths, keepData bool) (uninstallPlan, error
 		what, dir   string
 		files, dirs []string
 	}{
-		{"réglages, adresse de notification, jeton GitHub", p.ConfigDir, configFiles, nil},
-		{"historique, identifiants de registre, copies de sauvegarde", p.StateDir, stateFiles, stateDirs},
+		{"réglages, adresse de notification et jeton GitHub", p.ConfigDir, configFiles, nil},
+		{"historique, identifiants de registre et copies de sauvegarde", p.StateDir, stateFiles, stateDirs},
 	} {
 		if keepData {
 			if present(d.dir) {
@@ -163,23 +164,23 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 	log(pal.titled(pal.amber(), "À supprimer", ""))
 	log(pal.bar(""))
 	section := func(what string, paths, dirs []string) {
-		log(pal.bar(what))
+		log(pal.bar(textutil.UpperFirst(what)))
 		for _, l := range append(append([]string{}, paths...), dirs...) {
 			log(pal.bar("  " + pal.dim(l)))
 		}
 	}
 	if len(pl.binary) > 0 {
-		section("le programme dockbump lui-même", pl.binary, nil)
+		section("programme dockbump", pl.binary, nil)
 	}
 	for _, g := range pl.groups {
 		section(g.what, g.paths, g.dirs)
 	}
 	if len(pl.cache) > 0 {
-		section("certificat de la page de suivi", pl.cache, nil)
+		section("certificat de la page web", pl.cache, nil)
 	}
 	log(pal.end(""))
 	if len(pl.kept) > 0 {
-		log(pal.title("Laissé en place", ""))
+		log(pal.title("Conservé", ""))
 		for _, k := range pl.kept {
 			log(pal.bar(pal.dim(k)))
 		}
@@ -189,12 +190,12 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 	if pal.frame {
 		margin = " " // aligné sur les cadres
 	}
-	for _, l := range wrapWords("Vos conteneurs, vos images et vos fichiers compose ne sont pas touchés.", less(pal.width, 2)) {
+	for _, l := range wrapWords("Vos conteneurs, vos images et vos fichiers compose ne sont pas modifiés.", less(pal.width, 2)) {
 		log(margin + l)
 	}
 	if len(pl.binary) > 0 {
 		first := pal.warn("⚠") + " "
-		for _, l := range wrapWords("Le programme est supprimé aussi : la commande « dockbump » n'existera plus. Pour la retrouver, il faudra réinstaller.", less(pal.width, 4)) {
+		for _, l := range wrapWords("La commande « dockbump » n'existera plus. Pour l'utiliser de nouveau, il faudra la réinstaller.", less(pal.width, 4)) {
 			log(margin + first + l)
 			first = "  "
 		}
@@ -214,15 +215,15 @@ func stopUnits(run dockerx.Runner, units []string, log func(string)) error {
 			continue
 		}
 		if r := sys("disable", "--now", u); r.RC != 0 {
-			return fmt.Errorf("systemctl disable --now %s a échoué (%s) : rien n'est supprimé", u, shortErr(r))
+			return fmt.Errorf("L'unité %s n'a pas pu être arrêtée (%s).\nRien n'a été supprimé.", u, shortErr(r))
 		}
-		log("✓ arrêt de " + u)
+		log("✓ Arrêté : " + u)
 		what := "state"
 		if u == pageUnit {
 			what = "cache"
 		}
 		if r := sys("clean", "--what="+what, u); r.RC != 0 {
-			log("⚠ à faire à la main : sudo systemctl clean --what=" + what + " " + u + " (" + shortErr(r) + ")")
+			log("⚠ Les données de " + u + " n'ont pas pu être supprimées (" + shortErr(r) + ").\nPour les supprimer :\n  sudo systemctl clean --what=" + what + " " + u)
 		}
 	}
 	return nil
@@ -236,35 +237,38 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 	for _, d := range []string{p.ConfigDir, p.StateDir} {
 		// Ces dossiers peuvent venir de l'environnement. Avec STATE_DIRECTORY=/var/lib, « docker » serait celui de Docker lui-même.
 		if filepath.Base(d) != ownDir {
-			return 0, fmt.Errorf("%s n'est pas un dossier de dockbump (son nom doit être « %s ») : rien n'est supprimé", d, ownDir)
+			return 0, fmt.Errorf("%s n'est pas un dossier de dockbump : son nom doit être « %s ».\nRien n'a été supprimé.", d, ownDir)
 		}
 	}
 	keepData := sub.flags["--keep-data"]
+	pal := newPalette(env)
+	plain := log
+	log = pal.styled(plain)
 	pl, err := planUninstall(env, p, keepData)
 	if err != nil {
 		return 0, err
 	}
 	if pl.empty() {
-		log("dockbump n'est pas installé : rien à supprimer")
+		log("dockbump n'est pas installé. Il n'y a rien à supprimer.")
 		return 0, nil
 	}
-	pl.show(newPalette(env), log)
+	pl.show(pal, plain)
 	if g.dryRun {
-		log("[simulation] rien n'est supprimé")
+		log("Simulation : rien n'a été supprimé.")
 		return 0, nil
 	}
-	question := "Supprimer dockbump, ses réglages et son historique ? C'est définitif."
+	question := "Supprimer définitivement dockbump, ses réglages et son historique ?"
 	if keepData {
-		question = "Supprimer dockbump ? Les réglages et l'historique sont gardés."
+		question = "Supprimer dockbump en conservant les réglages et l'historique ?"
 	}
 	if !sub.flags["--yes"] && !newPrompter(env).yes(question) {
-		log("rien n'est supprimé")
+		log("Rien n'a été supprimé.")
 		return 0, nil
 	}
 	if present(p.StateDir) {
 		unlock, err := lock(p.Lock) // une mise à jour en cours ne doit pas être coupée
 		if errors.Is(err, errBusy) {
-			log("un passage est en cours : rien n'est supprimé, réessayer dans quelques minutes")
+			log("✗ Une vérification est en cours. Rien n'a été supprimé.\nRéessayez dans quelques minutes.")
 			return 1, nil
 		}
 		if err != nil {
@@ -283,7 +287,7 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 	remove := func(del func(string) error, path string) {
 		if err := del(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failed++
-			log("✗ " + path + " : " + err.Error())
+			log("✗ Suppression impossible : " + path + " (" + err.Error() + ")")
 		}
 	}
 	for _, grp := range pl.groups {
@@ -293,15 +297,15 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 		for _, d := range grp.dirs {
 			remove(os.Remove, d) // vide seulement
 		}
-		log("✓ " + grp.what)
+		log("✓ Supprimé : " + grp.what)
 	}
 	if len(pl.units) > 0 {
 		if r := run.Run([]string{"systemctl", "daemon-reload"}, true, 60*time.Second); r.RC != 0 {
-			log("⚠ à faire à la main : sudo systemctl daemon-reload (" + shortErr(r) + ")")
+			log("⚠ systemd n'a pas pu être rechargé (" + shortErr(r) + ").\nPour le recharger :\n  sudo systemctl daemon-reload")
 		}
 	}
 	if failed > 0 { // le binaire reste : la commande peut être relancée
-		log(fmt.Sprintf("%d élément(s) non supprimé(s) ; le programme est gardé pour pouvoir relancer la commande", failed))
+		log(fmt.Sprintf("✗ Désinstallation incomplète : %d %s.\nLe programme est conservé. Pour réessayer :\n  sudo dockbump uninstall", failed, plural(failed, "élément n'a pas pu être supprimé", "éléments n'ont pas pu être supprimés")))
 		return 1, nil
 	}
 	for _, b := range pl.binary {
@@ -311,16 +315,15 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 		return 1, nil
 	}
 	if len(pl.binary) > 0 {
-		log("✓ le programme dockbump lui-même")
+		log("✓ Supprimé : programme dockbump")
 	}
 	if env.Binary != "" && env.Binary != env.InstallBin && present(env.Binary) {
-		log("le fichier que vous venez de lancer reste à supprimer : " + env.Binary)
+		log("Le fichier que vous venez de lancer n'a pas été supprimé : " + env.Binary)
 	}
-	done := "dockbump est désinstallé : plus rien ne surveille ni ne met à jour vos applications"
+	log("✓ dockbump est désinstallé. Vos applications ne sont plus vérifiées ni mises à jour.")
 	if len(pl.kept) > 0 {
-		done += " (laissé en place : " + strings.Join(pl.kept, ", ") + ")"
+		log("Conservé : " + strings.Join(pl.kept, ", "))
 	}
-	log(done)
-	log("pour le réinstaller : https://github.com/" + selfupdate.Repo + "#installation")
+	log("Pour le réinstaller :\n  https://github.com/" + selfupdate.Repo + "#installation")
 	return 0, nil
 }

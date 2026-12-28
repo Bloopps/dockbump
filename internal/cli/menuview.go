@@ -230,6 +230,17 @@ func tail(s string, width int) string {
 	return s
 }
 
+// paint : un texte dans la couleur de son mode : prévenir en bleu, installer en jaune, ignorer estompé.
+func (p palette) paint(mode, s string) string {
+	switch mode {
+	case "notify":
+		return p.accent(s)
+	case "auto":
+		return p.warn(s)
+	}
+	return p.dim(s)
+}
+
 // valueColor : prévenir en bleu, auto en jaune (il installe), le reste estompé.
 func (p palette) valueColor(s, value string) string {
 	switch value {

@@ -72,7 +72,7 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 	for i, e := range todo {
 		names[i] = e.Svc.Name
 	}
-	u.log(fmt.Sprintf("mise à jour de %s : %s", unit, strings.Join(names, ", ")))
+	u.log("Installation en cours : " + strings.Join(names, ", "))
 	// Versions de départ lues avant tout changement : après un nettoyage, l'image précédente n'est plus là pour le dire.
 	before := map[*Eval]string{}
 	for _, e := range todo {
@@ -92,22 +92,14 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 	for _, t := range targets {
 		r := u.mutate(1800*time.Second, "docker", "pull", t.repo+"@"+t.digest)
 		if r.RC != 0 {
-			msg := fmt.Sprintf("%s: tirage de %s@%s impossible, rien n'a été modifié (%s)", unit, t.repo, short(t.digest), textutil.Truncate(textutil.Strip(r.Err), 150))
-			u.log(msg)
-			u.report.Add("echec", "Mise à jour impossible : "+unit, msg, "error")
-			u.recordIntact(todo, before, fmt.Sprintf("tirage de %s impossible (%s)", t.repo, textutil.Truncate(textutil.Strip(r.Err), 150)))
-			u.done(MarkFail, unit, fmt.Sprintf("tirage de %s impossible, rien n'a été modifié (%s)", t.repo, textutil.Truncate(textutil.Strip(r.Err), 150)), nil)
+			u.intact(unit, todo, before, "téléchargement impossible de l'image "+t.repo, textutil.Truncate(textutil.Strip(r.Err), 150))
 			return false
 		}
 	}
 	for _, t := range targets {
 		r := u.mutate(dockerxDefault, "docker", "tag", t.repo+"@"+t.digest, t.ref)
 		if r.RC != 0 {
-			msg := fmt.Sprintf("%s: étiquetage local de %s impossible, rien n'a été modifié", unit, t.ref)
-			u.log(msg)
-			u.report.Add("echec", "Mise à jour impossible : "+unit, msg, "error")
-			u.recordIntact(todo, before, "étiquetage local de "+t.ref+" impossible")
-			u.done(MarkFail, unit, "étiquetage local de "+t.ref+" impossible, rien n'a été modifié", nil)
+			u.intact(unit, todo, before, "préparation impossible de l'image "+t.ref, textutil.Truncate(textutil.Strip(r.Err), 150))
 			return false
 		}
 	}
@@ -149,7 +141,11 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 		sortStrings(ids)
 		text += "\nCorrectif de sécurité appliqué : " + strings.Join(ids, ", ")
 	}
-	u.log(fmt.Sprintf("%s: mise à jour réussie (%s)", unit, text))
+	if u.run.DryRun() {
+		u.log("Simulation : rien n'a été installé.")
+	} else {
+		u.log("✓ Mise à jour réussie : " + text)
+	}
 	first, more, _ := strings.Cut(text, "\n")
 	u.report.Add("maj", first, more, "ok")
 	u.cleanup(todo, oldOrder, oldIDs)
@@ -159,6 +155,17 @@ func (u *Updater) apply(unit string, todo []*Eval) bool {
 	}
 	u.done(MarkOK, unit, strings.Join(moves, ", "), lines)
 	return true
+}
+
+// intact : l'installation s'est arrêtée avant de toucher au moindre conteneur.
+func (u *Updater) intact(unit string, todo []*Eval, before map[*Eval]string, what, detail string) {
+	if detail != "" {
+		what += " (" + detail + ")"
+	}
+	u.log("✗ " + unit + " : " + what + ". Rien n'a été modifié.")
+	u.report.Add("echec", "Mise à jour impossible : "+unit, textutil.UpperFirst(what)+".\nRien n'a été modifié.", "error")
+	u.recordIntact(todo, before, what)
+	u.done(MarkFail, unit, what+". Rien n'a été modifié", nil)
 }
 
 // recordIntact journalise un échec qui n'a rien modifié (tirage ou étiquetage impossible) : le conteneur n'a pas bougé.
@@ -201,10 +208,10 @@ func (u *Updater) cleanup(todo []*Eval, order []string, oldIDs map[string]string
 			continue
 		}
 		if r.RC == 0 {
-			u.log(fmt.Sprintf("  nettoyage : image précédente de %s supprimée (%s)", ref, textutil.ShortID(old)))
+			u.log(fmt.Sprintf("  image précédente de %s supprimée (%s)", ref, textutil.ShortID(old)))
 			u.doing = append(u.doing, fmt.Sprintf("image précédente supprimée (%s)", textutil.ShortID(old)))
 		} else {
-			u.log(fmt.Sprintf("  nettoyage : image précédente de %s conservée (%s)", ref, textutil.CleanText(r.Err, 120)))
+			u.log(fmt.Sprintf("  image précédente de %s conservée (%s)", ref, textutil.CleanText(r.Err, 120)))
 			u.doing = append(u.doing, fmt.Sprintf("image précédente conservée (%s)", textutil.CleanText(r.Err, 120)))
 		}
 	}
@@ -256,16 +263,17 @@ func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target, ver
 			untouchedEvals = append(untouchedEvals, e)
 		}
 	}
-	u.recordIntact(untouchedEvals, versions, "pas touché : un service précédent de l'unité ne repart pas")
+	u.recordIntact(untouchedEvals, versions, "non modifié : un autre service de la même mise à jour ne démarre pas")
 	lines := []string{
-		failed + " ne repart pas avec la nouvelle image. Aucun retour arrière automatique : intervention manuelle.",
-		"Images précédentes conservées : " + strings.Join(before, ", ") + ".",
-		"Pour revenir : `sudo dockbump revert " + strings.Join(touchedNames, " ") + "`.",
+		failed + " ne démarre pas avec la nouvelle image. dockbump ne revient jamais seul en arrière : c'est à vous de décider.",
+		"Image précédente conservée : " + strings.Join(before, ", ") + ".",
+		"Pour revenir : `sudo dockbump revert " + strings.Join(touchedNames, " ") + "`",
 	}
 	if len(untouched) > 0 {
-		lines = append(lines, "Pas touchés : "+strings.Join(untouched, ", ")+".")
+		lines = append(lines, "Non modifiés : "+strings.Join(untouched, ", ")+".")
 	}
-	u.log(unit + ": " + strings.Join(lines, " "))
+	u.log("✗ " + failed + " ne démarre pas avec la nouvelle image : " + touched[len(touched)-1].VerifyText + ".\n" + lines[1] +
+		"\nPour revenir à la version précédente :\n  sudo dockbump revert " + strings.Join(touchedNames, " "))
 	title := failed
 	if unit != failed {
 		title = fmt.Sprintf("%s (%s)", unit, failed)
@@ -273,7 +281,7 @@ func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target, ver
 	u.report.Add("echec", title, strings.Join(lines, "\n"), "error")
 	more := append(u.doing, lines[1:]...) // la raison de l'échec d'abord
 	u.doing = nil
-	text := "ne repart pas avec la nouvelle image : aucun retour arrière automatique, intervention manuelle"
+	text := "ne démarre pas avec la nouvelle image"
 	if unit != failed {
 		text = failed + " " + text
 	}

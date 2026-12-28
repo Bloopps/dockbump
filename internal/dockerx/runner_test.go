@@ -130,7 +130,7 @@ func TestRunnerDryRunOnlyPrints(t *testing.T) {
 	if res.RC != 0 || len(out) != 1 {
 		t.Fatalf("%+v %v", res, out)
 	}
-	if want := `[simulation] /definitely/not/a/command 'x y' 'it'"'"'s' ''`; out[0] != want {
+	if want := `Simulation, non exécuté : /definitely/not/a/command 'x y' 'it'"'"'s' ''`; out[0] != want {
 		t.Errorf("%q ; attendu %q", out[0], want)
 	}
 	if !r.DryRun() {

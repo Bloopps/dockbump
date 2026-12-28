@@ -86,7 +86,7 @@ func TestUninstallRemovesEverythingItInstalledAndNothingElse(t *testing.T) {
 		t.Fatalf("commandes : %s", got)
 	}
 	r.must("dockbump est désinstallé")
-	r.must("Vos conteneurs, vos images et vos fichiers compose ne sont pas touchés.")
+	r.must("Vos conteneurs, vos images et vos fichiers compose ne sont pas modifiés.")
 	r.fresh()
 	if code := r.run("uninstall"); code != 0 {
 		t.Fatalf("seconde fois : code %d", code)
@@ -111,7 +111,7 @@ func TestUninstallAsksAndSimulates(t *testing.T) {
 		}
 		r.must("À supprimer")
 		r.must(filepath.Join(r.stateDir, "docker"))
-		r.must("rien n'est supprimé")
+		r.must("ien n'a été supprimé") // « Rien… » après un refus, « Simulation : rien… » en simulation
 		if got := tree(t, r.dir); !slices.Equal(got, before) || len(r.docker.mutated) != 0 {
 			t.Fatalf("%q %v a modifié : %v %v", c.in, c.args, got, r.docker.mutated)
 		}
@@ -125,18 +125,18 @@ func TestUninstallAsksAndSimulates(t *testing.T) {
 
 // Avant la question, on sait que la commande elle-même va disparaître, si les réglages restent, et ce que systemd effacera.
 func TestUninstallWarnsThatTheProgramGoesToo(t *testing.T) {
-	const gone = "la commande « dockbump » n'existera plus"
+	const gone = "La commande « dockbump » n'existera plus"
 	r := uninstallRig(t)
 	cert := filepath.Join(r.env.CacheDir, "dockbump-page")
 	write(t, filepath.Join(cert, "certificat.pem"))
 	for _, c := range []struct {
 		args     []string
 		question string
-	}{{[]string{"uninstall"}, "ses réglages et son historique ? C'est définitif."}, {[]string{"uninstall", "--keep-data"}, "Les réglages et l'historique sont gardés."}} {
+	}{{[]string{"uninstall"}, "ses réglages et son historique ?"}, {[]string{"uninstall", "--keep-data"}, "en conservant les réglages et l'historique ?"}} {
 		r.fresh()
 		r.env.Stdin = strings.NewReader("n\n")
 		r.run(c.args...)
-		for _, s := range []string{"le programme dockbump lui-même", gone, cert, c.question} {
+		for _, s := range []string{"Programme dockbump", gone, cert, c.question} {
 			r.must(s)
 		}
 		if out := r.out.String(); strings.Index(out, gone) > strings.Index(out, c.question) {
@@ -145,7 +145,7 @@ func TestUninstallWarnsThatTheProgramGoesToo(t *testing.T) {
 	}
 	r.fresh()
 	r.run("uninstall", "--yes")
-	r.must("pour le réinstaller : https://github.com/Bloopps/dockbump#installation")
+	r.must("Pour le réinstaller :\n  https://github.com/Bloopps/dockbump#installation")
 }
 
 func TestUninstallKeepData(t *testing.T) {
@@ -168,7 +168,7 @@ func TestUninstallKeepData(t *testing.T) {
 	if present(r.env.InstallBin) || present(filepath.Join(r.env.UnitDir, "dockbump.timer")) {
 		t.Fatal("programme ou unité encore là")
 	}
-	r.must("Laissé en place")
+	r.must("Conservé")
 }
 
 // Réinstaller sur des réglages gardés : ils sont repris tels quels, et ce qui reste à faire (le minuteur est arrêté) est dit.
@@ -188,7 +188,7 @@ func TestInitAfterUninstallKeepData(t *testing.T) {
 	r.must("Réglages existants conservés : " + r.cfg)
 	r.must("Installation terminée")
 	r.must(timerOnCmd)
-	r.mustNot("Aucune modification")
+	r.mustNot("Rien n'a été modifié")
 	if mode, _ := schedule(r.env); mode != passRun {
 		t.Fatalf("passage automatique : %q", mode)
 	}
@@ -260,7 +260,7 @@ func TestUninstallWaitsForARunningPassage(t *testing.T) {
 	if code := r.run("uninstall", "--yes"); code != 1 {
 		t.Fatalf("code %d", code)
 	}
-	r.must("un passage est en cours")
+	r.must("Une vérification est en cours")
 	if got := tree(t, r.dir); !slices.Equal(got, before) || len(r.docker.mutated) != 0 {
 		t.Fatalf("modifié pendant un passage : %v", got)
 	}

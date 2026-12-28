@@ -41,9 +41,9 @@ func (k check) id() string {
 // checkIDs : nature de chaque contrôle, d'après son libellé (les réseaux : « net »).
 var checkIDs = map[string]string{
 	"Docker": "docker", "Docker Compose (plugin)": "compose", "Lecture des registres": "registry",
-	"Dossier de configuration": "cfgdir", "Compte": "account", "Binaire": "bin", "Fichier de configuration": "cfgfile",
-	"Dossier d'état": "statedir", "Identifiants du registre": "creds",
-	"Webhook de notification": "webhook", "Jeton GitHub": "token", "Unités systemd": "units", "Minuteur": "timer",
+	"Dossier des réglages": "cfgdir", "Compte": "account", "Binaire": "bin", "Fichier des réglages": "cfgfile",
+	"Dossier de l'historique": "statedir", "Identifiants du registre": "creds",
+	"Adresse de notification": "webhook", "Jeton GitHub": "token", "Unités systemd": "units", "Minuteur": "timer",
 }
 
 // checker regroupe ce que les contrôles lisent : tout peut être remplacé dans les tests.
@@ -101,23 +101,23 @@ func (c *checker) all(onlyBlocking bool) []check {
 
 	// Bloquants : sans eux, rien ne peut tourner.
 	if r := rt("docker", "version", "--format", "{{.Server.Version}}"); r.RC == 0 {
-		add(check{"Docker", blocking, true, "démon joignable, version " + textutil.CleanText(strings.TrimSpace(r.Out), 30), ""})
+		add(check{"Docker", blocking, true, "version " + textutil.CleanText(strings.TrimSpace(r.Out), 30), ""})
 	} else {
-		add(check{"Docker", blocking, false, "docker absent ou démon injoignable : " + shortErr(r),
-			"installer Docker, démarrer le démon (systemctl start docker), lancer en root ou dans le groupe docker"})
+		add(check{"Docker", blocking, false, "absent ou arrêté (" + shortErr(r) + ")",
+			"installer Docker ou le démarrer avec sudo systemctl start docker"})
 	}
 	if r := rt("docker", "compose", "version", "--short"); r.RC == 0 {
 		add(check{"Docker Compose (plugin)", blocking, true, "version " + textutil.CleanText(strings.TrimSpace(r.Out), 30), ""})
 	} else {
-		add(check{"Docker Compose (plugin)", blocking, false, "« docker compose » indisponible : " + shortErr(r),
+		add(check{"Docker Compose (plugin)", blocking, false, "« docker compose » indisponible (" + shortErr(r) + ")",
 			"sudo apt install docker-compose-plugin (dépôt de Docker) ou docker-compose-v2 (Ubuntu)"})
 	}
 	if c.tool == "regctl" {
-		add(check{"Lecture des registres", blocking, true, "regctl (docker buildx absent)", ""})
+		add(check{"Lecture des registres", blocking, true, "regctl", ""})
 	} else if r := rt("docker", "buildx", "version"); r.RC == 0 {
 		add(check{"Lecture des registres", blocking, true, "docker buildx", ""})
 	} else {
-		add(check{"Lecture des registres", blocking, false, "ni « docker buildx » ni regctl : " + shortErr(r), "sudo apt install docker-buildx-plugin (dépôt de Docker) ou docker-buildx (Ubuntu)"})
+		add(check{"Lecture des registres", blocking, false, "ni « docker buildx » ni regctl (" + shortErr(r) + ")", "sudo apt install docker-buildx-plugin (dépôt de Docker) ou docker-buildx (Ubuntu)"})
 	}
 	cfgDir := filepath.Dir(c.cfgPath)
 	if ok, there := writableDir(cfgDir); ok {
@@ -125,9 +125,9 @@ func (c *checker) all(onlyBlocking bool) []check {
 		if !there {
 			d += " (sera créé)"
 		}
-		add(check{"Dossier de configuration", blocking, true, d, ""})
+		add(check{"Dossier des réglages", blocking, true, d, ""})
 	} else {
-		add(check{"Dossier de configuration", blocking, false, cfgDir + " n'est pas accessible en écriture", "sudo install -d -m 755 -o root -g root " + cfgDir})
+		add(check{"Dossier des réglages", blocking, false, cfgDir + " n'est pas accessible en écriture", "sudo install -d -m 755 -o root -g root " + cfgDir})
 	}
 	if onlyBlocking {
 		return out
@@ -135,9 +135,9 @@ func (c *checker) all(onlyBlocking bool) []check {
 
 	// Avertissements : l'outil peut être utilisé, mais l'installation n'est pas terminée ou pas sûre.
 	if c.euid == 0 {
-		add(check{"Compte", advisory, true, "exécuté en root", ""})
+		add(check{"Compte", advisory, true, "root", ""})
 	} else {
-		add(check{"Compte", advisory, false, "droits root nécessaires pour piloter Docker et lire les réglages", "sudo dockbump …"})
+		add(check{"Compte", advisory, false, "droits d'administrateur nécessaires", "relancer la commande avec sudo"})
 	}
 	if fi, ok := exists(c.binary); !ok || !fi.Mode().IsRegular() {
 		add(check{"Binaire", advisory, false, "introuvable : " + c.binary, "sudo install -m 755 -o root -g root dockbump /usr/local/sbin/dockbump"})
@@ -147,16 +147,16 @@ func (c *checker) all(onlyBlocking bool) []check {
 			bad = true
 		}
 		if bad {
-			add(check{"Binaire", advisory, false, c.binary + " : droits ou propriétaire à corriger (root, exécutable, non modifiable par d'autres)", "sudo chown root:root " + c.binary + " && sudo chmod 755 " + c.binary})
+			add(check{"Binaire", advisory, false, c.binary + " : propriétaire ou droits incorrects", "sudo chown root:root " + c.binary + " && sudo chmod 755 " + c.binary})
 		} else {
 			add(check{"Binaire", advisory, true, c.binary, ""})
 		}
 	}
 	if _, ok := exists(c.cfgPath); ok && c.trusted != nil {
 		if err := c.trusted(c.cfgPath); err != nil {
-			add(check{"Fichier de configuration", advisory, false, err.Error(), "sudo chown root:root " + c.cfgPath + " && sudo chmod 644 " + c.cfgPath})
+			add(check{"Fichier des réglages", advisory, false, err.Error(), "sudo chown root:root " + c.cfgPath + " && sudo chmod 644 " + c.cfgPath})
 		} else {
-			add(check{"Fichier de configuration", advisory, true, c.cfgPath + " (propriétaire et droits sûrs)", ""})
+			add(check{"Fichier des réglages", advisory, true, c.cfgPath, ""})
 		}
 	}
 	{
@@ -166,16 +166,16 @@ func (c *checker) all(onlyBlocking bool) []check {
 			if !there {
 				d += " (sera créé)"
 			}
-			add(check{"Dossier d'état", advisory, true, d, ""})
+			add(check{"Dossier de l'historique", advisory, true, d, ""})
 		} else {
-			add(check{"Dossier d'état", advisory, false, dir + " n'est pas accessible en écriture", "sudo install -d -m 700 -o root -g root " + dir})
+			add(check{"Dossier de l'historique", advisory, false, dir + " n'est pas accessible en écriture", "sudo install -d -m 700 -o root -g root " + dir})
 		}
 	}
 	if dc := c.paths.DockerConfig; dc != "" {
 		f := filepath.Join(dc, "config.json")
 		switch fi, ok := exists(f); {
 		case !ok:
-			add(check{"Identifiants du registre", advisory, false, f + " absent (utile seulement pour un registre privé)", "DOCKER_CONFIG=" + dc + " docker login <registre> --password-stdin"})
+			add(check{"Identifiants du registre", advisory, false, f + " absent, utile seulement pour un registre privé", "DOCKER_CONFIG=" + dc + " docker login <registre> --password-stdin"})
 		case fi.Mode().Perm()&0o077 != 0:
 			add(check{"Identifiants du registre", advisory, false, f + " lisible par d'autres comptes", "sudo chmod 600 " + f})
 		default:
@@ -196,11 +196,11 @@ func (c *checker) all(onlyBlocking bool) []check {
 			add(check{label, advisory, true, path + " (droits 600)", ""})
 		}
 	}
-	secret("Webhook de notification", c.paths.Webhook, "sudo dockbump set-webhook")
+	secret("Adresse de notification", c.paths.Webhook, "sudo dockbump set-webhook")
 	if _, ok := exists(c.paths.GithubToken); ok {
 		secret("Jeton GitHub", c.paths.GithubToken, "")
 	} else {
-		add(check{"Jeton GitHub", advisory, true, "aucun (facultatif : " + c.paths.GithubToken + ", droits 600, relève la limite de 60 requêtes par heure)", ""})
+		add(check{"Jeton GitHub", advisory, true, "aucun (facultatif, il relève la limite de 60 requêtes par heure)", ""})
 	}
 
 	svc, tim := filepath.Join(c.unitDir, "dockbump.service"), filepath.Join(c.unitDir, "dockbump.timer")
@@ -210,17 +210,17 @@ func (c *checker) all(onlyBlocking bool) []check {
 		add(check{"Unités systemd", advisory, false, "dockbump.service ou .timer absent de " + c.unitDir,
 			"sudo install -m 644 -o root -g root deploy/dockbump.service deploy/dockbump.timer " + c.unitDir + "/ && sudo systemctl daemon-reload"})
 	} else if len(c.oldUnits) > 0 {
-		add(check{"Unités systemd", advisory, false, strings.Join(c.oldUnits, ", ") + " d'une version plus ancienne que celle de cet outil",
+		add(check{"Unités systemd", advisory, false, strings.Join(c.oldUnits, ", ") + " à mettre à jour",
 			"sudo dockbump migrate"})
 	} else {
-		detail := "service et minuteur installés ; vérification automatique : "
+		detail := "installées, "
 		switch c.pass {
 		case passRun:
-			detail += "run (prévient, et installe les applications en auto)"
+			detail += "run : prévenir et installer selon vos réglages"
 		case passCheck:
-			detail += "check (observation seule ; pour appliquer vos choix : " + runModeCmd + ")"
+			detail += "check : observer sans installer. Pour appliquer vos réglages : " + runModeCmd
 		default:
-			detail += "commande non reconnue"
+			detail += "non reconnu"
 		}
 		add(check{"Unités systemd", advisory, true, detail, ""})
 	}
@@ -228,7 +228,7 @@ func (c *checker) all(onlyBlocking bool) []check {
 		en := rt("systemctl", "is-enabled", "dockbump.timer")
 		ac := rt("systemctl", "is-active", "dockbump.timer")
 		if en.RC == 0 && ac.RC == 0 {
-			add(check{"Minuteur", advisory, true, "activé et en marche", ""})
+			add(check{"Minuteur", advisory, true, "actif", ""})
 		} else {
 			add(check{"Minuteur", advisory, false, "dockbump.timer n'est pas activé ou pas démarré", "sudo systemctl enable --now dockbump.timer"})
 		}
@@ -257,9 +257,9 @@ func printChecks(checks []check, log func(string)) (int, int) {
 				warned++
 			}
 		}
-		log(fmt.Sprintf("%s %s — %s", mark, k.label, k.detail))
+		log(fmt.Sprintf("%s %s : %s", mark, k.label, k.detail))
 		if !k.ok && k.fix != "" {
-			log("    → correction : " + k.fix)
+			log("    Correction : " + k.fix)
 		}
 	}
 	return blocked, warned

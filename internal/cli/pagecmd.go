@@ -57,16 +57,17 @@ func pageCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if cert == nil {
 		return 0, err
 	}
-	log("page de suivi : https://" + host + "/")
-	log("à la première visite, le navigateur avertit : le certificat est propre à cette page. Empreinte SHA-256, l'une ou l'autre selon le navigateur :")
+	log("Page web : https://" + host + "/")
+	log("Le navigateur affichera un avertissement à la première visite : le certificat est propre à cette page.")
+	log("Empreintes SHA-256 du certificat (le navigateur en affiche une) :")
 	for _, p := range cert.Prints() {
 		log("  " + p)
 	}
 	if dir == "" || err != nil {
-		log("certificat non gardé : le navigateur avertira de nouveau après chaque redémarrage (unité à mettre à jour : sudo dockbump migrate)")
+		log("Le certificat ne peut pas être conservé : l'avertissement reviendra à chaque redémarrage. Pour corriger : sudo dockbump migrate")
 	}
 	if _, p, err := net.SplitHostPort(host); err == nil && local != nil {
-		log("sur cette machine, aussi : http://localhost:" + p + "/")
+		log("Depuis ce serveur : http://localhost:" + p + "/")
 	}
 	if err := pagesrv.Serve(ctx, ln, local, cert, srv); err != nil {
 		return 0, err

@@ -35,17 +35,8 @@ func TestListShowsFollowedStacksWithEffectiveSettingsAndSources(t *testing.T) {
 	if code := r.run("list"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	for _, want := range []string{
-		"app — /srv/app",
-		"db : non suivi — base de données sans version précise",
-		"web : Installer automatiquement, délai 3 j, 02:00-05:00, dépôt acme/app (certain, étiquette OCI source)",
-		"image ghcr.io/acme/app:1",
-		"dernière erreur : pull refusé",
-		"traefik : Prévenir, dépôt pas encore détecté (au prochain passage), configuration Traefik /srv/edge/traefik.yml, EN PAUSE",
-		"(list --all montre aussi les piles non suivies)",
-	} {
-		r.must(want)
-	}
+	r.must("Applications suivies : 2\n  app : Installer automatiquement · 1 service, 1 non suivi\n    ✗ web : pull refusé\n  edge : Prévenir · en pause · 1 service\n")
+	r.mustNot("ghcr.io/acme/app") // l'image et le dépôt : avec --details
 	r.mustNot("other")
 	if len(r.detected) != 1 || r.detected[0]["other"] {
 		t.Fatalf("list ne détecte que les piles suivies : %v", r.detected)
@@ -54,9 +45,22 @@ func TestListShowsFollowedStacksWithEffectiveSettingsAndSources(t *testing.T) {
 	if code := r.run("list", "--all"); code != 0 {
 		t.Fatalf("code %d", code)
 	}
-	r.must("piles non suivies : other (1 service(s))")
+	r.must("Applications non suivies : 1\n  other : 1 service\n")
 	if r.detected[len(r.detected)-1] != nil {
 		t.Fatal("list --all détecte toutes les piles")
+	}
+	r.fresh()
+	if code := r.run("list", "--details"); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	for _, want := range []string{
+		"app\n  dossier /srv/app\n",
+		"db : non suivi : base de données sans version précise",
+		"web : Installer automatiquement · délai 3 j · 02:00-05:00\n      image ghcr.io/acme/app:1\n      dépôt GitHub acme/app\n      ✗ pull refusé\n",
+		"traefik : Prévenir · en pause\n",
+		"dépôt GitHub recherché à la prochaine vérification\n      configuration Traefik /srv/edge/traefik.yml\n",
+	} {
+		r.must(want)
 	}
 	r.fresh()
 	if code := r.run("list", "--json", "--all"); code != 0 {
@@ -83,12 +87,15 @@ func TestListShowsProblemsAndWrittenRepo(t *testing.T) {
 	if code := r.run("list"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("dépôt acme/app (écrit)")
-	r.must("nope : ERREUR — table [app.nope]")
-	r.must("gone\n  ERREUR : pile suivie introuvable")
+	r.must("✗ nope : table [app.nope]")
+	r.must("  gone\n    ✗ application introuvable")
+	r.fresh()
+	r.run("list", "--details")
+	r.must("dépôt GitHub acme/app (choisi dans les réglages)")
+	r.must("nope : ne peut pas être vérifié\n      ✗ table [app.nope]")
 	r = newRig(t, "delai = \"3d\"\n")
 	r.run("list")
-	r.must("aucune pile suivie")
+	r.must("Aucune application n'est suivie.")
 }
 
 func TestValidate(t *testing.T) {
@@ -99,19 +106,18 @@ func TestValidate(t *testing.T) {
 	if code := r.run("validate"); code != 1 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("ERREUR : edge/traefik : configuration Traefik illisible")
-	r.must("AVERTISSEMENT : aucune URL de notification")
-	r.must("app/db : non suivi (base de données")
-	r.must("2 pile(s) suivie(s), 2 service(s) suivi(s), 1 écarté(s) : 1 problème(s)")
+	r.must("✗ edge/traefik : le fichier de configuration de Traefik est illisible.\n")
+	r.must("⚠ Les notifications ne sont pas configurées")
+	r.must("· 1 service n'est pas suivi. Pour savoir pourquoi :\n    sudo dockbump list --details\n")
+	r.must("✗ 1 problème à corriger.\n")
 	os.WriteFile(tc, []byte("experimental:\n  plugins:\n    p:\n      moduleName: github.com/a/b\n      version: v1.0.0\n"), 0o644)
 	os.WriteFile(filepath.Join(r.cfgDir, "webhook"), []byte("https://x.test/h\n"), 0o644)
 	r.fresh()
 	if code := r.run("validate"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("edge/traefik : configuration Traefik " + tc + " (plugins surveillés)")
-	r.must("lisible par d'autres comptes (chmod 600)")
-	r.must(": OK")
+	r.must("⚠ L'adresse de notification est lisible par d'autres comptes")
+	r.must("✓ Réglages valides : 2 applications suivies, 2 services.\n")
 	// pile introuvable, compose indisponible
 	r.writeCfg("[gone]\n")
 	r.docker.reply["docker compose version --short"] = dockerx.Result{RC: 1, Err: "no compose"}
@@ -119,8 +125,8 @@ func TestValidate(t *testing.T) {
 	if code := r.run("validate"); code != 1 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("ERREUR : gone : pile suivie introuvable")
-	r.must("« docker compose » indisponible")
+	r.must("✗ gone : application introuvable")
+	r.must("✗ Docker Compose ne répond pas : no compose")
 }
 
 func TestValidateRefusesPluginsInAutoWithoutTheTraefikAPI(t *testing.T) {
@@ -132,7 +138,7 @@ func TestValidateRefusesPluginsInAutoWithoutTheTraefikAPI(t *testing.T) {
 	if code := r.run("validate"); code != 1 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must(`ERREUR : edge/traefik : plugins = "auto" sans API de Traefik lisible dans le conteneur (conteneur introuvable) : ajouter l'entrée locale 127.0.0.1:8080`)
+	r.must("✗ edge/traefik : les plugins ne peuvent pas être installés automatiquement, car l'API de Traefik ne répond pas dans son conteneur (conteneur introuvable).\n")
 	ps := ""
 	for _, l := range r.docker.seen {
 		if strings.HasPrefix(l, "docker compose ") && strings.HasSuffix(l, " ps -q --all traefik") {
@@ -155,7 +161,7 @@ func TestValidateRefusesPluginsInAutoWithoutTheTraefikAPI(t *testing.T) {
 	if code := r.run("validate"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("edge/traefik : plugins en auto, API de Traefik lisible")
+	r.must("✓ Réglages valides")
 	r.mustNot("SECRET")
 	// plugins à prévenir (défaut) : l'API n'est pas demandée
 	r.writeCfg("[edge]\n")
@@ -192,8 +198,8 @@ func TestValidateOnlineChecksWrittenRepos(t *testing.T) {
 	if join(urls) != "https://api.github.com/repos/acme/app,https://api.github.com/repos/acme/typo" {
 		t.Fatalf("requêtes : %v", urls)
 	}
-	r.must("dépôt acme/app : trouvé (app/web, edge/traefik)")
-	r.must("ERREUR : dépôt GitHub introuvable : acme/typo (depot de app/web)")
+	r.must("✓ Dépôt GitHub acme/app trouvé (app/web, edge/traefik)")
+	r.must("✗ Dépôt GitHub acme/typo introuvable (app/web).")
 	r.mustNot("ghp_SECRET")
 }
 

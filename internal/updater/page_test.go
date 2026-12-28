@@ -359,7 +359,7 @@ func TestPage_AReadyUpdateIsReadyAtItsReadyTimeWithAnInstallCommand(t *testing.T
 	b.clock.days(4)
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
-		auto | 3.6.2 → 3.6.3 | S'installe au prochain passage
+		auto | 3.6.2 → 3.6.3 | S'installe à la prochaine vérification
 		! Installer : sudo dockbump now traefik --yes
 		! Mettre en pause : sudo dockbump hold traefik
 		Étiquette : [v3.6]`)
@@ -490,7 +490,7 @@ func TestPage_AnIntactFailureOffersNoRevert(t *testing.T) {
 			! Réessayer : sudo dockbump now traefik --yes
 			Problème : `+reason+`
 			En place : 3.6.2, inchangée
-			Installation : nouvel essai au prochain passage
+			Installation : nouvel essai à la prochaine vérification
 			Étiquette : [v3.6]`)
 	}
 	// et « Réessayer » installe vraiment
@@ -835,7 +835,7 @@ func TestPage_ThePluginsOfTraefikAreAGroupWithTheirFaillesAndTheUpToDateOnesJoin
 		  Issues : vérifiées {dans 18000}
 		  Notes : 1.8.1<` + repo + `/releases/tag/v1.8.1>
 		* part never-read | 0.1.0
-		  Suivi : releases GitHub illisibles, réessayé au prochain passage`
+		  Suivi : versions GitHub illisibles, nouvel essai à la prochaine vérification`
 	b.voit(b.snap(u, false), "traefik", `
 		grave |  | Corrige !1 faille grave! · version à changer`+plug+`
 		= geo-block 1.2.1
@@ -915,11 +915,11 @@ func TestPage_ServicesLeftOutOnPurposeAreListedWithTheirReasonNotAsApps(t *testi
 	b, _ := quietSetup(t, nil)
 	b.world.Add("pinned", "/stack/pinned", "pinned", "example.org/pinned@"+dg(5), 5)
 	u := b.mkPage([]M{svc(M{"mode": "notify", "advisories": []string{"example/traefik"}}), svcN("pinned", "/stack/pinned", "", M{})})
-	u.skipped = []Skipped{{"web/db", "base de données sans version précise : avec l'étiquette « latest », une version pourrait s'installer"}, {"web/api", "listé dans « ignorer »"},
-		{"web/front", "image construite localement (build dans le compose) : aucun registre à surveiller"}, {"web/x", "raison inconnue (détail) : suite"}}
+	u.skipped = []Skipped{{"web/db", "base de données sans version précise : avec l'étiquette « latest », une version pourrait s'installer"}, {"web/api", "choisi dans les réglages"},
+		{"web/front", "image construite sur ce serveur : aucune nouvelle version à rechercher"}, {"web/x", "raison inconnue (détail) : suite"}}
 	s := b.snap(u, false)
 	b.eq(appNames(s), []string{"traefik"}, "un service épinglé n'est pas une application")
-	b.eq(*s.Off, page.Off{Sum: "5 services", Items: []page.OffItem{{Name: "pinned", Why: "Version figée dans le compose"}, {Name: "web/api", Why: "Ignoré dans les réglages"},
+	b.eq(*s.Off, page.Off{Sum: "5 services", Items: []page.OffItem{{Name: "pinned", Why: "Version figée dans le compose"}, {Name: "web/api", Why: "Choisi dans les réglages"},
 		{Name: "web/db", Why: "Base de données sans version précise"}, {Name: "web/front", Why: "Image construite sur ce serveur"}, {Name: "web/x", Why: "Raison inconnue"}}})
 }
 

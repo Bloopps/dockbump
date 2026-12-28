@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,11 +15,15 @@ import (
 // updateCmd met le binaire à jour depuis la dernière release. Rien d'autre n'est touché : ni configuration, ni état, ni conteneur.
 // --check et --dry-run se contentent de comparer les versions.
 func updateCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
+	log = newPalette(env).styled(log)
 	res, err := selfupdate.Run(env.UpdateDeps(), sub.flags["--check"] || g.dryRun, log)
-	if err == nil && res.Updated {
+	if err != nil {
+		return 0, fmt.Errorf("dockbump n'a pas pu être mis à jour : %w.\nLe programme installé n'a pas été modifié.", err)
+	}
+	if res.Updated {
 		restartPage(env, log)
 	}
-	return 0, err
+	return 0, nil
 }
 
 // restartPage relance la page de suivi si elle tourne : sinon elle garderait l'ancien programme en mémoire. Sans effet si elle est arrêtée.
@@ -27,7 +32,7 @@ func restartPage(env *Env, log func(string)) {
 		return
 	}
 	if r := env.NewRunner(false, func(string) {}).Run([]string{"systemctl", "try-restart", pageUnit}, true, 60*time.Second); r.RC != 0 {
-		log("⚠ page de suivi à relancer à la main : sudo systemctl restart " + pageUnit + " (" + shortErr(r) + ")")
+		log("⚠ La page web n'a pas pu être redémarrée (" + shortErr(r) + ").\nPour la redémarrer :\n  sudo systemctl restart " + pageUnit)
 	}
 }
 
@@ -53,10 +58,10 @@ func toolOf(env *Env, ch *config.Choices) *updater.Tool {
 func (e *Env) runsAs(path, tag string) error {
 	r := e.NewRunner(false, func(string) {}).Run([]string{path, "version"}, false, 20*time.Second)
 	if r.RC != 0 {
-		return errors.New("le binaire téléchargé ne démarre pas sur ce serveur : refusé")
+		return errors.New("le binaire téléchargé ne démarre pas sur ce serveur")
 	}
 	if f := strings.Fields(r.Out); len(f) < 2 || f[0] != "dockbump" || f[1] != tag {
-		return errors.New("le binaire téléchargé n'annonce pas la version attendue : refusé")
+		return errors.New("le binaire téléchargé n'annonce pas la version attendue")
 	}
 	return nil
 }

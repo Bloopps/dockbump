@@ -239,7 +239,7 @@ func readCompose(run dockerx.Runner, project string, l Location) locInfo {
 		return locInfo{loc: l, err: "docker compose config : réponse illisible"}
 	}
 	if doc.Name != "" && doc.Name != project {
-		return locInfo{loc: l, err: fmt.Sprintf("compose voit le projet %s, pas %s", textutil.CleanText(doc.Name, 64), textutil.CleanText(project, 64))}
+		return locInfo{loc: l, err: fmt.Sprintf("le fichier compose correspond au projet %s, et non %s", textutil.CleanText(doc.Name, 64), textutil.CleanText(project, 64))}
 	}
 	return locInfo{loc: l, doc: &doc}
 }
@@ -345,7 +345,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 			d, ok := li.doc.Services[svcName]
 			switch {
 			case !ok:
-				s.Problem = "service absent du compose (renommé ou retiré ? le conteneur reste d'une ancienne version)"
+				s.Problem = "service absent du fichier compose : renommé ou retiré ? Son conteneur vient d'une ancienne version du fichier"
 				s.DependsOn = label
 			default:
 				s.Image = d.Image
@@ -353,7 +353,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 				s.Excluded = exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")
 				s.asDatabase(nil)
 				if s.Image == "" && s.Excluded == "" {
-					s.Problem = "aucune image dans le compose"
+					s.Problem = "aucune image indiquée dans le fichier compose"
 				}
 			}
 		}
@@ -362,7 +362,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 	for svcName := range noLoc {
 		if svcs[svcName] == nil {
 			svcs[svcName] = &Service{Stack: name, Name: svcName,
-				Problem: "étiquettes Compose incomplètes (dossier ou fichiers inconnus) : conteneur créé hors de docker compose ?"}
+				Problem: "dossier ou fichiers compose inconnus : conteneur créé sans docker compose ?"}
 		}
 	}
 	// Services déclarés dans le compose mais sans aucun conteneur (pile partiellement arrêtée, `down` d'un service).
@@ -380,7 +380,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 				Excluded: exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")}
 			s.asDatabase(nil)
 			if s.Excluded == "" {
-				s.Problem = "déclaré dans le compose, aucun conteneur (même arrêté)"
+				s.Problem = "présent dans le fichier compose, mais aucun conteneur n'existe"
 			}
 			svcs[svcName] = s
 		}
@@ -449,7 +449,7 @@ func inspectImages(run dockerx.Runner, svcs []*Service) {
 		}
 		s.asDatabase(declaredPorts(img.ports))
 		if s.Excluded == "" && img.digests == "0" {
-			s.Excluded = "image locale, jamais tirée d'un registre : aucun registre à surveiller"
+			s.Excluded = "image locale, absente des registres : aucune nouvelle version à rechercher"
 		}
 	}
 }
@@ -470,10 +470,10 @@ func stackLocation(infos map[string]locInfo, svc string) Location {
 // nature de l'image ; aucune connaissance de dépôts.
 func exclusion(image string, built bool) string {
 	if built {
-		return "image construite localement (build dans le compose) : aucun registre à surveiller"
+		return "image construite sur ce serveur : aucune nouvelle version à rechercher"
 	}
 	if strings.Contains(image, "@sha256:") {
-		return "image épinglée par digest dans le compose : gérée à la main"
+		return "image épinglée : sa version est figée dans le fichier compose"
 	}
 	if image == "" {
 		return ""
@@ -516,9 +516,9 @@ func roleExclusion(image string) string {
 	last := shortImage(image)
 	switch {
 	case last == "watchtower":
-		return "Watchtower : met à jour les conteneurs lui-même, à ne pas mélanger"
+		return "Watchtower : cet outil met déjà à jour des conteneurs"
 	case strings.Contains(last, "socket-proxy"):
-		return "proxy du socket Docker : on n'y touche pas automatiquement"
+		return "proxy du socket Docker : à mettre à jour à la main"
 	}
 	return ""
 }

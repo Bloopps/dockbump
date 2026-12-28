@@ -206,7 +206,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 		if (code == 0) != c.want || there != c.want || (r.webhook() == url+"\n") != c.want || slices.Contains(r.docker.mutated, enableTimer) != c.want {
 			t.Fatalf("%s : code %d, installé %v, adresse %q, %v\n%s", name, code, there, r.webhook(), r.docker.mutated, output())
 		}
-		if len(*asked) != 5 || (*asked)[4] != "Récapitulatif" || !strings.Contains((*asked)[2], "invalide") || len(*hits) != 1 {
+		if len(*asked) != 5 || (*asked)[4] != "Récapitulatif" || !strings.Contains((*asked)[2], "non valide") || len(*hits) != 1 {
 			t.Fatalf("%s : écrans %q, messages %v", name, *asked, *hits)
 		}
 		mustHave(t, output(), "✓ Notifications        webhook, message de test envoyé")

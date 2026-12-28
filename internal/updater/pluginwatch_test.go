@@ -119,7 +119,7 @@ func TestIgnoreIssue_UnblocksForAllVersionsAndCanBeUndone(t *testing.T) {
 	if _, err := u.IgnoreIssue("Example/Bouncer#444", true); err != nil {
 		t.Fatal(err)
 	}
-	w.in("issues écartées : example/bouncer#444", w.logtext())
+	w.in("Issues ignorées : example/bouncer#444", w.logtext())
 	w.clock.t += 3600
 	w.ready("auto")
 	// remise : elle bloque de nouveau
@@ -127,7 +127,7 @@ func TestIgnoreIssue_UnblocksForAllVersionsAndCanBeUndone(t *testing.T) {
 	if _, err := u.IgnoreIssue("example/bouncer#444", false); err != nil {
 		t.Fatal(err)
 	}
-	w.in("issues écartées : (aucune)", w.logtext())
+	w.in("example/bouncer#444 est de nouveau prise en compte", w.logtext())
 	w.clock.t += 3600
 	w.blocked("auto", "issue #444 ouverte")
 }
@@ -166,7 +166,7 @@ func TestRevertPlugin_PutsBackThePreviousVersionAndNeverReinstallsIt(t *testing.
 	if err != nil || rc != 0 {
 		t.Fatalf("code %d, erreur %v\n%s", rc, err, w.logtext())
 	}
-	w.eq(asked, "Remettre bouncer v1.8.1 ?")
+	w.eq(asked, "Revenir à bouncer v1.8.1 ?")
 	w.eq(w.file(), plugYAML, "version d'avant remise, commentaire gardé")
 	w.eq(len(w.world.Restarts), 2)
 	evs := w.events()
@@ -186,7 +186,7 @@ func TestRevertPlugin_PutsBackThePreviousVersionAndNeverReinstallsIt(t *testing.
 
 func TestRevertPlugin_RefusesWhatItCannotUndo(t *testing.T) {
 	w := newInstall(t)
-	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "aucune installation par l'outil") {
+	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "aucune installation par dockbump") {
 		t.Fatalf("sans installation : %v", err)
 	}
 	w, _ = installed(t)
@@ -194,7 +194,7 @@ func TestRevertPlugin_RefusesWhatItCannotUndo(t *testing.T) {
 	if _, err := u.RevertPluginCmd("autre/traefik", "bouncer", yes); err == nil || !strings.Contains(err.Error(), "inconnu") {
 		t.Fatalf("service inconnu : %v", err)
 	}
-	if _, err := u.RevertPluginCmd("traefik", "absent", yes); err == nil || !strings.Contains(err.Error(), "plugin absent absent de") {
+	if _, err := u.RevertPluginCmd("traefik", "absent", yes); err == nil || !strings.Contains(err.Error(), "plugin absent n'est pas déclaré dans") {
 		t.Fatalf("plugin absent : %v", err)
 	}
 	// le catalogue ne sert plus la version d'avant : Traefik ne pourrait pas la télécharger
@@ -224,7 +224,7 @@ func TestRevertPlugin_RefusesWhatItCannotUndo(t *testing.T) {
 	if err := os.WriteFile(w.cfg, []byte(strings.Replace(plugYAML, "v1.8.1 #", "v1.8.3 #", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "n'est plus celle installée par l'outil") {
+	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "n'est plus celle installée par dockbump") {
 		t.Fatalf("version changée : %v", err)
 	}
 	w.eq(len(w.world.Restarts), 1)
@@ -292,11 +292,11 @@ func TestRevertPlugin_RefusesBeforeTouchingAnything(t *testing.T) {
 		prepare func(w *plugWorld) []M
 		want    string
 	}{
-		{"sans configuration Traefik", func(w *plugWorld) []M { return []M{svc(M{"plugins": "auto"})} }, "aucune configuration Traefik"},
+		{"sans configuration Traefik", func(w *plugWorld) []M { return []M{svc(M{"plugins": "auto"})} }, "fichier de configuration de Traefik introuvable"},
 		{"API illisible", func(w *plugWorld) []M {
 			w.world.TraefikAPI = nil
 			return nil
-		}, "API de Traefik illisible"},
+		}, "API de Traefik ne répond pas"},
 		{"montage", func(w *plugWorld) []M {
 			w.traefikC().Mounts = nil
 			return nil
@@ -308,14 +308,14 @@ func TestRevertPlugin_RefusesBeforeTouchingAnything(t *testing.T) {
 			}
 			return nil
 		}, "version écrite en ligne"},
-		{"version d'avant illisible", func(w *plugWorld) []M {
+		{"version précédente illisible", func(w *plugWorld) []M {
 			s, _ := state.Load(w.statePath)
 			s.PluginJournal[len(s.PluginJournal)-1].From = "v1 # x"
 			if err := s.Save(); err != nil {
 				w.t.Fatal(err)
 			}
 			return nil
-		}, "version d'avant illisible"},
+		}, "version précédente illisible"},
 	} {
 		t.Run(tc.why, func(t *testing.T) {
 			w, _ := installed(t)

@@ -145,7 +145,7 @@ func TestReportDelivery_NotificationFailureDoesNotBreakThePass(t *testing.T) {
 		return errors.New("réseau coupé")
 	}
 	b.eq(b.cycle(u, true), 0)
-	b.in("notification non envoyée", b.logtext())
+	b.in("n'a pas pu être envoyé", b.logtext())
 }
 
 // ── TestManualScan ──────────────────────────────────────────────────────────
@@ -331,7 +331,7 @@ func TestManualScan_StatusRows(t *testing.T) {
 	b.world.FailRegistry["img/q:1"] = true
 	b.eq(row(u.evaluate(u.cfg.Services[1]))[1], "ERREUR")
 	u.state.Holds = append(u.state.Holds, "p")
-	b.eq(row(u.evaluate(u.cfg.Services[0]))[1:], []string{"ignoré", "en pause (hold)"})
+	b.eq(row(u.evaluate(u.cfg.Services[0]))[1:], []string{"ignoré", "en pause"})
 	b.world.Images["id-r-old"] = []string{"img/r@" + dg(2)}
 	b.eq(row(u.evaluate(u.cfg.Services[2])), []string{"r", "à jour", ""})
 }

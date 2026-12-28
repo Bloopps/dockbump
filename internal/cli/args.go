@@ -129,7 +129,7 @@ var subcommands = map[string]subSpec{
 	"migrate":        {flags: []string{"--yes"}},
 	"uninstall":      {flags: []string{"--yes", "--keep-data"}},
 	"page":           {valued: []string{"--port"}},
-	"list":           {flags: []string{"--json", "--all"}},
+	"list":           {flags: []string{"--json", "--all", "--details"}},
 	"init":           {flags: []string{"--yes", "--check", "--force", "--skip-checks", "--no-install"}, valued: []string{"--mode", "--delai", "--passage", "--include", "--exclude"}},
 	"edit":           {names: "?", flags: []string{"--fichier", "--yes"}},
 	"add":            {names: "+", flags: []string{"--yes"}, valued: []string{"--mode"}},

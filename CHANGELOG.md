@@ -31,6 +31,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Textes de `init`, `edit`, `add` et `delete` réécrits : des phrases courtes et les mêmes mots partout. Les trois modes s'appellent « Prévenir »,
   « Installer automatiquement » et « Ignorer » ; dans le fichier de réglages, ils restent `notify`, `auto` et `manual`. `add` et `delete` disent
   en une phrase ce qui change au lieu de montrer les lignes du fichier.
+- `list` tient en une ligne par application. `list --details` montre chaque service, son image et son dépôt GitHub ; `list --all` ajoute les
+  applications non suivies. `list --json` ne change pas.
+- Textes de `check`, `now`, `hold`, `revert`, `validate`, `update`, `migrate`, `uninstall` et `init --check` réécrits. En simulation (`--dry-run`),
+  ils disent clairement que rien n'a été modifié. `notify-test` renvoie maintenant une erreur quand le message n'est pas parti.
 - Messages d'erreur refaits, tous de la même forme : ce qui s'est passé, puis la commande qui corrige. Une faute de frappe dans une commande, une
   option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
 - Page de suivi : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages

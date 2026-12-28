@@ -122,12 +122,12 @@ func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	}
 	r.must("◆ 2/2  Quand une nouvelle version sort")
 	r.must("Notifications        déjà configurées\n   Page web             activée\n")
-	r.mustNot("Indiquez l'adresse")
+	r.mustNot("Adresse du webhook")
 	r.mustNot("page web ?")
 	r = newInitRig(t)
 	r.env.Stdin = lines("", "", "", "") // observation : aucun message ne part, l'adresse n'est pas demandée
 	r.run("init", "--passage", "check")
-	r.mustNot("Indiquez l'adresse")
+	r.mustNot("Adresse du webhook")
 	r.must("toutes les heures, sans message ni installation")
 	r.wantPass(passCheck, "observation")
 	if !slices.Contains(r.docker.mutated, enableTimer) {

@@ -181,7 +181,7 @@ func (in *install) when() page.Part {
 	case in.at != 0:
 		return livePart(page.PartIn, in.at)
 	}
-	return text("au prochain passage")
+	return text("à la prochaine vérification")
 }
 
 // how : le « quand » à la suite d'un « quoi ».
@@ -374,7 +374,7 @@ func (c *composer) goBack(s *pageSvc) []page.Command {
 		Cmds: []string{"sudo dockbump revert " + strings.Join(c.u.unitNames(s.full), " ")}}}
 }
 
-// active : service en marche et vérifié à ce passage.
+// active : service en marche et vérifié pendant cette vérification.
 func (c *composer) active(n *unit, s *pageSvc) {
 	left := vulnsWithout(s.vulns, s.fixed)
 	unsure := s.gap == gapAmbiguous // ces failles sont peut-être celles d'un autre projet : jamais une alerte
