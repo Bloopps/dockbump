@@ -518,7 +518,7 @@ func TestPage_AStoppedAppIsNotWatchedAndHasNoDetail(t *testing.T) {
 	b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Status = "exited"
 	s := b.snap(u, false)
 	b.eq(len(s.Apps), 0, "arrêtée volontairement : rien à en dire")
-	b.eq(*s.Off, page.Off{Sum: "traefik", Rows: []page.OffRow{{Label: "Arrêtée", Text: "traefik"}}})
+	b.eq(*s.Off, page.Off{Sum: "1 application", Items: []page.OffItem{{Name: "traefik", Why: "Application arrêtée"}}})
 	b.eq(verdictText(s), "amber | Aucune application suivie")
 }
 
@@ -911,16 +911,16 @@ func TestPage_WhenTheTimerOnlyChecksNothingIsAnnouncedAsInstalled(t *testing.T) 
 	b.eq(s.Settings[0], "Installation : à la main, le minuteur ne fait que vérifier")
 }
 
-func TestPage_ServicesLeftOutOnPurposeAreListedByReasonNotAsApps(t *testing.T) {
+func TestPage_ServicesLeftOutOnPurposeAreListedWithTheirReasonNotAsApps(t *testing.T) {
 	b, _ := quietSetup(t, nil)
 	b.world.Add("pinned", "/stack/pinned", "pinned", "example.org/pinned@"+dg(5), 5)
 	u := b.mkPage([]M{svc(M{"mode": "notify", "advisories": []string{"example/traefik"}}), svcN("pinned", "/stack/pinned", "", M{})})
-	u.skipped = []Skipped{{"web/db", "base de données : une montée de version peut exiger une migration"}, {"web/api", "listé dans « ignorer »"},
+	u.skipped = []Skipped{{"web/db", "base de données sans version précise : avec l'étiquette « latest », une version pourrait s'installer"}, {"web/api", "listé dans « ignorer »"},
 		{"web/front", "image construite localement (build dans le compose) : aucun registre à surveiller"}, {"web/x", "raison inconnue (détail) : suite"}}
 	s := b.snap(u, false)
 	b.eq(appNames(s), []string{"traefik"}, "un service épinglé n'est pas une application")
-	b.eq(*s.Off, page.Off{Sum: "5 services", Rows: []page.OffRow{{Label: "Bases de données", Text: "web/db"}, {Label: "Construites ici", Text: "web/front"},
-		{Label: "Dans « ignorer »", Text: "web/api"}, {Label: "Version figée", Text: "pinned"}, {Label: "raison inconnue", Text: "web/x"}}})
+	b.eq(*s.Off, page.Off{Sum: "5 services", Items: []page.OffItem{{Name: "pinned", Why: "Version figée dans le compose"}, {Name: "web/api", Why: "Ignoré dans les réglages"},
+		{Name: "web/db", Why: "Base de données sans version précise"}, {Name: "web/front", Why: "Image construite sur ce serveur"}, {Name: "web/x", Why: "Raison inconnue"}}})
 }
 
 func TestPage_TheListIsOrderedByGravityThenReadyTimeThenName(t *testing.T) {

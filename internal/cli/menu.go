@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Bloopps/dockbump/internal/stacks"
+	"github.com/Bloopps/dockbump/internal/textutil"
 	"github.com/Bloopps/dockbump/internal/tomlmini"
 )
 
@@ -574,16 +575,11 @@ func (s *setting) optionHelp(v []string) string {
 	if len(v) == 1 {
 		for _, o := range s.opts {
 			if o.val == v[0] && o.help != "" {
-				return upperFirst(o.help) + "."
+				return textutil.UpperFirst(o.help) + "."
 			}
 		}
 	}
 	return s.help
-}
-
-func upperFirst(s string) string {
-	r, n := utf8.DecodeRuneInString(s)
-	return strings.ToUpper(string(r)) + s[n:]
 }
 
 // ── actions ──

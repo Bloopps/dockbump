@@ -26,6 +26,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   journal), rien ne change.
 - `init` : dès la première question, → ouvre une application de plusieurs services pour en laisser de côté.
 - `init` au terminal : une question répondue tient en une ligne, et l'accord final se donne sous le récapitulatif.
+- Page de suivi : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
+  restent seuls en bas de page.
 - `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé

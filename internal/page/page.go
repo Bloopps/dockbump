@@ -262,16 +262,16 @@ type Event struct {
 	Ver
 }
 
-// Off : ce qui n'est pas suivi : un résumé, puis une ligne par raison.
+// Off : ce qui n'est pas suivi : un résumé, puis chaque application ou service avec sa raison.
 type Off struct {
-	Sum  string   `json:"sum"`
-	Rows []OffRow `json:"rows"`
+	Sum   string    `json:"sum"`
+	Items []OffItem `json:"items"`
 }
 
-// OffRow : une raison et les applications ou services concernés.
-type OffRow struct {
-	Label string `json:"label"`
-	Text  string `json:"text"`
+// OffItem : une application ou un service, et pourquoi il n'est pas suivi.
+type OffItem struct {
+	Name string `json:"name"`
+	Why  string `json:"why"`
 }
 
 // ── liens ───────────────────────────────────────────────────────────────────
