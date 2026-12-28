@@ -211,7 +211,7 @@ func (m *menu) inherited(vs values, sc scope, s *setting) ([]string, string) {
 	for _, u := range up {
 		if v := vs[u.sc][s.key]; v != nil {
 			if s.key == keyMode && v[0] == "auto" && m.isDatabase(sc) {
-				return []string{"notify"}, "base de données : auto seulement si vous le choisissez ici"
+				return []string{"notify"}, "base de données : prévenir par défaut"
 			}
 			return v, u.from
 		}
@@ -308,11 +308,11 @@ func (m *menu) set(t target, s *setting, v []string) {
 func (m *menu) blocked(t target, s *setting, v string) string {
 	if s.key == keyPlugins && v == "auto" {
 		if st := m.stackOf(t.stack); st != nil && st.noAPI != "" {
-			return "Auto impossible pour l'instant : l'API de Traefik ne répond pas (" + st.noAPI + "). Préparation : docs/DEPLOIEMENT.md, « Plugins Traefik »."
+			return "Installation automatique impossible pour l'instant : l'API de Traefik ne répond pas (" + st.noAPI + "). Voir « Plugins Traefik » dans docs/DEPLOIEMENT.md."
 		}
 	}
 	if st := m.stackOf(t.stack); s.key == keyMode && v == "auto" && len(t.services) == 0 && st != nil && st.cand != nil && onlyDatabases(st.cand) {
-		return "Une base de données ne passe en auto que si vous le choisissez pour elle, dans « Services »."
+		return "L'installation automatique d'une base de données se choisit pour elle seule, dans « Services »."
 	}
 	return ""
 }
@@ -432,7 +432,7 @@ func (m *menu) rows() []menuRow {
 			}
 			v := fmt.Sprintf("%d %s", n, plural(n, "suivi", "suivis"))
 			out = append(out, menuRow{pick: true, label: "Services", value: v, open: &screen{kind: screenServices, t: sc.t},
-				help: "Choisir les services suivis, ou en régler un à part."})
+				help: "Choisir les services à suivre, ou donner à l'un d'eux ses propres réglages."})
 		}
 		n := 0
 		for _, r := range m.settingRows(sc.t, true) {
@@ -448,7 +448,7 @@ func (m *menu) rows() []menuRow {
 			help: "Sécurité, notes de version, dépôt GitHub, adresse à tester : à changer seulement en cas de besoin."})
 		if st != nil && len(sc.t.services) == 0 {
 			out = append(out, gap, menuRow{pick: true, label: "Ne plus suivre " + st.name, act: func() { m.toggleStack(st) },
-				help: "L'outil ne la surveille plus. Ses conteneurs ne sont pas touchés."})
+				help: "dockbump ne surveille plus cette application. Ses conteneurs ne sont pas touchés."})
 		}
 		return out
 	case screenAdvanced:
@@ -461,11 +461,11 @@ func (m *menu) rows() []menuRow {
 			if !s.on && !s.orig {
 				n := len(s.cand.follow)
 				out = append(out, menuRow{pick: true, label: s.name, value: fmt.Sprintf("%d %s", n, plural(n, "service", "services")), stack: s,
-					help: "Entrée : la suivre, en mode prévenir."})
+					help: "Entrée : suivre cette application. Ses nouvelles versions vous seront annoncées."})
 			}
 		}
 		if len(out) == 0 {
-			out = append(out, menuRow{label: "Toutes les piles détectées sont suivies."})
+			out = append(out, menuRow{label: "Toutes les applications détectées sont déjà suivies."})
 		}
 		return out
 	case screenList:
@@ -474,7 +474,7 @@ func (m *menu) rows() []menuRow {
 		for i, x := range v {
 			out = append(out, menuRow{pick: true, label: x, item: i, help: sc.set.help})
 		}
-		return append(out, menuRow{pick: true, label: "+ ajouter", item: -1, help: sc.set.help})
+		return append(out, menuRow{pick: true, label: "+ Ajouter", item: -1, help: sc.set.help})
 	}
 	return nil
 }
@@ -487,8 +487,8 @@ func (m *menu) homeRows() []menuRow {
 	if len(m.changesOf(root)) > 0 {
 		mark = "● modifié"
 	}
-	out := []menuRow{{pick: true, label: "Toutes les applications", value: "délai " + delay + " · " + hours, note: mark, open: &screen{kind: screenTarget},
-		help: "Les réglages communs. Une application peut avoir les siens."}, {}}
+	out := []menuRow{{pick: true, label: "Toutes les applications", value: "Délai " + delay + " · " + lowerFirst(hours), note: mark, open: &screen{kind: screenTarget},
+		help: "Réglages communs. Chaque application peut aussi avoir les siens."}, {}}
 	for _, st := range m.stacks {
 		if !st.on && !st.orig {
 			continue
@@ -497,7 +497,7 @@ func (m *menu) homeRows() []menuRow {
 		r := menuRow{pick: true, label: st.name, stack: st, open: &screen{kind: screenTarget, t: t}, set: settingOf(keyMode), t: t}
 		if !st.on {
 			r.value, r.note, r.open, r.set = "ne sera plus suivie", "● modifié", nil, nil
-			r.help = "x ou Entrée : la suivre de nouveau."
+			r.help = "x ou Entrée : suivre de nouveau cette application."
 			out = append(out, r)
 			continue
 		}
@@ -528,8 +528,8 @@ func (m *menu) homeRows() []menuRow {
 		r.note = strings.Join(notes, " · ")
 		out = append(out, r)
 	}
-	return append(out, menuRow{}, menuRow{pick: true, label: "+ suivre une autre application", open: &screen{kind: screenAdd},
-		help: "Les piles Compose du serveur qui ne sont pas encore suivies."})
+	return append(out, menuRow{}, menuRow{pick: true, label: "+ Suivre une autre application", open: &screen{kind: screenAdd},
+		help: "Applications de ce serveur qui ne sont pas encore suivies."})
 }
 
 func (m *menu) serviceRows(st *menuStack) []menuRow {
@@ -537,7 +537,7 @@ func (m *menu) serviceRows(st *menuStack) []menuRow {
 	for _, sr := range st.subs() {
 		t := target{st.name, sr.names}
 		r := menuRow{pick: true, label: "[x] " + strings.Join(sr.names, " + "), sub: sr, stack: st, t: t,
-			open: &screen{kind: screenTarget, t: t}, help: "Entrée : ses réglages. Espace : le suivre ou non."}
+			open: &screen{kind: screenTarget, t: t}, help: "Entrée : modifier ses réglages. Espace : le suivre ou non."}
 		r.value, _ = m.text(m.cur, t, settingOf(keyMode))
 		keys := map[string]bool{}
 		for _, sc := range t.scopes() {
@@ -560,12 +560,12 @@ func (m *menu) serviceRows(st *menuStack) []menuRow {
 	for _, n := range append(slices.Clone(st.services), st.ignOrig...) {
 		if !st.known(n) && (m.cur[scope{st.name, n}] != nil || slices.Contains(st.ign, n)) {
 			out = append(out, menuRow{pick: true, label: "    " + n, value: "n'existe plus", note: "x : retirer ses réglages",
-				act: func() { m.forget(st, n) }, help: "Ce service est réglé dans le fichier mais n'existe plus dans la pile."})
+				act: func() { m.forget(st, n) }, help: "Ce service a des réglages, mais n'existe plus dans l'application."})
 		}
 	}
 	if st.cand != nil {
 		for _, ex := range st.cand.excludedRaw {
-			out = append(out, menuRow{label: "    " + ex.name, note: "écarté d'office : " + shortReason(ex.reason)})
+			out = append(out, menuRow{label: "    " + ex.name, note: "non suivi : " + shortReason(ex.reason)})
 		}
 	}
 	return out
@@ -616,7 +616,7 @@ func (m *menu) toggleService(st *menuStack, sr *subRow) {
 		}
 	}
 	if left == 0 {
-		m.msg = "C'est le dernier service suivi : pour tout arrêter, choisissez plutôt « Ne plus suivre » dans l'écran de l'application."
+		m.msg = "C'est le dernier service suivi. Pour tout arrêter, choisissez « Ne plus suivre » dans l'écran précédent."
 		return
 	}
 	for _, n := range sr.names { // dans l'ordre du fichier s'il y était déjà
@@ -718,7 +718,7 @@ func (m *menu) key(k string) int {
 	switch k {
 	case "s":
 		if m.changeCount() == 0 {
-			m.msg = "Rien n'a changé."
+			m.msg = "Aucun changement à enregistrer."
 			return keyContinue
 		}
 		return keyDone
@@ -776,7 +776,7 @@ func (m *menu) rowKey(sc *screen, r menuRow, k string) {
 					m.top().cur = i
 				}
 			}
-			m.msg = r.stack.name + " sera suivie, en mode prévenir. m : changer le mode."
+			m.msg = r.stack.name + " sera suivie. Mode : Prévenir. Touche m : changer de mode."
 		}
 	case sc.kind == screenHome && r.stack != nil && !r.stack.on:
 		if k == "x" || k == keyEnter || k == " " {

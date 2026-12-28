@@ -165,12 +165,12 @@ func TestInitBlocksWhenTheConfigurationFolderCannotBeUsed(t *testing.T) {
 	}
 }
 
-const initHeader = "# Configuration de dockbump, écrite par « dockbump init » le "
+const initHeader = "# Réglages de dockbump, créés par « dockbump init » le "
 
 // initMid : du délai à la première pile, commentaires compris.
-const initMid = "delai = \"3d\"\n\n# Une section par pile suivie ; une pile absente d'ici n'est jamais touchée.\n" +
-	"# mode : \"notify\" prévient sans rien installer · \"auto\" installe seul · \"manual\" ne fait rien.\n" +
-	"# ignorer : services de la pile à laisser de côté. [pile.service] : réglage d'un seul service.\n\n"
+const initMid = "delai = \"3d\"\n\n# Une section [application] par application suivie. Une application absente de ce fichier n'est jamais modifiée.\n" +
+	"# mode : \"notify\" (prévenir), \"auto\" (installer automatiquement) ou \"manual\" (ignorer).\n" +
+	"# ignorer : les services à ne pas suivre. [application.service] : les réglages d'un seul service.\n\n"
 
 // --yes : toutes les piles qui ont quelque chose à suivre, en notify ; jamais auto sans le demander.
 func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
@@ -194,7 +194,7 @@ func TestInitNonInteractiveFollowsEveryStackInNotify(t *testing.T) {
 	for _, want := range []string{
 		" ◆ Applications détectées\n\n   1. app      non suivi : db (base sans version précise)\n", "4. dbonly   non suivie : base sans version précise\n",
 		"5. broken   ✗ web : fichier compose illisible\n", "✓ Réglages enregistrés",
-		"   Applications         app, edge, other\n", "   Nouvelles versions   signalées, installation manuelle\n",
+		"   Applications         app, edge, other\n", "   Nouvelles versions   annoncées, jamais installées automatiquement\n",
 		"L'installation ne modifie pas vos conteneurs.",
 	} {
 		r.must(want)
@@ -220,13 +220,13 @@ func TestInitIncludeExcludeAndModeFlags(t *testing.T) {
 	if code := r.run("init", "--yes", "--exclude", "app,edge,other"); code != 1 {
 		t.Fatalf("tout exclu : code %d", code)
 	}
-	r.must("Aucune application sélectionnée. Aucune installation effectuée.")
+	r.must("Aucune application n'est sélectionnée. Rien n'a été installé.")
 	r = newInitRig(t)
 	r.world = nil
 	if code := r.run("init", "--yes"); code != 1 {
 		t.Fatalf("aucune pile : code %d", code)
 	}
-	r.must("Aucune application Docker Compose détectée")
+	r.must("Aucune application Docker Compose n'a été trouvée")
 }
 
 func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
@@ -235,8 +235,8 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 1 {
 		t.Fatalf("code %d", code)
 	}
-	r.must(" dockbump est déjà installé. Aucune modification n'a été effectuée.\n")
-	r.must("Ajouter une application     sudo dockbump add PILE\n")
+	r.must(" dockbump est déjà installé et configuré. Rien n'a été modifié.\n")
+	r.must("Suivre une application      sudo dockbump add NOM\n")
 	r.must("Refaire la configuration    sudo dockbump init --force\n")
 	if r.read() != "[edge]\n" || len(r.detected) != 0 {
 		t.Fatal("fichier existant : rien n'est détecté ni écrit")
@@ -254,7 +254,7 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 	r.must("Vos réglages actuels seront remplacés ; une copie en est conservée.")
 	r.mustNot("-[edge]") // un aperçu en clair, pas un diff de tout le fichier
 	if b := r.backups(); len(b) == 1 {
-		r.must("copie de l'ancien fichier : " + b[0])
+		r.must("Copie de l'ancien fichier : " + b[0])
 	}
 }
 
@@ -270,12 +270,12 @@ func TestInitInteractiveSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		"◆ 1/4  Applications à suivre", "Réponse non valide : des numéros entre 1 et 3.", "✓ app, other\n",
-		"◆ 2/4  Traitement des nouvelles versions", "1. Prévenir, sans installer (recommandé)", "Réponse non valide : un numéro entre 1 et 3.",
-		"Réponse non valide : numéro=notify", "◆ Délai avant installation automatique", "2. 3 jours (recommandé)",
+		"◆ 2/4  Quand une nouvelle version sort", "1. Me prévenir (recommandé)", "Réponse non valide : un numéro entre 1 et 3.",
+		"Réponse non valide. Exemple : 2=auto, 5=manual", "◆ Délai avant l'installation automatique", "2. 3 jours (recommandé)",
 		"◆ 3/4  Notifications", "◆ 4/4  Activer la page web ?",
 		"   Applications         app, other\n",
-		"   Mode prévenir        app\n",
-		"   Mode auto            après 7 jours : other\n",
+		"   Prévenir             app\n",
+		"   Installer            après 7 jours : other\n",
 		"   Vérification         toutes les heures\n   Notifications        à configurer plus tard\n   Page web             non activée\n",
 		"Réponse non valide : répondez par o ou n.", "✓ Réglages enregistrés", " ✓ Installation terminée\n",
 	} {
@@ -292,7 +292,7 @@ func TestInitInteractiveSession(t *testing.T) {
 		if got := r.read(); !strings.HasSuffix(got, initMid+want) {
 			t.Fatalf("mode %q : fichier :\n%s", mode, got)
 		}
-		if asked := strings.Contains(r.out.String(), "Délai avant installation automatique"); asked != (mode == "2") {
+		if asked := strings.Contains(r.out.String(), "Délai avant l'installation automatique"); asked != (mode == "2") {
 			t.Fatalf("mode %q : délai demandé = %v", mode, asked)
 		}
 	}
@@ -310,7 +310,7 @@ func TestInitInteractiveStopsOrDeclinesWithoutWriting(t *testing.T) {
 		if code := r.run("init"); code != 1 {
 			t.Fatalf("%s : code %d\n%s", name, code, r.out)
 		}
-		r.must("Installation annulée. Aucune modification n'a été effectuée.")
+		r.must("Installation annulée. Rien n'a été modifié.")
 		for _, f := range []string{r.cfgDir, r.stateDir, r.env.InstallBin, filepath.Join(r.env.UnitDir, serviceUnit)} {
 			if _, there := exists(f); there {
 				t.Fatalf("%s : %s est écrit", name, f)
@@ -328,7 +328,7 @@ func TestInitInteractiveStopsOrDeclinesWithoutWriting(t *testing.T) {
 	if code := r.run("--dry-run", "init", "--yes"); code != 0 {
 		t.Fatalf("simulation : code %d", code)
 	}
-	r.must("[simulation] aucune modification effectuée")
+	r.must("Simulation : rien n'a été modifié.")
 	if _, there := exists(r.cfg); there {
 		t.Fatal("simulation : rien n'est écrit")
 	}
@@ -425,7 +425,7 @@ func TestInitInstallDryRunNoInstallAndExistingUnitsAreKept(t *testing.T) {
 	if code := r.run("--dry-run", "init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("[simulation] aucune modification effectuée")
+	r.must("Simulation : rien n'a été modifié.")
 	if _, there := exists(r.env.InstallBin); there || len(r.docker.mutated) != 0 {
 		t.Fatal("simulation : rien n'est installé")
 	}

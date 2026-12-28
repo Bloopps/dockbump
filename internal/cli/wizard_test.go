@@ -64,7 +64,7 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	r.env.Stdin = lines("", "", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "", "")
 	r.run("init")
 	r.must("Adresse (Entrée : configurer plus tard) : ")
-	r.must("Échec de l'envoi du message de test")
+	r.must("Le message de test n'a pas pu être envoyé")
 	r.must("Autre adresse (Entrée : conserver celle-ci) : ")
 	if r.webhook() != url+"\n" {
 		t.Fatalf("la dernière adresse doit être gardée : %q", r.webhook())
@@ -120,7 +120,7 @@ func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	if code := r.run("init"); code != 0 || len(r.docker.mutated) != 0 {
 		t.Fatalf("code %d, %v\n%s", code, r.docker.mutated, r.out)
 	}
-	r.must("◆ 2/2  Traitement des nouvelles versions")
+	r.must("◆ 2/2  Quand une nouvelle version sort")
 	r.must("Notifications        déjà configurées\n   Page web             activée\n")
 	r.mustNot("Indiquez l'adresse")
 	r.mustNot("page web ?")
@@ -137,7 +137,7 @@ func TestInitOnlyAsksWhatIsMissing(t *testing.T) {
 	r.docker.reply[enableTimer] = dockerx.Result{RC: 1, Err: "Failed to enable unit"}
 	r.env.Stdin = lines("", "", "", "", "")
 	r.run("init")
-	r.must("⚠ Échec de l'activation de la vérification automatique : Failed to enable unit")
+	r.must("⚠ La vérification automatique n'a pas pu être activée : Failed to enable unit")
 }
 
 // Réinstallation sur des réglages gardés : l'accord d'abord, puis ce qui manque ; les choix ne changent pas.
@@ -196,7 +196,7 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 		if code := r.run("init"); code != 0 {
 			t.Fatalf("code %d\n%s", code, r.out)
 		}
-		r.must("Sans mot de passe")
+		r.must("ne permet aucune action")
 		if got := slices.Contains(r.docker.mutated, enablePage); got != c.want {
 			t.Fatalf("réponse %q : page activée = %v", c.answers, got)
 		}
@@ -251,7 +251,7 @@ func TestInitPageProblems(t *testing.T) {
 	r.docker.reply[enablePage] = dockerx.Result{RC: 1, Err: "Failed to enable unit"}
 	answers(r)
 	r.run("init")
-	r.must("⚠ Échec de l'activation de la page web : Failed to enable unit")
+	r.must("⚠ La page web n'a pas pu être activée : Failed to enable unit")
 	r.mustNot("https://192")
 	r = newInitRig(t)
 	r.env.PageIP = func() (net.IP, error) { return nil, errors.New("adresse publique") }
@@ -285,7 +285,7 @@ func TestInitAgainOffersWhatWasLeft(t *testing.T) {
 	if code := r.run("init"); code != 1 || len(r.docker.mutated) != before {
 		t.Fatalf("tout est réglé : code %d, %v", code, r.docker.mutated)
 	}
-	r.must("dockbump est déjà installé. Aucune modification n'a été effectuée.")
+	r.must("dockbump est déjà installé et configuré. Rien n'a été modifié.")
 	r.mustNot("◆")
 	r = newInitRig(t)
 	r.writeCfg("[edge]\n")

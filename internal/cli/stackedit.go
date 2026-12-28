@@ -155,7 +155,7 @@ func writeLike(path string, data []byte, ref os.FileInfo) error {
 func checkChoices(data []byte) (*config.Choices, error) {
 	doc, err := tomlmini.Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("configuration illisible : %w", err)
+		return nil, fmt.Errorf("fichier illisible : %w", err)
 	}
 	c, err := config.ParseChoices(doc)
 	if err != nil {
@@ -168,21 +168,18 @@ func checkChoices(data []byte) (*config.Choices, error) {
 	return c, nil
 }
 
-// applyEdit montre l'aperçu, demande confirmation, sauvegarde l'ancien fichier, écrit le nouveau, le relit et le valide ;
-// si la relecture échoue, l'ancien fichier est remis en place. Renvoie le code de sortie.
-func applyEdit(env *Env, g globals, path string, p *prompter, yes bool, oldData, newData []byte, log func(string)) (int, error) {
-	return applyEditShown(env, g, path, p, yes, oldData, newData, log, nil, "Écrire ces changements ?")
-}
-
-// applyEditShown : applyEdit, l'aperçu donné par show à la place du diff (nil : le diff), avec sa propre question.
-func applyEditShown(env *Env, g globals, path string, p *prompter, yes bool, oldData, newData []byte, log func(string), show func(), question string) (int, error) {
+// applyEdit montre l'aperçu (show ; nil : le diff), demande confirmation, sauvegarde l'ancien fichier, écrit le nouveau, le
+// relit et le valide ; si la relecture échoue, l'ancien fichier est remis en place. Renvoie le code de sortie. Dire que c'est
+// enregistré revient à l'appelant (saved, ou init).
+func applyEdit(env *Env, g globals, path string, p *prompter, yes bool, oldData, newData []byte, log func(string), show func()) (int, error) {
+	pal := newPalette(env)
 	if _, err := checkChoices(newData); err != nil {
-		log("refusé : le fichier obtenu serait invalide, rien n'est écrit : " + err.Error())
+		log(pal.failure("Ce changement rendrait le fichier de réglages non valide. Rien n'a été enregistré.\n" + err.Error()))
 		return 1, nil
 	}
 	diff := unifiedDiff(path, string(oldData), string(newData))
 	if diff == "" {
-		log("aucun changement")
+		log("Aucun changement à enregistrer.")
 		return 0, nil
 	}
 	if show != nil {
@@ -191,11 +188,11 @@ func applyEditShown(env *Env, g globals, path string, p *prompter, yes bool, old
 		fmt.Fprint(env.Stdout, diff)
 	}
 	if g.dryRun {
-		log("[simulation] rien n'est écrit")
+		log("Simulation : rien n'a été modifié.")
 		return 0, nil
 	}
-	if !yes && !p.yes(question) {
-		log("annulé, rien n'est écrit")
+	if !yes && !p.yes("Enregistrer ?") {
+		log("Rien n'a été modifié.")
 		return 1, nil
 	}
 	info, err := os.Stat(path)
@@ -211,32 +208,31 @@ func applyEditShown(env *Env, g globals, path string, p *prompter, yes bool, old
 		backup = fmt.Sprintf("%s.bak-%s-%d", path, stamp, i)
 	}
 	if err := writeLike(backup, oldData, info); err != nil {
-		return 0, fmt.Errorf("sauvegarde impossible, rien n'est écrit : %w", err)
+		return 0, fmt.Errorf("Le fichier de réglages n'a pas pu être copié. Rien n'a été enregistré.\n%w", err)
 	}
 	if err := writeLike(path, newData, info); err != nil {
-		return 0, fmt.Errorf("écriture impossible (l'ancien fichier est intact) : %w", err)
+		return 0, fmt.Errorf("Le fichier de réglages n'a pas pu être enregistré. L'ancien est intact.\n%w", err)
 	}
 	if _, err := env.LoadChoices(path); err != nil {
 		if rerr := writeLike(path, oldData, info); rerr != nil {
-			return 0, fmt.Errorf("fichier écrit invalide et ancien fichier non remis : %w ; copie : %s", rerr, backup)
+			return 0, fmt.Errorf("Le fichier de réglages enregistré n'est pas valide, et l'ancien n'a pas pu être remis en place : %w\nPour le remettre :\n  sudo cp %s %s", rerr, backup, path)
 		}
-		log("annulé : le fichier relu est invalide, l'ancien est remis en place : " + err.Error())
+		log(pal.failure("Le fichier de réglages enregistré n'est pas valide : l'ancien est remis en place.\n" + err.Error()))
 		return 1, nil
 	}
-	if show != nil { // init dit ensuite lui-même que c'est enregistré
-		log("copie de l'ancien fichier : " + backup)
-		return 0, nil
-	}
-	log(fmt.Sprintf("écrit : %s (sauvegarde : %s)", path, backup))
+	log("Copie de l'ancien fichier : " + backup)
 	return 0, nil
 }
+
+// busyText : une autre commande tient le verrou.
+const busyText = "Une vérification est en cours. Réessayez dans un instant : rien n'a été modifié."
 
 // withConfigLock prend le verrou de passage pendant la modification, puis relit le fichier sous le verrou.
 func withConfigLock(p paths.Paths, log func(string), f func(data []byte) (int, error)) (int, error) {
 	unlock, err := lock(p.Lock)
 	if err != nil {
 		if errors.Is(err, errBusy) {
-			log("un passage est en cours : réessayez dans un instant, rien n'est modifié")
+			log(busyText)
 			return 1, nil
 		}
 		return 0, err
@@ -385,7 +381,7 @@ func (e *Env) runEditor(path string) error {
 	if len(argv) == 0 {
 		def := defaultEditor()
 		if def == "" {
-			return errors.New("aucun éditeur trouvé (" + strings.Join(defaultEditors, ", ") + ") : installer nano, ou « sudo env EDITOR=<éditeur> dockbump edit »")
+			return errors.New("aucun éditeur de texte n'est installé\nPour installer nano :\n  sudo apt install nano\nPour en utiliser un autre :\n  sudo env EDITOR=<éditeur> dockbump edit --fichier")
 		}
 		argv = []string{def}
 	}
@@ -393,6 +389,9 @@ func (e *Env) runEditor(path string) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, e.Stdout, e.Stderr
 	return cmd.Run()
 }
+
+// changedText : le fichier de réglages n'est plus celui que l'on modifiait.
+const changedText = "Le fichier de réglages a été modifié entre-temps. Rien n'a été enregistré."
 
 // editCmd ouvre une copie de la configuration dans l'éditeur, puis applique le résultat : validation, aperçu,
 // confirmation, sauvegarde, écriture atomique, relecture. Si le fichier a changé pendant l'édition, rien n'est écrit.
@@ -424,11 +423,11 @@ func editCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if err := os.WriteFile(tmp, orig, 0o600); err != nil {
 		return 0, err
 	}
-	pr := newPrompter(env)
+	pr, pal := newPrompter(env), newPalette(env)
 	var edited []byte
 	for {
 		if err := env.Edit(tmp); err != nil {
-			log("éditeur terminé en erreur, rien n'est écrit : " + err.Error())
+			log(pal.failure("L'éditeur s'est arrêté sur une erreur. Rien n'a été modifié.\n" + err.Error()))
 			return 1, nil
 		}
 		if edited, err = os.ReadFile(tmp); err != nil {
@@ -438,18 +437,18 @@ func editCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if cerr == nil {
 			break
 		}
-		log("le fichier édité est invalide : " + cerr.Error())
+		log(pal.failure("Le fichier modifié n'est pas valide.\n" + cerr.Error()))
 		if !pr.yes("Rouvrir l'éditeur ?") {
-			log("annulé, rien n'est écrit")
+			log("Rien n'a été modifié.")
 			return 1, nil
 		}
 	}
 	return withConfigLock(p, log, func(now []byte) (int, error) {
 		if string(now) != string(orig) {
-			log("refusé : la configuration a changé pendant l'édition, rien n'est écrit (relancez edit)")
+			log(pal.failure(changedText + "\nPour recommencer :\n  sudo dockbump edit --fichier"))
 			return 1, nil
 		}
-		return withHint(env, g, now, p.Config, log)(applyEdit(env, g, p.Config, pr, sub.flags["--yes"], now, edited, log))
+		return saved(env, g, now, p.Config, log)(applyEdit(env, g, p.Config, pr, sub.flags["--yes"], now, edited, log, nil))
 	})
 }
 
@@ -487,7 +486,14 @@ func addCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	}
 	for _, n := range sub.names {
 		if !known[n] {
-			log(fmt.Sprintf("refusé : aucun projet Compose « %s » sur l'hôte (piles détectées : %s) ; rien n'est écrit", n, strings.Join(all, ", ")))
+			msg := "Aucune application Docker Compose ne porte le nom « " + n + " » sur ce serveur."
+			if best := textutil.Closest(n, all); best != "" {
+				msg += "\nVouliez-vous dire « " + best + " » ?"
+			}
+			if len(all) > 0 {
+				msg += "\nApplications trouvées : " + strings.Join(all, ", ")
+			}
+			log(newPalette(env).failure(msg))
 			return 1, nil
 		}
 	}
@@ -500,14 +506,26 @@ func addCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
+		pal := newPalette(env)
+		var added []string
 		for _, n := range sub.names {
 			if ch.Stack(n) != nil {
-				log(fmt.Sprintf("%s est déjà suivie (réglages : sudo dockbump edit)", n))
+				log(pal.message(pal.dim("·"), n+" est déjà suivie. Pour modifier ses réglages :\n  sudo dockbump edit "+n))
 				continue
 			}
-			text += stackBlock(n, mode)
+			if !slices.Contains(added, n) {
+				added = append(added, n)
+				text += stackBlock(n, mode)
+			}
 		}
-		return withHint(env, g, data, p.Config, log)(applyEdit(env, g, p.Config, newPrompter(env), sub.flags["--yes"], data, []byte(text), log))
+		if len(added) == 0 {
+			return 0, nil
+		}
+		return saved(env, g, data, p.Config, log)(applyEdit(env, g, p.Config, newPrompter(env), sub.flags["--yes"], data, []byte(text), log, func() {
+			for _, n := range added {
+				log(n + " sera suivie. Mode : " + modeWord(mode) + ".")
+			}
+		}))
 	})
 }
 
@@ -527,14 +545,22 @@ func deleteCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) 
 		}
 		for _, n := range sub.names {
 			if ch.Stack(n) == nil {
-				log(fmt.Sprintf("refusé : %s n'est pas suivie ; rien n'est écrit", textutil.CleanText(n, 64)))
+				log(newPalette(env).failure("L'application " + textutil.CleanText(n, 64) + " n'est pas suivie. Rien n'a été modifié.\nPour voir les applications suivies :\n  sudo dockbump list"))
 				return 1, nil
 			}
 		}
 		out := removeStacks(string(data), sub.names)
-		code, err := applyEdit(env, g, p.Config, newPrompter(env), sub.flags["--yes"], data, []byte(out), log)
-		if err != nil || code != 0 || g.dryRun || sub.flags["--keep-state"] {
+		code, err := applyEdit(env, g, p.Config, newPrompter(env), sub.flags["--yes"], data, []byte(out), log, func() {
+			for _, n := range sub.names {
+				log(n + " ne sera plus suivie. Ses conteneurs ne sont pas modifiés.")
+			}
+		})
+		if err != nil || code != 0 || g.dryRun {
 			return code, err
+		}
+		log(newPalette(env).success("Réglages enregistrés."))
+		if sub.flags["--keep-state"] {
+			return code, nil
 		}
 		if c, _ := env.LoadChoices(p.Config); c != nil {
 			for _, n := range sub.names {
@@ -543,13 +569,13 @@ func deleteCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) 
 				}
 			}
 		}
-		return code, purgeState(p.State, sub.names, log)
+		return code, purgeState(p.State, sub.names)
 	})
 }
 
 // purgeState retire de l'état ce qui ne concerne que les piles retirées. Les compteurs d'images se purgent au
 // prochain passage complet.
-func purgeState(path string, removed []string, log func(string)) error {
+func purgeState(path string, removed []string) error {
 	st, err := state.Load(path)
 	if err != nil {
 		return err
@@ -595,9 +621,5 @@ func purgeState(path string, removed []string, log func(string)) error {
 	if changed == 0 {
 		return nil
 	}
-	if err := st.Save(); err != nil {
-		return err
-	}
-	log(fmt.Sprintf("état : %d entrée(s) retirée(s) (pauses, erreurs, alertes, dépôts, services connus)", changed))
-	return nil
+	return st.Save()
 }

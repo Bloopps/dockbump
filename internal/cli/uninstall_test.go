@@ -199,7 +199,7 @@ func TestInitAfterUninstallKeepData(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 1 { // déjà installé : rien à reprendre
 		t.Fatalf("deuxième init : code %d", code)
 	}
-	r.must("Aucune modification n'a été effectuée")
+	r.must("Rien n'a été modifié")
 }
 
 // Un fichier que l'outil n'a pas écrit n'est jamais supprimé, ni ce que vise un lien symbolique.

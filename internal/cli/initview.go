@@ -168,15 +168,21 @@ func modeWord(m string) string {
 	return m
 }
 
-// modeName : prévenir en bleu, auto en jaune (il installe), ne rien faire estompé.
-func (p palette) modeName(m string) string {
+// modeVerb : le même en un mot, pour les listes et le récapitulatif de init.
+func modeVerb(m string) string {
+	v, _, _ := strings.Cut(modeWord(m), " ")
+	return v
+}
+
+// modeColor : prévenir en bleu, installer en jaune, ignorer estompé.
+func (p palette) modeColor(m string) string {
 	switch m {
 	case "notify":
-		return p.accent(modeWord(m))
+		return p.accent(modeVerb(m))
 	case "auto":
-		return p.warn(modeWord(m))
+		return p.warn(modeVerb(m))
 	}
-	return p.dim(modeWord(m))
+	return p.dim(modeVerb(m))
 }
 
 func (p palette) delay(s string) string { return p.accent(s) }

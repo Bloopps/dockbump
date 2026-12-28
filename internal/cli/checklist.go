@@ -76,7 +76,7 @@ func (l *pickList) visibleItems() []pickItem {
 }
 
 func newPickList(cands []*candidate, def string) *pickList {
-	l := &pickList{def: def, title: "Piles à suivre"}
+	l := &pickList{def: def, title: "Applications à suivre"}
 	for _, c := range cands {
 		if len(c.follow) > 0 {
 			if !c.preset {
@@ -356,22 +356,22 @@ func (l *pickList) lines(p palette, width int) []string {
 	}
 	nameW = min(nameW, 26)
 	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(0, w-utf8.RuneCountInString(s))) }
-	modeW := 0 // la colonne ne s'élargit que si « ne rien faire » y est
+	modeW := 0 // la colonne ne s'élargit que si « Installer » y est
 	for _, m := range []string{"notify", "auto"} {
-		modeW = max(modeW, visible(modeWord(m)))
+		modeW = max(modeW, visible(modeVerb(m)))
 	}
 	for _, it := range l.visibleItems() {
 		m := it.c.mode
 		if it.sub != nil {
 			m = effective(it.c, it.sub)
 		}
-		modeW = max(modeW, visible(modeWord(m)))
+		modeW = max(modeW, visible(modeVerb(m)))
 	}
 	modeCol := func(m string, own bool) string {
 		if own {
-			return p.modeName(m) + strings.Repeat(" ", max(0, modeW-visible(modeWord(m))))
+			return p.modeColor(m) + strings.Repeat(" ", max(0, modeW-visible(modeVerb(m))))
 		}
-		return p.dim(pad(modeWord(m), modeW))
+		return p.dim(pad(modeVerb(m), modeW))
 	}
 	delayCol := func(d string, own bool) string {
 		if own {
@@ -454,14 +454,14 @@ func (l *pickList) lines(p palette, width int) []string {
 		out = append(out, p.bar(p.row(here, fit(line, extra, less(inner, 2)))))
 	}
 	if len(l.other) > 0 {
-		out = append(out, p.gap(), p.bar(p.dim("Aucun service à suivre :")))
+		out = append(out, p.gap(), p.bar(fit(p.dim("Ne peuvent pas être suivies :"), "", inner)))
 	}
 	for _, c := range l.other {
 		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c), inner)))
 	}
 	total := fmt.Sprintf("%d %s", n, plural(n, "application sélectionnée", "applications sélectionnées"))
 	if auto > 0 {
-		total += fmt.Sprintf(" · %d en auto", auto)
+		total += fmt.Sprintf(" · %d en installation automatique", auto)
 	}
 	return scrollWindow(p, l.height, head, out, curLine, append([]string{p.gap(), p.bar(fit(total, "", inner))}, legend...))
 }
@@ -494,9 +494,9 @@ func (l *pickList) answer() string {
 	case l.simple:
 		return strings.Join(names, ", ")
 	}
-	how := "aucune en mode auto"
+	how := "aucune en installation automatique"
 	if auto > 0 {
-		how = fmt.Sprintf("dont %d en mode auto", auto)
+		how = fmt.Sprintf("dont %d en installation automatique", auto)
 	}
 	return fmt.Sprintf("%d %s, %s", len(names), plural(len(names), "application", "applications"), how)
 }
@@ -558,7 +558,7 @@ func aside(p palette, c *candidate) string {
 		case len(c.follow) == 0 && len(c.problemsRaw) == 0:
 			cols = append(cols, p.dim(r))
 		default:
-			cols = append(cols, p.dim("non suivi : "+strings.Join(byReason[r], ", ")+" ("+r+")"))
+			cols = append(cols, p.dim(plural(len(byReason[r]), "non suivi", "non suivis")+" : "+strings.Join(byReason[r], ", ")+" ("+r+")"))
 		}
 	}
 	if len(cols) == 0 && len(c.follow) == 0 && len(c.problemsRaw) == 0 {

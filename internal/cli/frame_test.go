@@ -25,7 +25,7 @@ func TestFramesAreAligned(t *testing.T) {
 				p.on = on
 				low := h > 0 && h < lowScreen
 				alerts := &secretInput{step: progress{3, 4}, title: "Notifications", text: []string{long}, warn: long, buf: strings.Repeat("x", 300), low: low}
-				ask := &choice{step: progress{2, 4}, title: "Traitement des nouvelles versions", opts: []reply{{"Me prévenir", "recommandé"}, {"Installer", long}}, low: low}
+				ask := &choice{step: progress{2, 4}, title: "Quand une nouvelle version sort", opts: []reply{{"Me prévenir", "recommandé"}, {"Installer", long}}, low: low}
 				simple, detail := newPickList(pickCands(), defaultDelay), newPickList(groupedCands(), defaultDelay)
 				simple.simple, simple.step, simple.height, detail.height = true, progress{1, 4}, h, h
 				keys(detail, "\x1b[B", "\x1b[C", "\x1b[B", "m")
@@ -216,7 +216,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 		if c.want {
 			mustHave(t, output(), "╭─ ✓ Installation terminée ")
 		} else {
-			mustHave(t, output(), "Installation annulée. Aucune modification n'a été effectuée.")
+			mustHave(t, output(), "Installation annulée. Rien n'a été modifié.")
 		}
 	}
 	r := newBareRig(t) // simulation : la question est montrée, l'accord n'écrit rien
@@ -227,7 +227,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 	if _, there := exists(r.env.InstallBin); there {
 		t.Fatal("simulation : rien n'est installé")
 	}
-	mustHave(t, output(), "✓ Notifications        à configurer plus tard", "[simulation] aucune modification effectuée")
+	mustHave(t, output(), "✓ Notifications        à configurer plus tard", "Simulation : rien n'a été modifié.")
 	r = newBareRig(t) // réglages gardés : l'accord aussi
 	os.MkdirAll(r.cfgDir, 0o755)
 	r.writeCfg("[edge]\n")
@@ -244,7 +244,7 @@ func TestInitAtTheTerminalKeepsAnUnreachableAddress(t *testing.T) {
 	if code := r.run("init"); code != 0 || r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("code %d, adresse %q\n%s", code, r.webhook(), output())
 	}
-	if !strings.Contains((*asked)[2], "Échec de l'envoi du message de test") {
+	if !strings.Contains((*asked)[2], "Le message de test n'a pas pu être envoyé") {
 		t.Fatalf("écrans : %q", *asked)
 	}
 	mustHave(t, output(), "adresse conservée")

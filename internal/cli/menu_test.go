@@ -128,7 +128,7 @@ func TestMenuChangesOneValueAndNothingElse(t *testing.T) {
 	if m.changeCount() != 0 || applied(t, m, menuFile) != menuFile {
 		t.Fatalf("%d changement(s)\n%s", m.changeCount(), applied(t, m, menuFile))
 	}
-	if press(m, "s") != keyContinue || m.msg != "Rien n'a changé." {
+	if press(m, "s") != keyContinue || m.msg != "Aucun changement à enregistrer." {
 		t.Fatalf("s sans changement : %q", m.msg)
 	}
 }
@@ -136,18 +136,18 @@ func TestMenuChangesOneValueAndNothingElse(t *testing.T) {
 func TestMenuHomeAndStackScreens(t *testing.T) {
 	m := testMenu(t, menuFile, "réponse illisible")
 	home := screenText(m)
-	mustHave(t, home, "Toutes les applications", "délai 3 jours · à toute heure", "plugins : prévenir", "+ suivre une autre application")
+	mustHave(t, home, "Toutes les applications", "Délai 3 jours · à toute heure", "plugins : Prévenir", "+ Suivre une autre application")
 	if strings.Contains(home, "other") {
 		t.Fatal("une pile non suivie n'est pas dans la liste")
 	}
 	openRow(t, m, "app")
 	s := screenText(m)
-	mustHave(t, s, "Réglages › app", "‹ prévenir ›", "réglage commun · sauf web", "3 suivis", "(mode dans le fichier)", "Ne plus suivre app")
+	mustHave(t, s, "Réglages › app", "‹ Prévenir ›", "réglage commun · sauf web", "3 suivis", "Ne plus suivre app")
 	if strings.Contains(s, "Plugins Traefik") {
 		t.Fatal("plugins montrés sans Traefik")
 	}
 	openRow(t, m, "Services")
-	mustHave(t, screenText(m), "[x] web", "1 réglage à part", "[x] api + worker", "même image : mis à jour ensemble", "[ ] cron", "non suivi", "écarté d'office : base sans version précise")
+	mustHave(t, screenText(m), "[x] web", "1 réglage à part", "[x] api + worker", "même image : mis à jour ensemble", "[ ] cron", "non suivi", "non suivi : base sans version précise")
 	press(m, keyEsc, "q")
 	if len(m.screens) != 1 {
 		t.Fatal("Échap et q reviennent en arrière")
@@ -161,7 +161,7 @@ func TestMenuPluginsAutoNeedsTheTraefikAPI(t *testing.T) {
 	m := testMenu(t, menuFile, "réponse illisible")
 	openRow(t, m, "edge")
 	goTo(t, m, "Plugins")
-	mustHave(t, screenText(m), "Auto impossible pour l'instant")
+	mustHave(t, screenText(m), "Installation automatique impossible pour l'instant")
 	for _, k := range []string{keyRight, " ", keyEnter, keyRight} {
 		press(m, k)
 		if v := m.cur[scope{stack: "edge"}][keyPlugins]; v != nil && v[0] == "auto" {
@@ -173,7 +173,7 @@ func TestMenuPluginsAutoNeedsTheTraefikAPI(t *testing.T) {
 	goTo(t, m, "Plugins")
 	press(m, keyRight)
 	mustHave(t, applied(t, m, menuFile), "[edge]\nplugins = \"auto\"\n")
-	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "S'installeront désormais seuls", "plugins de edge")
+	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "Seront désormais installés automatiquement", "plugins de edge")
 }
 
 func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
@@ -188,7 +188,7 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "36h" {
 		t.Fatalf("saisie : %+v", m.cur)
 	}
-	mustHave(t, screenText(m), "‹ 36 h ›", "r remettre par défaut")
+	mustHave(t, screenText(m), "‹ 36 h ›", "r valeur par défaut")
 	goTo(t, m, "Heures")
 	press(m, keyEnter)
 	typed(m, "25:00-26:00")
@@ -199,7 +199,7 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	}
 	openRow(t, m, "Réglages avancés", "Adresse")
 	typed(m, "exemple.fr")
-	mustHave(t, m.input.err, "adresse invalide")
+	mustHave(t, m.input.err, "adresse non valide")
 	press(m, "\x15")
 	typed(m, "https://exemple.fr/ok")
 	openRow(t, m, "Codes")
@@ -211,7 +211,7 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	mustHave(t, m.input.err, "100 à 599")
 	press(m, "\x15")
 	typed(m, "200, 302")
-	openRow(t, m, "Dépôt GitHub", "+ ajouter")
+	openRow(t, m, "Dépôt GitHub", "+ Ajouter")
 	typed(m, "pas un dépôt")
 	mustHave(t, m.input.err, "propriétaire/dépôt")
 	press(m, "\x15")
@@ -232,9 +232,9 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 
 func TestMenuListsAddEditAndRemoveItems(t *testing.T) {
 	m := testMenu(t, menuFile, "")
-	openRow(t, m, "app", "Réglages avancés", "Notes à ignorer", "+ ajouter")
+	openRow(t, m, "app", "Réglages avancés", "Notes à ignorer", "+ Ajouter")
 	typed(m, `^chore\b`)
-	openRow(t, m, "+ ajouter")
+	openRow(t, m, "+ Ajouter")
 	typed(m, "(")
 	mustHave(t, m.input.err, "expression non valide")
 	press(m, "\x15")
@@ -259,7 +259,7 @@ func TestMenuServicesOfTheSameImageStayTogether(t *testing.T) {
 	got := applied(t, m, menuFile)
 	mustHave(t, got, "[app.api]\nmode = \"auto\"\n", "[app.worker]\nmode = \"auto\"\nverifier_url = \"http://worker/ok\"\ncodes_attendus = [200]\n")
 	sum := strings.Join(m.summary(palette{}), "\n")
-	mustHave(t, sum, "api + worker · Mode : prévenir → auto", "worker · Adresse à tester : aucune → http://worker/ok", "app/api, après 3 jours", "app/worker, après 3 jours")
+	mustHave(t, sum, "api + worker · Mode : Prévenir → Installer automatiquement", "worker · Adresse à tester : Aucune → http://worker/ok", "app/api, après 3 jours", "app/worker, après 3 jours")
 	if strings.Contains(sum, "app/web,") || strings.Contains(sum, "différent") {
 		t.Fatalf("résumé :\n%s", sum)
 	}
@@ -286,12 +286,12 @@ func TestMenuServicesOfTheSameImageStayTogether(t *testing.T) {
 	if strings.Contains(got, "[app.web]") || strings.Contains(got, "la nuit") {
 		t.Fatalf("table de web restée :\n%s", got)
 	}
-	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "web : ne sera plus suivi, ses réglages à part sont retirés", "cron : sera suivi")
+	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "web : ne sera plus suivi, ses réglages sont supprimés", "cron : sera suivi")
 }
 
 func TestMenuFollowsAndStopsFollowing(t *testing.T) {
 	m := testMenu(t, menuFile, "")
-	openRow(t, m, "+ suivre", "other")
+	openRow(t, m, "+ Suivre", "other")
 	if r := m.rows()[m.top().cur]; r.label != "other" {
 		t.Fatalf("curseur sur %q", r.label)
 	}
@@ -303,14 +303,14 @@ func TestMenuFollowsAndStopsFollowing(t *testing.T) {
 	if got != "# mes choix\ndelai = \"3d\"   # commun\n\n[edge]\n\n[other]\nmode = \"auto\"\n" {
 		t.Fatalf("obtenu :\n%s", got)
 	}
-	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "ne sera plus suivie (ses conteneurs ne sont pas touchés)", "sera suivie : auto", "other, après 3 jours, à toute heure")
+	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "ne sera plus suivie. Ses conteneurs ne sont pas modifiés.", "sera suivie. Mode : Installer automatiquement", "other, après 3 jours, à toute heure")
 	press(m, "x") // de nouveau suivie
 	goTo(t, m, "other")
 	press(m, "x") // ajoutée puis retirée
 	if m.changeCount() != 0 || applied(t, m, menuFile) != menuFile {
 		t.Fatalf("restes :\n%s", applied(t, m, menuFile))
 	}
-	openRow(t, m, "+ suivre", "other") // reprise : sans l'auto choisi avant
+	openRow(t, m, "+ Suivre", "other") // reprise : sans l'auto choisi avant
 	if got := applied(t, m, menuFile); got != menuFile+"\n[other]\n" {
 		t.Fatalf("obtenu :\n%s", got)
 	}
@@ -328,7 +328,7 @@ func TestMenuStaleServicesCanBeForgotten(t *testing.T) {
 	if got := applied(t, m, text); strings.TrimSpace(got) != "[app]" {
 		t.Fatalf("obtenu :\n%s", got)
 	}
-	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "vieux : ses réglages sont retirés", "parti : retiré de la liste")
+	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "vieux : ses réglages sont supprimés", "parti : retiré de la liste")
 }
 
 func TestMenuLeavingWithChangesAsksFirst(t *testing.T) {
@@ -516,7 +516,7 @@ func TestMenuServiceFollowedAgainGetsItsSettingsBack(t *testing.T) {
 	goTo(t, m, "[ ] web")
 	press(m, " ")
 	sum := strings.Join(m.summary(palette{}), "\n")
-	mustHave(t, sum, "S'installeront désormais seuls", "app/web, après")
+	mustHave(t, sum, "Seront désormais installés automatiquement", "app/web, après")
 	if strings.Contains(sum, "app/cron, après") {
 		t.Fatalf("cron s'installait déjà seul :\n%s", sum)
 	}
@@ -568,9 +568,9 @@ func TestEditMenuShowsTheSummaryThenWritesWithABackup(t *testing.T) {
 	if code := r.run("edit"); code != 0 {
 		t.Fatalf("code %d\n%s%s", code, r.out, r.errOut)
 	}
-	r.must("Mode : prévenir → auto")
-	r.must("S'installeront désormais seuls")
-	r.must("enregistré : pris en compte au prochain passage")
+	r.must("Mode : Prévenir → Installer automatiquement")
+	r.must("Seront désormais installés automatiquement")
+	r.must("Réglages enregistrés. Ils s'appliquent dès la prochaine vérification.")
 	if r.read() != strings.Replace(menuFile, `mode = "notify"`, `mode = "auto"`, 1) || len(r.backups()) != 1 {
 		t.Fatalf("fichier :\n%s\n%v", r.read(), r.backups())
 	}
@@ -579,7 +579,7 @@ func TestEditMenuShowsTheSummaryThenWritesWithABackup(t *testing.T) {
 func TestEditMenuWritesNothingWithoutAYes(t *testing.T) {
 	kept := false
 	r := menuRig(t, menuFile, autoApp, func(m *menu) error {
-		kept = m.changeCount() == 1 && strings.Contains(m.msg, "Rien n'est écrit")
+		kept = m.changeCount() == 1 && strings.Contains(m.msg, "Rien n'a été enregistré")
 		return errQuit
 	})
 	r.env.Stdin = strings.NewReader("\n")
@@ -607,7 +607,7 @@ func TestEditMenuKeepsTheChangesWhileAPassIsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.run("edit", "--yes")
-	if !strings.Contains(msg, "Un passage est en cours") || r.read() != menuFile {
+	if !strings.Contains(msg, "Une vérification est en cours") || r.read() != menuFile {
 		t.Fatalf("message %q", msg)
 	}
 }
@@ -618,7 +618,7 @@ func TestEditMenuRefusesWhenTheFileChangedMeanwhile(t *testing.T) {
 	if code := r.run("edit", "--yes"); code != 1 || r.read() != "[edge]\n" {
 		t.Fatalf("code %d\n%s", code, r.read())
 	}
-	r.must("la configuration a changé pendant l'édition")
+	r.must("Le fichier de réglages a été modifié entre-temps")
 }
 
 func TestEditMenuPurgesTheStateOfAStackNoLongerFollowed(t *testing.T) {

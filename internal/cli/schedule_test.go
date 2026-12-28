@@ -76,13 +76,13 @@ func TestInitSetsTheAutomaticPass(t *testing.T) {
 	seen.run("init")
 	seen.must("◆ 1/2  Notifications")
 	seen.must("◆ 2/2  Appliquer vos choix ?")
-	seen.must("en observation seule")
+	seen.must("observe seulement")
 	seen.wantPass(passRun, "suivre les choix")
 	late := newInitRig(t) // relancé : le minuteur laissé pour plus tard est proposé, et peut attendre encore
 	late.writeCfg("[edge]\nmode = \"auto\"\n")
 	late.env.Stdin = lines("", "n", "")
 	late.run("init")
-	late.must("une fois le délai écoulé")
+	late.must("Après le\n   délai, il installe celles que vous avez choisi")
 	late.wantPass(passCheck, "refusé")
 	if slices.Contains(late.docker.mutated, enableTimer) {
 		t.Fatal("refusé : le minuteur reste arrêté")
@@ -94,7 +94,7 @@ func TestInitSetsTheAutomaticPass(t *testing.T) {
 	r = newInitRig(t)
 	r.run("init", "--yes", "--passage", "run")
 	r.wantPass(passRun, "--passage run")
-	r.must("notification seule, aucune application n'est en auto")
+	r.must("vous prévient, sans rien installer")
 	r = newBareRig(t)
 	r.run("init", "--yes", "--passage", "check")
 	r.wantPass(passCheck, "installation neuve en observation")
@@ -115,7 +115,7 @@ func TestInitPassageOnAnInstalledTool(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	r.wantPass(passRun, "run")
-	r.must("notification, puis installation après le délai pour les applications en auto")
+	r.must("vous prévient, puis installe après le délai ce que vous avez choisi")
 	if r.read() != "[edge]\nmode = \"auto\"\n" || len(r.detected) != 0 {
 		t.Fatal("le fichier de choix ne change pas")
 	}
@@ -143,7 +143,7 @@ func TestScheduleOverrideIsReadAndNeverChanged(t *testing.T) {
 	if code := r.run("init", "--passage", "check"); code != 1 || r.unit() != before {
 		t.Fatalf("code %d", code)
 	}
-	r.must("refusé : une surcharge systemd")
+	r.must("déjà réglée par votre surcharge systemd")
 	r.wantPass(passRun, "toujours la surcharge")
 	r = newInitRig(t) // surcharge en observation : l'accord démarre le minuteur, sans toucher à l'unité ni promettre de message
 	r.dropIn("[Service]\nExecStart=\nExecStart=/usr/local/sbin/dockbump check\n")
@@ -167,14 +167,14 @@ func TestAChangeSaysWhenTheAutomaticPassIgnoresIt(t *testing.T) {
 	if code := r.run("add", "app", "--mode", "auto", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("en observation seule")
+	r.must("observe seulement")
 	r.must(runModeCmd)
 	r.must(timerOnCmd)
 	r.fresh()
 	r.docker.reply["systemctl is-active dockbump.timer"] = dockerx.Result{Out: "active\n"}
 	r.run("init", "--passage", "run")
 	r.run("add", "other", "--yes")
-	r.mustNot("en observation seule")
+	r.mustNot("observe seulement")
 	r.mustNot(timerOnCmd)
 	r = newRig(t, "[edge]\n") // sans unité installée : rien à dire
 	r.run("add", "app", "--yes")

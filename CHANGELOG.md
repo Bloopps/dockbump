@@ -28,6 +28,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` au terminal : une question répondue tient en une ligne, et l'accord final se donne sous le récapitulatif.
 - Aide refaite : `dockbump help` montre les commandes de tous les jours, `help --all` toutes les commandes, et `help COMMANDE` (ou `COMMANDE --help`)
   le détail et les options d'une seule.
+- Textes de `init`, `edit`, `add` et `delete` réécrits : des phrases courtes et les mêmes mots partout. Les trois modes s'appellent « Prévenir »,
+  « Installer automatiquement » et « Ignorer » ; dans le fichier de réglages, ils restent `notify`, `auto` et `manual`. `add` et `delete` disent
+  en une phrase ce qui change au lieu de montrer les lignes du fichier.
 - Messages d'erreur refaits, tous de la même forme : ce qui s'est passé, puis la commande qui corrige. Une faute de frappe dans une commande, une
   option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
 - Page de suivi : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages

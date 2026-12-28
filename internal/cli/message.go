@@ -11,6 +11,12 @@ import (
 
 func (p palette) failure(msg string) string { return p.message(p.bad("✗"), msg) }
 
+// success : ce qui vient d'être fait.
+func (p palette) success(msg string) string { return p.message(p.ok("✓"), msg) }
+
+// caution : rien n'a échoué, mais il reste quelque chose à faire.
+func (p palette) caution(msg string) string { return p.message(p.warn("⚠"), msg) }
+
 func (p palette) message(mark, msg string) string {
 	var out []string
 	first := mark + " "

@@ -129,7 +129,7 @@ func TestMenuWarnsBeforeTheToolUpdatesItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.set(target{}, settingOf(keyTool), []string{"auto"})
-	if s := strings.Join(m.summary(palette{}), "\n"); !strings.Contains(s, "S'installeront désormais seuls") || !strings.Contains(s, "dockbump lui-même") {
+	if s := strings.Join(m.summary(palette{}), "\n"); !strings.Contains(s, "Seront désormais installés automatiquement") || !strings.Contains(s, "dockbump lui-même") {
 		t.Fatalf("résumé :\n%s", s)
 	}
 	text, err := m.apply("[app]\n")

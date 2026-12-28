@@ -28,8 +28,8 @@ func TestInitAutomaticLeavesTheDatabasesInNotify(t *testing.T) {
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("Mode prévenir        notes/db, seule")
-	r.must("Mode auto            après 3 jours : notes\n")
+	r.must("Prévenir             notes/db, seule")
+	r.must("Installer            après 3 jours : notes\n")
 	if got := r.read(); strings.Contains(got, "[notes.db]") || !strings.HasSuffix(got, "[notes]\nmode = \"auto\"\n\n[seule]\nmode = \"notify\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
@@ -95,7 +95,7 @@ func TestMenuPutsADatabaseInAutoByName(t *testing.T) {
 	}
 	mustHave(t, m.msg, "dans « Services »")
 	m.set(target{"notes", []string{"db"}}, mode, []string{"auto"})
-	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "S'installeront désormais seuls", "notes/db")
+	mustHave(t, strings.Join(m.summary(palette{}), "\n"), "Seront désormais installés automatiquement", "notes/db")
 	out, err := m.apply(text)
 	if err != nil || !strings.Contains(out, "[notes.db]\nmode = \"auto\"\n") {
 		t.Fatalf("%v\n%s", err, out)

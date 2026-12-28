@@ -443,7 +443,7 @@ func TestHoldThenList(t *testing.T) {
 	r.ok("hold", "traefik")
 	mustContain(t, r.ok("run"), "en pause")
 	r.wantImage("id-old", "pause")
-	mustContain(t, r.ok("list"), "traefik : auto", "EN PAUSE")
+	mustContain(t, r.ok("list"), "traefik : Installer automatiquement", "EN PAUSE")
 	r.ok("unhold", "traefik")
 	r.ok("run")
 	r.wantImage(idOf(2), "après unhold")
@@ -783,7 +783,7 @@ func TestANewServiceInAFollowedStackIsFollowedAndAnnouncedOnce(t *testing.T) {
 		t.Fatalf("première observation : %d message(s)", n)
 	}
 	r.addService("whoami")
-	mustContain(t, r.ok("list"), "whoami : auto")
+	mustContain(t, r.ok("list"), "whoami : Installer automatiquement")
 	r.ok("check") // observation : rien n'est envoyé, et l'annonce n'est pas perdue pour autant
 	if n := len(srv.Posts()); n != 0 {
 		t.Fatalf("check n'envoie rien : %d message(s)", n)
@@ -831,13 +831,13 @@ func TestAddFollowsAnotherDetectedStack(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("code = %d", code)
 	}
-	mustContain(t, out, "aucun projet Compose « nulle »")
+	mustContain(t, out, "Aucune application Docker Compose ne porte le nom « nulle »")
 	r.ok("add", "whoami", "--yes")
 	b, _ := os.ReadFile(r.cfg)
 	if !strings.HasSuffix(string(b), "\n[whoami]\n") {
 		t.Fatalf("fichier :\n%s", b)
 	}
-	mustContain(t, r.ok("list"), "whoami — "+other, "web : prévenir")
+	mustContain(t, r.ok("list"), "whoami — "+other, "web : Prévenir")
 }
 
 // ── Instantané de la page ──

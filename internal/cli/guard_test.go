@@ -230,7 +230,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		if strings.Contains(strings.Join(l.lines(palette{}, w), "\n"), "Entrée valider") {
 			t.Error("écran final : plus de touches")
 		}
-		c := &choice{title: "2/4  Traitement des nouvelles versions", text: []string{strings.Repeat("un texte ", 20)}, opts: []reply{
+		c := &choice{title: "2/4  Quand une nouvelle version sort", text: []string{strings.Repeat("un texte ", 20)}, opts: []reply{
 			{"Prévenir, sans installer", "recommandé"}, {"Installer automatiquement", "après un délai de sécurité"}}}
 		for _, s := range c.lines(palette{flat: true}, w) {
 			if visible(s) >= w {

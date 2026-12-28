@@ -94,11 +94,11 @@ func passText(mode string, auto bool) string {
 	case mode == passCheck:
 		return "observation seule, sans message ni installation"
 	case mode == passRun && auto:
-		return "notification, puis installation après le délai pour les applications en auto"
+		return "vous prévient, puis installe après le délai ce que vous avez choisi"
 	case mode == passRun:
-		return "notification seule, aucune application n'est en auto"
+		return "vous prévient, sans rien installer"
 	}
-	return "commande de l'unité non reconnue"
+	return "commande du service systemd non reconnue"
 }
 
 // scheduleStep règle ce que lance le passage automatique pendant init. wanted : --passage ("" : non donné). fresh : init vient
@@ -107,14 +107,14 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 	mode, override := schedule(env)
 	if override {
 		if wanted != "" && wanted != mode {
-			log("refusé : une surcharge systemd règle déjà la vérification automatique ; pour la modifier : sudo systemctl edit dockbump.service")
+			log(pal.failure("La vérification automatique est déjà réglée par votre surcharge systemd. Rien n'a été modifié.\nPour la changer :\n  sudo systemctl edit " + serviceUnit))
 			return 1, nil
 		}
 		return 0, nil
 	}
 	if mode == "" {
 		if wanted != "" {
-			log("refusé : unité " + filepath.Join(env.UnitDir, serviceUnit) + " absente ou modifiée, rien n'est changé")
+			log(pal.failure("Le service " + serviceUnit + " est absent, ou sa commande a été modifiée. Rien n'a été changé.\nPour consulter son contenu :\n  systemctl cat " + serviceUnit))
 			return 1, nil
 		}
 		return 0, nil
@@ -132,7 +132,7 @@ func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes,
 		return 0, nil
 	}
 	if err := setSchedule(env, run, wanted); err != nil {
-		return 0, fmt.Errorf("réglage de la vérification automatique impossible : %w", err)
+		return 0, fmt.Errorf("La vérification automatique n'a pas pu être réglée.\n%w", err)
 	}
 	if quiet {
 		return 0, nil
@@ -158,12 +158,10 @@ func scheduleHint(env *Env, run dockerx.Runner, pal palette, log func(string)) {
 		if override {
 			fix = "sudo systemctl edit " + serviceUnit
 		}
-		log(pal.warn("⚠") + " La vérification automatique est en observation seule, sans message ni installation. Pour appliquer vos choix :")
-		log("    " + pal.strong(fix))
+		log(pal.caution("La vérification automatique observe seulement : ni message, ni installation. Pour appliquer vos choix :\n  " + fix))
 	}
 	if !timerActive(run) {
-		log(pal.warn("⚠") + " La vérification automatique n'est pas active. Pour l'activer :")
-		log("    " + pal.strong(timerOnCmd))
+		log(pal.caution("La vérification automatique n'est pas activée. Pour l'activer :\n  " + timerOnCmd))
 	}
 }
 
@@ -196,11 +194,16 @@ func anyAuto(ch *config.Choices) bool {
 	return false
 }
 
-// withHint : après un fichier vraiment changé, ce qui empêche ses choix d'agir (scheduleHint).
-func withHint(env *Env, g globals, before []byte, path string, log func(string)) func(int, error) (int, error) {
+// savedText : le fichier de réglages vient d'être écrit.
+const savedText = "Réglages enregistrés. Ils s'appliquent dès la prochaine vérification."
+
+// saved : après un fichier vraiment changé, le dire, avec ce qui empêche ses choix d'agir (scheduleHint).
+func saved(env *Env, g globals, before []byte, path string, log func(string)) func(int, error) (int, error) {
 	return func(code int, err error) (int, error) {
 		if now, rerr := os.ReadFile(path); err == nil && code == 0 && !g.dryRun && rerr == nil && string(now) != string(before) {
-			scheduleHint(env, env.NewRunner(false, func(string) {}), newPalette(env), log)
+			pal := newPalette(env)
+			log(pal.success(savedText))
+			scheduleHint(env, env.NewRunner(false, func(string) {}), pal, log)
 		}
 		return code, err
 	}

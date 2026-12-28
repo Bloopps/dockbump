@@ -236,14 +236,16 @@ func (s *setup) askEach(cands []*candidate) error {
 			s.log(s.pal.bar(fmt.Sprintf("%d. %s", i+1, c.st.Name)))
 		}
 	}
+	s.log("")
+	s.log(s.pal.bar("notify : prévenir ; auto : installer automatiquement ; manual : ignorer."))
 	for {
-		a, err := s.pr.ask("   Réglages, par exemple « 2=auto, 5=manual » (manual : ne rien faire ; Entrée : prévenir partout) : ")
+		a, err := s.pr.ask("   Votre choix, par exemple 2=auto, 5=manual (Entrée : prévenir partout) : ")
 		if err != nil {
 			return err
 		}
 		modes, all, ok := parseModes(a, picked)
 		if !ok {
-			s.log("   Réponse non valide : numéro=notify, numéro=auto ou numéro=manual, séparés par des virgules.")
+			s.log("   Réponse non valide. Exemple : 2=auto, 5=manual")
 			continue
 		}
 		for _, i := range picked {
@@ -281,19 +283,16 @@ func parsePicks(a string, n int) ([]int, bool) {
 // initText : le fichier écrit par init. Seulement des choix ; les réglages possibles sont rappelés en commentaire.
 func initText(chosen []*candidate, date, def, window string) string {
 	var sb strings.Builder
-	sb.WriteString("# Configuration de dockbump, écrite par « dockbump init » le " + date + ".\n")
-	sb.WriteString("# Elle ne contient que des choix : le reste (fichiers compose, ordre de démarrage, dépôts GitHub, versions)\n")
-	sb.WriteString("# est retrouvé à chaque passage. Pour la changer : sudo dockbump edit. Toutes les clés : docs/REFERENCE.md.\n")
-	sb.WriteString("\n# En auto, une nouvelle version n'est installée qu'après être restée identique ce temps-là. En notify, elle est\n")
-	sb.WriteString("# annoncée tout de suite.\n")
-	sb.WriteString("# Une pile ou un service peut avoir le sien (même clé dans sa section).\n")
+	sb.WriteString("# Réglages de dockbump, créés par « dockbump init » le " + date + ".\n")
+	sb.WriteString("# Pour les modifier : sudo dockbump edit. Tous les réglages sont décrits dans docs/REFERENCE.md.\n")
+	sb.WriteString("\n# Délai avant l'installation automatique d'une nouvelle version. Une application ou un service peut avoir le sien.\n")
 	sb.WriteString("delai = " + tomlQuote(def) + "\n")
 	if window != "" {
-		sb.WriteString("\n# Heures où une installation automatique peut avoir lieu.\nfenetre = " + tomlQuote(window) + "\n")
+		sb.WriteString("\n# Plage horaire des installations automatiques.\nfenetre = " + tomlQuote(window) + "\n")
 	}
-	sb.WriteString("\n# Une section par pile suivie ; une pile absente d'ici n'est jamais touchée.\n")
-	sb.WriteString("# mode : \"notify\" prévient sans rien installer · \"auto\" installe seul · \"manual\" ne fait rien.\n")
-	sb.WriteString("# ignorer : services de la pile à laisser de côté. [pile.service] : réglage d'un seul service.\n")
+	sb.WriteString("\n# Une section [application] par application suivie. Une application absente de ce fichier n'est jamais modifiée.\n")
+	sb.WriteString("# mode : \"notify\" (prévenir), \"auto\" (installer automatiquement) ou \"manual\" (ignorer).\n")
+	sb.WriteString("# ignorer : les services à ne pas suivre. [application.service] : les réglages d'un seul service.\n")
 	for _, c := range chosen {
 		sb.WriteString("\n[" + c.st.Name + "]\nmode = " + tomlQuote(cmp.Or(c.mode, "notify")) + "\n") // écrit même par défaut : le fichier se lit seul
 		if c.delay != "" && c.delay != def {

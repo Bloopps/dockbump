@@ -95,10 +95,10 @@ func TestPickListScreen(t *testing.T) {
 	got := strings.Join(l.lines(palette{}, 0), "\n")
 	for _, want := range []string{
 		" │  ↑↓ naviguer · Espace cocher · → services · m mode · d délai",
-		" │    [x] app        1 service    prévenir   3 j    non suivi : db (base sans version précise)",
-		" │  > [x] edge       1 service    auto       3 j",
-		" │  Aucun service à suivre :\n │        dbonly     base sans version précise",
-		" │  2 applications sélectionnées · 1 en auto",
+		" │    [x] app        1 service    Prévenir    3 j    non suivi : db (base sans version précise)",
+		" │  > [x] edge       1 service    Installer   3 j",
+		" │  Ne peuvent pas être suivies :\n │        dbonly     base sans version précise",
+		" │  2 applications sélectionnées · 1 en installation automatique",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q absent de :\n%s", want, got)
@@ -110,7 +110,7 @@ func TestPickListScreen(t *testing.T) {
 		t.Errorf("liste simple : %+v", simple.rows[0])
 	}
 	got = strings.Join(simple.lines(palette{flat: true}, 0), "\n")
-	want := " ◆ 1/4  Applications à suivre\n\n     [x] app        non suivi : db (base sans version précise)\n   > [ ] edge\n\n   Aucun service à suivre :\n         dbonly     base sans version précise\n\n" +
+	want := " ◆ 1/4  Applications à suivre\n\n     [x] app        non suivi : db (base sans version précise)\n   > [ ] edge\n\n   Ne peuvent pas être suivies :\n         dbonly     base sans version précise\n\n" +
 		"   1 application sélectionnée\n   ↑↓ naviguer · Espace cocher · a tout cocher · Entrée valider · q quitter"
 	if got != want {
 		t.Errorf("liste simple :\n%s\nattendu :\n%s", got, want)
@@ -167,7 +167,7 @@ func TestInitWithTheChecklist(t *testing.T) {
 	if len(*asked) != 2 { // le délai se règle dans la liste détaillée
 		t.Fatalf("questions : %q", *asked)
 	}
-	r.must("Mode auto            après 3 jours : edge")
+	r.must("Installer            après 3 jours : edge")
 
 	r = newInitRig(t)
 	r.env.PickStacks = func(p palette, l *pickList) error { return errQuit }
@@ -180,7 +180,7 @@ func TestInitWithTheChecklist(t *testing.T) {
 	if code := r.run("init"); code != 1 {
 		t.Fatalf("tout décoché : code %d", code)
 	}
-	r.must("Aucune application sélectionnée")
+	r.must("Aucune application n'est sélectionnée")
 }
 
 func TestChoice(t *testing.T) {
@@ -334,7 +334,7 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
 	r.must("✓ Réglages enregistrés")
-	r.must("Mode auto            après 3 jours : boutique/web,")
+	r.must("Installer            après 3 jours : boutique/web,")
 	r.must("Services non suivis  boutique/migrate\n")
 }
 
@@ -430,7 +430,7 @@ func TestInitWritesDelays(t *testing.T) {
 	if _, err := r.env.LoadChoices(r.cfg); err != nil {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
-	r.must("   Délai spécifique     1 jour : boutique/web, boutique/admin\n   Délai spécifique     14 jours : edge, boutique/migrate\n")
+	r.must("   Autre délai          1 jour : boutique/web, boutique/admin\n   Autre délai          14 jours : edge, boutique/migrate\n")
 
 	r = newInitRig(t) // tout en auto : le délai est demandé, et peut être changé
 	asked := r.screens(func(*pickList) {}, nil, 1, 0, 1)
@@ -490,7 +490,7 @@ func TestPickListScrollsWhenTallerThanTheTerminal(t *testing.T) {
 		if len(got) > l.height-1 {
 			t.Errorf("curseur %d : %d lignes pour un terminal de %d", down, len(got), l.height)
 		}
-		if !strings.Contains(text, fmt.Sprintf("> [x] pile%02d", down)) || !strings.Contains(text, "◆ Piles à suivre") || !strings.Contains(text, "20 applications sélectionnées") {
+		if !strings.Contains(text, fmt.Sprintf("> [x] pile%02d", down)) || !strings.Contains(text, "◆ Applications à suivre") || !strings.Contains(text, "20 applications sélectionnées") {
 			t.Errorf("curseur %d : titre, ligne du curseur et total attendus :\n%s", down, text)
 		}
 		if (down > 0) != strings.Contains(text, "│  ↑ ") || (down < 19) != strings.Contains(text, "│  ↓ ") {
@@ -498,7 +498,7 @@ func TestPickListScrollsWhenTallerThanTheTerminal(t *testing.T) {
 		}
 	}
 	l.cur = -1
-	if got := strings.Join(l.lines(palette{}, 0), "\n"); got != " ◆ Piles à suivre\n │  ✓ 20 applications, aucune en mode auto" {
+	if got := strings.Join(l.lines(palette{}, 0), "\n"); got != " ◆ Applications à suivre\n │  ✓ 20 applications, aucune en installation automatique" {
 		t.Fatalf("écran final :\n%s", got)
 	}
 	l.height, l.cur = 0, 10
