@@ -236,7 +236,7 @@ func TestMenuListsAddEditAndRemoveItems(t *testing.T) {
 	typed(m, `^chore\b`)
 	openRow(t, m, "+ ajouter")
 	typed(m, "(")
-	mustHave(t, m.input.err, "expression invalide")
+	mustHave(t, m.input.err, "expression non valide")
 	press(m, "\x15")
 	typed(m, "docs?, tests")
 	mustHave(t, applied(t, m, menuFile), `notes_ignorer = ["^chore\\b", "docs?, tests"]`)
@@ -694,7 +694,7 @@ func TestListWithoutRightsSaysSudoNotToMoveTheState(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := state.Load(p)
-	if err == nil || !strings.Contains(err.Error(), "relancer avec sudo") || strings.Contains(err.Error(), "déplacer") {
+	if err == nil || !strings.Contains(err.Error(), "Relancez la commande avec sudo") || strings.Contains(err.Error(), "sudo mv") {
 		t.Fatalf("obtenu %v", err)
 	}
 }

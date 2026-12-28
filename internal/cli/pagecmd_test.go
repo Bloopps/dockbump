@@ -159,8 +159,8 @@ func canceled() context.Context {
 
 func TestPage_IsListedInTheHelp(t *testing.T) {
 	var out lockedBuf
-	Main([]string{"-h"}, &Env{Stdout: &out})
-	if !strings.Contains(out.String(), "page [--port N]") {
+	Main([]string{"help", "page"}, &Env{Stdout: &out})
+	if !strings.Contains(out.String(), "--port PORT") {
 		t.Error("l'aide ne cite pas la commande page")
 	}
 }

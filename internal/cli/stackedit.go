@@ -402,7 +402,7 @@ func editCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		return menuCmd(env, g, sub, log)
 	}
 	if len(sub.names) > 0 {
-		return 0, usagef("edit PILE ouvre le menu, qui demande un terminal ; le fichier s'ouvre en entier : edit --fichier")
+		return 0, usagef("Le menu des réglages nécessite un terminal\nPour modifier le fichier de réglages :\n  sudo dockbump edit --fichier")
 	}
 	p := toolPaths(env, g)
 	if err := trusted(env, g, p); err != nil {
@@ -463,11 +463,11 @@ func addCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		mode = v[len(v)-1]
 	}
 	if !slices.Contains(config.Modes, mode) {
-		return 0, usagef("add : --mode doit être l'un de : %s", strings.Join(config.Modes, ", "))
+		return 0, unknownMode()
 	}
 	for _, n := range sub.names {
 		if !config.StackNameRE.MatchString(n) {
-			return 0, usagef("add : %s n'est pas un nom de pile (projet Compose : minuscules, chiffres, « - », « _ »)", textutil.CleanText(n, 64))
+			return 0, usagef("Nom d'application non valide : %s\nUn nom contient seulement des minuscules, des chiffres, « - » et « _ ».", textutil.CleanText(n, 64))
 		}
 	}
 	p := toolPaths(env, g)

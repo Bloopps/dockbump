@@ -12,19 +12,6 @@ import (
 	"github.com/Bloopps/dockbump/internal/stacks"
 )
 
-func TestHelpIsFoundWhereverItIsAsked(t *testing.T) {
-	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"run", "--help"}, {"now", "-h"}, {"set-webhook", "--help"}, {"help", "run"}} {
-		r := newRig(t, "")
-		if code := r.run(args...); code != 0 || !strings.HasPrefix(r.out.String(), "dockbump : mises à jour") {
-			t.Errorf("%v : code %d\n%s%s", args, code, r.out, r.errOut)
-		}
-	}
-	r := newRig(t, "")
-	if code := r.run("hold", "--", "--help"); code == 0 {
-		t.Error("après --, c'est un nom")
-	}
-}
-
 // Sans sudo, l'état (700, root) est illisible : une phrase et la commande à relancer, pas des erreurs de droits en série.
 func TestCommandsAskForSudoWhenTheStateIsNotReadable(t *testing.T) {
 	if os.Geteuid() == 0 {

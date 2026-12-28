@@ -199,7 +199,7 @@ func (u *Updater) wholeStack(name string) ([]*config.Service, error) {
 	}
 	switch {
 	case len(in) == 0:
-		return nil, errf("inconnu : %s (revert prend une pile ou un service : pile/service)", name)
+		return nil, u.unknown(name)
 	case !one:
 		return nil, errf("%s a plusieurs services, dites lequel : %s", name, strings.Join(names, ", "))
 	}

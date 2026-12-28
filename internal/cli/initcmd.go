@@ -86,14 +86,14 @@ func firstClause(s string) string {
 // à jour.
 func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if v := sub.values["--mode"]; len(v) > 0 && !slices.Contains(config.Modes, v[len(v)-1]) {
-		return 0, usagef("init : --mode doit être l'un de : %s", strings.Join(config.Modes, ", "))
+		return 0, unknownMode()
 	}
 	delay := defaultDelay
 	_, delayGiven := sub.values["--delai"]
 	if v := sub.values["--delai"]; len(v) > 0 {
 		delay = v[len(v)-1]
 		if _, err := checkChoices([]byte("delai = " + tomlQuote(delay) + "\n")); err != nil {
-			return 0, usagef("init : --delai attend une durée comme 1d, 3d, 12h ou 90m")
+			return 0, usagef("L'option --delai attend une durée, par exemple 1d, 3d ou 12h")
 		}
 	}
 	passage, err := passageFlag(sub)

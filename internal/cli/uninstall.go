@@ -230,7 +230,7 @@ func stopUnits(run dockerx.Runner, units []string, log func(string)) error {
 
 func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if g.config != "" {
-		return 0, usagef("uninstall : --config n'est pas accepté (seuls les dossiers de l'outil sont supprimés)")
+		return 0, usagef("L'option --config n'est pas acceptée par la commande uninstall")
 	}
 	p := toolPaths(env, g)
 	for _, d := range []string{p.ConfigDir, p.StateDir} {

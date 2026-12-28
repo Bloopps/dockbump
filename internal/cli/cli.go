@@ -297,36 +297,44 @@ func Main(args []string, env *Env) int {
 	log := func(msg string) { fmt.Fprintln(env.Stdout, msg) }
 
 	g, cmd, rest, err := parseGlobals(args)
-	if err == nil && (cmd == "help" || wantsHelp(rest)) {
-		g.help = true
-	}
-	if err == nil && !g.help && !g.version && cmd == "" {
-		err = usagef("une commande est requise")
-	}
-	if err == nil && !g.help && !g.version {
-		if _, ok := subcommands[cmd]; !ok {
-			err = usagef("commande inconnue : %s (commandes : %s)", cmd, strings.Join(commandOrder, ", "))
+	if err == nil && (cmd == "help" || g.help || wantsHelp(rest)) {
+		var text string
+		if text, err = helpText(newPalette(env), cmd, rest); err == nil {
+			fmt.Fprint(env.Stdout, text)
+			return 0
 		}
 	}
-	var sub subArgs
-	if err == nil && !g.help && !g.version {
-		sub, err = parseSub(cmd, rest)
-	}
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "dockbump : %v\n(dockbump -h pour l'aide)\n", err)
-		return 2
-	}
-	if g.help {
-		fmt.Fprint(env.Stdout, helpText)
-		return 0
-	}
-	if g.version || cmd == "version" {
+	if err == nil && (g.version || cmd == "version" && len(rest) == 0) {
 		fmt.Fprintf(env.Stdout, "dockbump %s\n", env.Version)
 		return 0
 	}
+	if err == nil && cmd == "" { // aucune commande : l'aide, mais ce n'est pas une réussite
+		fmt.Fprint(env.Stderr, helpOverview(errPalette(env), false))
+		return 2
+	}
+	misused := func(err error) int {
+		msg := err.Error()
+		if _, known := subcommands[cmd]; known {
+			msg += "\nAide : dockbump help " + cmd
+		} else {
+			msg += "\nAide : dockbump help"
+		}
+		fmt.Fprintln(env.Stderr, errPalette(env).failure(msg))
+		return 2
+	}
+	if _, known := subcommands[cmd]; err == nil && !known {
+		err = unknownCommand(cmd)
+	}
+	var sub subArgs
+	if err == nil {
+		sub, err = parseSub(cmd, rest)
+	}
+	if err != nil {
+		return misused(err)
+	}
 
 	if again := needsRoot(env, g, cmd, sub); again != "" {
-		fmt.Fprintf(env.Stderr, "dockbump : droits insuffisants, à relancer avec sudo :\n    %s\n", again)
+		fmt.Fprintln(env.Stderr, errPalette(env).failure("Cette commande nécessite les droits d'administrateur. Relancez-la avec :\n  "+again))
 		return 1
 	}
 	code, err := execute(g, cmd, sub, env, log)
@@ -339,17 +347,16 @@ func Main(args []string, env *Env) int {
 	case err == nil:
 		return code
 	case errors.As(err, &ue):
-		fmt.Fprintf(env.Stderr, "dockbump : %v\n(dockbump -h pour l'aide)\n", ue)
-		return 2
+		return misused(ue)
 	case errors.As(err, &ce):
-		log("configuration : " + ce.Msg)
+		log(newPalette(env).failure(ce.Msg))
 		brokenConfig(env, g, cmd, ce, log)
 		return 2
 	case errors.As(err, &se):
-		log("erreur : " + se.Msg)
+		log(newPalette(env).failure(se.Msg))
 		return 1
 	default:
-		log("erreur : " + err.Error())
+		log(newPalette(env).failure(err.Error()))
 		return 1
 	}
 }
@@ -452,7 +459,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 		}
 		if plugins := sub.values["--plugin"]; len(plugins) > 0 {
 			if len(plugins) != 1 || len(sub.names) != 1 {
-				return 0, usagef("revert --plugin : un seul service Traefik et un seul plugin")
+				return 0, usagef("L'option --plugin attend un seul service Traefik et un seul plugin\nExemple : sudo dockbump revert traefik/traefik --plugin geoblock")
 			}
 			return engine.RevertPluginCmd(sub.names[0], plugins[0], ask)
 		}

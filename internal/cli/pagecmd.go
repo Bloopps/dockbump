@@ -19,7 +19,7 @@ func pageCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if v := sub.values["--port"]; len(v) > 0 {
 		n, err := strconv.Atoi(v[len(v)-1])
 		if err != nil || n < 1 || n > 65535 {
-			return 0, usagef("page : --port attend un numéro de port entre 1 et 65535")
+			return 0, usagef("L'option --port attend un nombre entre 1 et 65535")
 		}
 		port = n
 	}
@@ -34,7 +34,7 @@ func pageCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if h, _, e := net.SplitHostPort(a); e == nil && net.ParseIP(h) != nil && net.ParseIP(h).IsLoopback() {
 			ln, host, err = pagesrv.ListenAt(a)
 		} else {
-			return 0, usagef("page : DOCKBUMP_PAGE_ADDR n'accepte qu'une adresse locale (127.0.0.1:PORT)")
+			return 0, usagef("DOCKBUMP_PAGE_ADDR n'accepte qu'une adresse locale (127.0.0.1:PORT)")
 		}
 	} else {
 		ln, host, err = pagesrv.Listen(port)

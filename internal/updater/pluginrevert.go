@@ -27,7 +27,7 @@ func (u *Updater) RevertPluginCmd(service, plugin string, ask func(question stri
 	shown := textutil.CleanText(plugin, 64)
 	switch {
 	case svc == nil:
-		return 0, errf("inconnu : %s (revert --plugin prend un service Traefik : pile/service)", textutil.CleanText(service, 120))
+		return 0, u.unknown(service)
 	case svc.TraefikConfig == "":
 		return 0, errf("%s : aucune configuration Traefik détectée", svc.Name)
 	case u.held(svc):

@@ -2,6 +2,7 @@ package updater
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -33,6 +34,25 @@ func units(evals []*Eval) []unitGroup {
 }
 
 // select désigne des services par leur nom ou celui de leur groupe, dans l'ordre du fichier ; aucun nom : tous.
+// unknown : un nom qui n'est ni une application suivie ni un de ses services. La liste entière noierait la réponse : le nom le plus
+// proche, sinon la commande qui la donne.
+func (u *Updater) unknown(name string) error {
+	var known []string
+	for _, s := range u.cfg.Services {
+		if s.Stack != "" && !slices.Contains(known, s.Stack) {
+			known = append(known, s.Stack)
+		}
+	}
+	for _, s := range u.cfg.Services {
+		known = append(known, s.Name)
+	}
+	msg := "Application ou service inconnu : " + textutil.CleanText(name, 120)
+	if near := textutil.Closest(name, known); near != "" {
+		msg += "\nVouliez-vous dire « " + near + " » ?"
+	}
+	return errf("%s", msg+"\nPour afficher les applications suivies :\n  sudo dockbump list")
+}
+
 func (u *Updater) selectServices(names []string) ([]*config.Service, error) {
 	if len(names) == 0 {
 		return append([]*config.Service{}, u.cfg.Services...), nil
@@ -47,11 +67,7 @@ func (u *Updater) selectServices(names []string) ([]*config.Service, error) {
 			}
 		}
 		if !found {
-			all := make([]string, len(u.cfg.Services))
-			for i, s := range u.cfg.Services {
-				all[i] = s.Name
-			}
-			return nil, errf("inconnu : %s (services : %s)", n, strings.Join(all, ", "))
+			return nil, u.unknown(n)
 		}
 	}
 	var out []*config.Service
@@ -389,7 +405,7 @@ func (u *Updater) Hold(names []string, on bool) (int, error) {
 	}
 	for _, n := range names {
 		if !known[n] {
-			return 0, errf("inconnu : %s", n)
+			return 0, u.unknown(n)
 		}
 	}
 	for _, n := range names {

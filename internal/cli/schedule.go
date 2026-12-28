@@ -178,7 +178,7 @@ func passageFlag(sub subArgs) (string, error) {
 	if last := v[len(v)-1]; slices.Contains(passages, last) {
 		return last, nil
 	}
-	return "", usagef("init : --passage attend run (suivre vos choix) ou check (observer seulement)")
+	return "", usagef("L'option --passage attend run (appliquer les réglages) ou check (observer seulement)")
 }
 
 // anyAuto : au moins une pile ou un service en auto.

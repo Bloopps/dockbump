@@ -181,7 +181,7 @@ Un **NOM** est une pile (`boutique` : tous ses services suivis) ou un service (`
 | `uninstall [--keep-data] [--yes]` | arrête et supprime tout ce que l'outil a installé (voir « Désinstallation : `uninstall` ») |
 | `page [--port N]` | sert la page de suivi, en lecture seule, sur le réseau local (voir « Page de suivi ») ; port 8095 par défaut |
 | `version` | affiche la version |
-| `help` (ou `COMMANDE --help`) | affiche l'aide |
+| `help [--all]`, `help COMMANDE` (ou `COMMANDE --help`) | l'aide : les commandes courantes, toutes, ou une seule en détail |
 
 Les commandes lisent l'état de l'outil (dossier réservé à root) : elles se lancent avec `sudo`. Sans lui, l'outil s'arrête et donne
 la commande à relancer.

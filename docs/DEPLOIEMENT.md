@@ -155,7 +155,7 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 | Message | Cause probable | Que faire |
 | --- | --- | --- |
 | « Exec format error », « cannot execute binary file » | machine ARM (Raspberry Pi…) | à l'étape 1, télécharger `dockbump-arm64` à la place de `dockbump` (sans changer le reste) ; `update` choisit ensuite tout seul |
-| « … doit appartenir à root » | fichier modifiable par d'autres | `sudo chown root:root` et `sudo chmod 644` sur le fichier |
+| « Le fichier de réglages est modifiable par d'autres comptes que root » | propriétaire ou droits du fichier | les deux commandes affichées avec le message |
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
 | « pile suivie introuvable » | pile arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete PILE` |
 | « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de la pile |

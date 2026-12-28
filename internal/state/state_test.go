@@ -58,17 +58,17 @@ func TestRoundtripAndCorruption(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(p, []byte("{pas du json"), 0o600); err == nil {
-		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "état illisible : "+p+" (le déplacer pour repartir de zéro)") {
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "illisible : "+p+"\nPour repartir d'un historique vide :\n  sudo mv "+p+" "+p+".illisible") {
 			t.Errorf("message : %v", err)
 		}
 	}
 	// Un état JSON valide mais d'un autre type est « invalide », pas « illisible ».
 	os.WriteFile(p, []byte("[1,2]"), 0o600)
-	if _, err := Load(p); err == nil || err.Error() != "état invalide : "+p {
+	if _, err := Load(p); err == nil || err.Error() != "Historique de dockbump non valide : "+p {
 		t.Errorf("message : %v", err)
 	}
 	os.WriteFile(p, []byte(`{"images": []}`), 0o600)
-	if _, err := Load(p); err == nil || err.Error() != "état invalide (images) : "+p {
+	if _, err := Load(p); err == nil || err.Error() != "Historique de dockbump non valide (images) : "+p {
 		t.Errorf("message : %v", err)
 	}
 }

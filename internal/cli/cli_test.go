@@ -421,7 +421,7 @@ func TestBadConfigExitCode2(t *testing.T) {
 		if rc := r.run("validate"); rc != 2 {
 			t.Errorf("%q : code %d, attendu 2\n%s", text, rc, r.out)
 		}
-		r.must("configuration : ")
+		r.must("✗ Fichier de réglages non valide : ")
 		r.must(want)
 	}
 	r := newRig(t, "")
@@ -510,7 +510,7 @@ func TestUntrustedConfigRefusedAsRoot(t *testing.T) {
 		if rc := Main(args, r.env); rc != 2 {
 			t.Errorf("%s : code %d, attendu 2", cmd, rc)
 		}
-		r.must("doit appartenir à root")
+		r.must("modifiable par d'autres comptes que root")
 	}
 	r.fresh()
 	if rc := r.run("validate"); rc == 2 {
@@ -524,7 +524,7 @@ func TestStateErrorExitsWith1(t *testing.T) {
 	if rc := r.run("check"); rc != 1 {
 		t.Errorf("code %d, attendu 1", rc)
 	}
-	r.must("erreur : ")
+	r.must("✗ L'historique de dockbump est illisible")
 }
 
 func TestUnknownNameExitsWith1(t *testing.T) {
@@ -674,7 +674,7 @@ func TestOptionPrefixesAndEqualsForm(t *testing.T) {
 
 func TestHelpAndVersion(t *testing.T) {
 	r := newRig(t, "")
-	if rc := Main([]string{"-h"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "Commandes :") {
+	if rc := Main([]string{"-h"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "Utilisation : sudo dockbump COMMANDE") {
 		t.Errorf("-h : code %d, sortie %q", rc, r.out.String())
 	}
 	r.fresh()

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // usageError est une erreur de ligne de commande (code de sortie 2, comme argparse).
@@ -38,12 +40,12 @@ func matchLong(name string, known []string) (string, error) {
 	}
 	switch len(found) {
 	case 0:
-		return "", usagef("option inconnue : %s", name)
+		return "", usagef("Option inconnue : %s", textutil.CleanText(name, 40))
 	case 1:
 		return found[0], nil
 	}
 	sort.Strings(found)
-	return "", usagef("option ambiguë : %s (%s)", name, strings.Join(found, ", "))
+	return "", usagef("Option incomplète : %s\nOptions possibles : %s", name, strings.Join(found, ", "))
 }
 
 // parseGlobals lit les options avant la sous-commande ; renvoie la sous-commande et ses arguments.
@@ -72,7 +74,7 @@ func parseGlobals(args []string) (g globals, cmd string, rest []string, err erro
 			case "--config":
 				if !hasValue {
 					if i >= len(args) || (strings.HasPrefix(args[i], "-") && args[i] != "-") {
-						return g, "", nil, usagef("l'option --config attend un argument")
+						return g, "", nil, usagef("L'option --config attend le nom d'un fichier")
 					}
 					value = args[i]
 					i++
@@ -80,7 +82,7 @@ func parseGlobals(args []string) (g globals, cmd string, rest []string, err erro
 				g.config = value
 			case "--dry-run", "--allow-untrusted-config", "--help", "--version":
 				if hasValue {
-					return g, "", nil, usagef("l'option %s n'attend pas d'argument", full)
+					return g, "", nil, usagef("L'option %s n'accepte pas de valeur", full)
 				}
 				switch full {
 				case "--dry-run":
@@ -94,7 +96,7 @@ func parseGlobals(args []string) (g globals, cmd string, rest []string, err erro
 				}
 			}
 		case strings.HasPrefix(a, "-") && a != "-":
-			return g, "", nil, usagef("option inconnue : %s", a)
+			return g, "", nil, usagef("Option inconnue : %s", textutil.CleanText(a, 40))
 		default:
 			return g, a, args[i+1:], nil
 		}
@@ -134,8 +136,6 @@ var subcommands = map[string]subSpec{
 	"delete":         {names: "+", flags: []string{"--keep-state", "--yes"}},
 }
 
-var commandOrder = []string{"validate", "check", "run", "now", "revert", "hold", "unhold", "ignore-issue", "unignore-issue", "list", "notify-test", "set-webhook", "init", "add", "edit", "delete", "update", "migrate", "uninstall", "page", "version"}
-
 type subArgs struct {
 	names  []string
 	flags  map[string]bool
@@ -149,7 +149,7 @@ func parseSub(cmd string, args []string) (subArgs, error) {
 	out := subArgs{names: []string{}, flags: map[string]bool{}, values: map[string][]string{}}
 	known := append(append(append([]string{}, spec.flags...), spec.valued...), spec.optBool...)
 	onlyNames := false
-	var extra int
+	extra := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -159,13 +159,13 @@ func parseSub(cmd string, args []string) (subArgs, error) {
 			name, value, hasValue := strings.Cut(a, "=")
 			full, err := matchLong(name, known)
 			if err != nil {
-				return out, usagef("%s : option inconnue ou invalide", cmd)
+				return out, unknownOption(cmd, a, known)
 			}
 			switch {
 			case slices.Contains(spec.valued, full):
 				if !hasValue {
 					if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
-						return out, usagef("%s : l'option %s attend une valeur", cmd, full)
+						return out, usagef("L'option %s attend une valeur", full)
 					}
 					i++
 					value = args[i]
@@ -178,37 +178,56 @@ func parseSub(cmd string, args []string) (subArgs, error) {
 				case value == "false":
 					out.values[full] = append(out.values[full], "false")
 				default:
-					return out, usagef("%s : %s accepte seulement true ou false", cmd, full)
+					return out, usagef("L'option %s accepte seulement true ou false", full)
 				}
 			default:
 				if hasValue {
-					return out, usagef("%s : option inconnue ou invalide", cmd)
+					return out, unknownOption(cmd, a, known)
 				}
 				out.flags[full] = true
 			}
 		case !onlyNames && strings.HasPrefix(a, "-") && a != "-":
-			return out, usagef("%s : option inconnue ou invalide", cmd)
+			return out, unknownOption(cmd, a, known)
 		default:
 			if spec.names == "" {
-				extra++
+				extra = true
 				continue
 			}
 			out.names = append(out.names, a)
 		}
 	}
-	if extra > 0 {
-		return out, usagef("%s : %d argument(s) inattendu(s) (non répétés ici)", cmd, extra)
+	if extra {
+		return out, usagef("La commande %s n'accepte pas d'argument", cmd)
 	}
 	if spec.names == "+" && len(out.names) == 0 {
-		return out, usagef("%s : au moins un nom est requis", cmd)
+		return out, usagef("Il manque un nom\nUtilisation : sudo dockbump %s", helpFor(cmd).usage())
 	}
 	if spec.names == "1" && len(out.names) != 1 {
-		return out, usagef("%s : un seul nom est attendu", cmd)
+		return out, usagef("La commande %s attend un seul nom\nUtilisation : sudo dockbump %s", cmd, helpFor(cmd).usage())
 	}
 	if spec.names == "?" && len(out.names) > 1 {
-		return out, usagef("%s : un seul nom au plus", cmd)
+		return out, usagef("La commande %s accepte un seul nom", cmd)
 	}
 	return out, nil
+}
+
+// unknownOption : le nom de l'option est répété, jamais sa valeur ; ni l'un ni l'autre pour set-webhook, où l'adresse pourrait s'y trouver.
+func unknownOption(cmd, arg string, known []string) error {
+	if cmd == "set-webhook" {
+		return usagef("La commande set-webhook n'accepte pas d'option")
+	}
+	name, value, hasValue := strings.Cut(arg, "=")
+	if full, err := matchLong(name, known); err == nil && hasValue && value != "" {
+		return usagef("L'option %s n'accepte pas de valeur", full)
+	}
+	msg := "Option inconnue pour la commande " + cmd + " : " + textutil.CleanText(name, 40)
+	if slices.Contains([]string{"--dry-run", "--config", "--allow-untrusted-config"}, name) {
+		return usagef("%s", msg+"\nElle se place avant la commande :\n  sudo dockbump "+name+" "+cmd)
+	}
+	if near := textutil.Closest(name, known); near != "" {
+		msg += "\nVouliez-vous dire « " + near + " » ?"
+	}
+	return usagef("%s", msg)
 }
 
 // wantsHelp : --help ou -h après la commande (« dockbump check --help »).
@@ -223,42 +242,3 @@ func wantsHelp(args []string) bool {
 	}
 	return false
 }
-
-const helpText = `dockbump : mises à jour d'images pour des piles Docker Compose, avec délai de sécurité.
-
-Utilisation : sudo dockbump [--config FICHIER] [--dry-run] [--allow-untrusted-config] COMMANDE [...]
-
-Les options viennent AVANT la commande. Le fichier de configuration ne contient que des choix (piles suivies, mode,
-délai, fenêtre, exceptions) ; tout le reste est détecté. NOM : une pile (« boutique ») ou un service (« boutique/web »).
-
-Commandes :
-  validate [--online] refait toutes les détections et dit ce qui ne peut pas l'être ; ne touche à rien
-  check [NOM...]      scan sans rien appliquer (--notify : envoie le tableau d'état)
-  run [NOM...]        scan, applique le « auto » prêt, notifie
-  now NOM... --yes    applique tout de suite (sans délai ni fenêtre)
-  revert SERVICE...   remet la version d'avant la dernière mise à jour faite par l'outil (confirmation ; --yes : sans question)
-  revert SERVICE --plugin NOM  même chose pour la dernière installation automatique d'un plugin Traefik
-  hold NOM...         met en pause ; unhold NOM... reprend
-  ignore-issue DÉPÔT#N  écarte une issue d'un plugin Traefik (elle ne bloque plus) ; unignore-issue DÉPÔT#N la remet
-  list [--json]       piles suivies, services, réglages, détections et leur source, pauses, état (--all : et les piles non suivies)
-  notify-test         envoie un message de test
-  set-webhook         enregistre l'URL de notification (saisie masquée ou entrée standard, jamais en argument), détecte son format et envoie un test
-  init                installe (binaire, dossiers, unités systemd), vérifie, puis propose les piles détectées à suivre (--check : vérifications seules ; --no-install : sans installer)
-  init --passage run  la vérification automatique applique vos choix (prévient, installe les applications en auto) ; check : observation seule
-  add PILE... [--mode M]  suit une pile de plus (aperçu, confirmation, sauvegarde)
-  edit [PILE]         change tous les réglages dans un menu ; résumé, confirmation et sauvegarde avant d'écrire
-                      (--fichier : ouvre le fichier lui-même dans nano, ou $EDITOR)
-  delete PILE...      ne suit plus ces piles (fichier et état) ; ne touche à aucun conteneur ni image
-  update [--check]    se met à jour depuis la dernière release GitHub (SHA256SUMS vérifié, remplacement atomique)
-  migrate [--yes]     met à jour les unités systemd installées (aperçu, confirmation, sauvegarde)
-  uninstall           retire tout ce que l'outil a installé, programme compris, après un aperçu ; aucun conteneur ni image touché
-                      (--keep-data : garde les réglages et l'historique ; --yes : sans question)
-  page [--port N]     sert la page de suivi des mises à jour sur le réseau local (lecture seule ; port 8095 par défaut)
-  version             affiche la version
-  help                affiche cette aide
-
-Options :
-  --config FICHIER           fichier de choix (défaut : $CONFIGURATION_DIRECTORY/config.toml, sinon /etc/dockbump/config.toml)
-  --dry-run                  n'exécute aucune commande qui modifie quelque chose
-  --allow-untrusted-config   ne pas exiger une configuration appartenant à root (tests uniquement)
-`

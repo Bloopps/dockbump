@@ -26,6 +26,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   journal), rien ne change.
 - `init` : dès la première question, → ouvre une application de plusieurs services pour en laisser de côté.
 - `init` au terminal : une question répondue tient en une ligne, et l'accord final se donne sous le récapitulatif.
+- Aide refaite : `dockbump help` montre les commandes de tous les jours, `help --all` toutes les commandes, et `help COMMANDE` (ou `COMMANDE --help`)
+  le détail et les options d'une seule.
+- Messages d'erreur refaits, tous de la même forme : ce qui s'est passé, puis la commande qui corrige. Une faute de frappe dans une commande, une
+  option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
 - Page de suivi : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
   restent seuls en bas de page.
 - `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
