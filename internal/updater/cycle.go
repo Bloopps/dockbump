@@ -527,8 +527,7 @@ func (u *Updater) watchStacks(apply bool) {
 				if !contains(prev.Services, svc) {
 					full := name + "/" + svc
 					u.alert(modes[full] == "manual", []string{"new-service:" + full}, "Nouveau service suivi : "+full,
-						fmt.Sprintf("Le service %s est apparu dans la pile suivie %s : il est suivi dans le mode %s. "+
-							"Pour l'écarter : ignorer = [\"%s\"] dans [%s].", svc, name, orDefault(modes[full], "notify"), svc, name), "info", "INFO pile", "info")
+						fmt.Sprintf("Mode : %s.\nPour changer son mode ou ne plus le suivre : `sudo dockbump edit %s`", modeLabel(orDefault(modes[full], "notify")), name), "info", "Information", "info")
 					u.add(secCheck, Fact{Mark: MarkInfo, Who: full, Text: "nouveau service, maintenant suivi. Mode : " + modeLabel(modes[full]),
 						More: []string{"Pour ne pas le suivre, ouvrez « Services » dans les réglages :", "sudo dockbump edit " + name}})
 				}

@@ -50,7 +50,7 @@ var releasePatterns = []pattern{
 	pat("path traversal", `path[ \t]+traversals?`, true, true),
 }
 
-// Le mot « security » seul est trop bruyant : signal faible (alerte d'information, regroupée).
+// Le La sécurité est mentionnée seul est trop bruyant : signal faible (alerte d'information, regroupée).
 var releaseWeak = pat("security", `security`, true, true)
 
 func isWord(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }

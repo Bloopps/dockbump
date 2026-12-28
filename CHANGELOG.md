@@ -35,15 +35,18 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   applications non suivies. `list --json` ne change pas.
 - Textes de `check`, `now`, `hold`, `revert`, `validate`, `update`, `migrate`, `uninstall` et `init --check` réécrits. En simulation (`--dry-run`),
   ils disent clairement que rien n'a été modifié. `notify-test` renvoie maintenant une erreur quand le message n'est pas parti.
+- Notifications réécrites : une faille de sécurité, une nouvelle version ou un échec se lit en une phrase, suivie de la commande utile. La page web et la
+  documentation emploient les mêmes mots que les commandes : application, vérification, non suivi, « Prévenir », « Installer automatiquement », « Ignorer ».
+  Dans le journal, le préfixe `écartés d'office :` devient `non suivis :`.
 - Messages d'erreur refaits, tous de la même forme : ce qui s'est passé, puis la commande qui corrige. Une faute de frappe dans une commande, une
   option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
-- Page de suivi : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
+- Page web : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
   restent seuls en bas de page.
-- `check` lancé pendant un autre passage attend qu'il finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
+- `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé
 
-- Page de suivi : pendant le tout premier passage, elle dit « Passage en cours » et se remplit toute seule en quelques secondes. Avant, elle
+- Page web : pendant la toute première vérification, elle dit « Vérification en cours » et se remplit toute seule en quelques secondes. Avant, elle
   disait « Aucun passage enregistré » et proposait d'en lancer un.
 
 ## 0.2.1 (23/12/2026)

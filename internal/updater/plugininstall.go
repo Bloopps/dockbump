@@ -86,8 +86,8 @@ func (u *Updater) installPlugin(j pluginJob) bool {
 		u.state.AddPluginEvent(state.PluginEvent{At: now, Backup: edit.Backup, From: from, Hash: edit.Hash, Name: svc.Name,
 			Plugin: name, Repo: j.repo, Text: textutil.CleanText("vérifié : "+verified, 300), To: to, Type: state.JournalDone}, now)
 		u.log(fmt.Sprintf("%s : %s installé, vérifié (%s)", svc.Name, move, verified))
-		u.report.Add("maj", svc.Name+" : "+move, "Vérifié : "+verified+".\nCopie de la configuration d'avant : "+edit.Backup, "ok")
-		u.done(MarkOK, svc.Name, move, []string{"vérifié : " + verified, "copie de la configuration d'avant : " + edit.Backup})
+		u.report.Add("maj", svc.Name+" : "+move, "Vérifié : "+verified+".\nCopie de l'ancienne configuration : "+edit.Backup, "ok")
+		u.done(MarkOK, svc.Name, move, []string{"vérifié : " + verified, "copie de l'ancienne configuration : " + edit.Backup})
 		u.pluginInstalled(svc.Name, j.plugin.Name, j.target)
 		return true
 	}
@@ -105,16 +105,16 @@ func (u *Updater) installPlugin(j pluginJob) bool {
 	// Discord montre 5 lignes par alerte : les commandes du retour à la main, chacune sur sa ligne, passent avant le reste.
 	text := move + " : échec, "
 	if restored {
-		lines = append(lines, "Retour fait : version "+from+" remise, Traefik vérifié ("+back+").",
-			"Version "+to+" jamais réessayée automatiquement. Copie de la configuration d'avant : "+edit.Backup+".")
-		text += "version d'avant remise"
+		lines = append(lines, "Version "+from+" rétablie, Traefik vérifié ("+back+").",
+			"La version "+to+" ne sera plus installée automatiquement. Copie de l'ancienne configuration : "+edit.Backup+".")
+		text += "version précédente rétablie"
 	} else {
-		title = "URGENT — " + title
-		lines = append(lines, "Retour impossible : "+back+". À faire à la main :",
+		title = "Urgent : " + title
+		lines = append(lines, "Retour impossible : "+back+". Pour rétablir la version précédente :",
 			"`sudo cp "+shownArg(edit.Backup)+" "+shownArg(svc.TraefikConfig)+"`",
 			"`sudo "+shownCmd(with(base(svc), "restart", svc.Service))+"`",
-			"Version "+to+" jamais réessayée automatiquement.")
-		text += "RETOUR IMPOSSIBLE, intervention manuelle"
+			"La version "+to+" ne sera plus installée automatiquement.")
+		text += "retour impossible, intervention manuelle nécessaire"
 	}
 	u.log(svc.Name + " : " + strings.Join(lines, " "))
 	u.report.Add("echec", title, strings.Join(lines, "\n"), "error")
@@ -132,7 +132,7 @@ func (u *Updater) pluginRefused(j pluginJob, key, why string) {
 		title += " (" + svc.Name + ")"
 	}
 	u.alert(false, []string{"traefik-plugin-refus:" + svc.Name + ":" + j.plugin.Name + ":" + j.target + ":" + key}, title,
-		fmt.Sprintf("%s → %s : rien n'est modifié. %s.", textutil.CleanText(j.plugin.Version, 40), textutil.CleanText(j.target, 40), why),
+		fmt.Sprintf("%s → %s : rien n'a été modifié.\nRaison : %s.", textutil.CleanText(j.plugin.Version, 40), textutil.CleanText(j.target, 40), why),
 		"warn", pluginsLabel, "plugins")
 	u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "plugin " + name + " non installé : " + why})
 	u.pluginBlocked(svc.Name, j.plugin.Name, &PluginCheck{State: CheckBlocked, Why: why, key: key})

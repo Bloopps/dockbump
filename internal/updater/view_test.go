@@ -139,7 +139,7 @@ func TestView_WatchLimits(t *testing.T) {
 }
 
 // Notes de release : une ligne par service pour toutes les releases qui annoncent des failles corrigées, avec les
-// identifiants et les liens ; le mot « security » seul est un signal faible, à part.
+// identifiants et les liens ; le La sécurité est mentionnée seul est un signal faible, à part.
 func TestView_ReleaseNotesOneLinePerService(t *testing.T) {
 	b := newRel(t)
 	b.releases("e1", release(b.clock, "v3.7.14", "Fixes CVE-2026-1111"), release(b.clock, "v3.7.15", "Fixes GHSA-qxcr-4rv3-v23r"),

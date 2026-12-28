@@ -49,7 +49,7 @@ func TestPluginWatch_AnIssueAfterTheInstallIsReportedOnceWithTheRevertCommand(t 
 	w.run("auto")
 	w.eq(len(w.posts), n+1, w.logtext())
 	c := w.posts[len(w.posts)-1].content()
-	for _, want := range []string{"Plugin Traefik installé : issue #500 ouverte (bouncer, traefik)", "« Bans no longer applied since v1.8.5 »",
+	for _, want := range []string{"Plugin Traefik à surveiller : issue #500 ouverte (bouncer, traefik)", "« Bans no longer applied since v1.8.5 »",
 		"https://github.com/" + plugRepo + "/issues/500", "Pour revenir à v1.8.1 : `sudo dockbump revert traefik --plugin bouncer`",
 		"Pour l'ignorer : `sudo dockbump ignore-issue example/bouncer#500`"} {
 		w.in(want, c)
@@ -79,7 +79,7 @@ func TestPluginWatch_EndsAfterSevenDaysOrWhenTheVersionChanges(t *testing.T) {
 	}
 	w2.later(24*time.Hour, issueAt(500, "open", at2+3600, 0, "", "Problem"))
 	w2.run("auto", M{"window": "22:00-23:00"})
-	w2.notIn("Plugin Traefik installé", w2.posted(), "version changée à la main : plus la nôtre")
+	w2.notIn("Plugin Traefik à surveiller", w2.posted(), "version changée à la main : plus la nôtre")
 }
 
 // Surveillance et contrôle d'une version plus récente sur le même dépôt : une seule lecture des issues par passage,
@@ -99,7 +99,7 @@ func TestPluginWatch_SharesOneIssuesReadWithTheNextVersionCheck(t *testing.T) {
 	if c == nil || !strings.Contains(c.Why, "issue #600 ouverte") {
 		t.Fatalf("contrôle de v1.8.6 : %+v", c)
 	}
-	w.in("Plugin Traefik installé : issue #600", w.posted(), "et la surveillance de v1.8.5 la signale")
+	w.in("Plugin Traefik à surveiller : issue #600", w.posted(), "et la surveillance de v1.8.5 la signale")
 }
 
 func TestIgnoreIssue_UnblocksForAllVersionsAndCanBeUndone(t *testing.T) {
@@ -173,7 +173,7 @@ func TestRevertPlugin_PutsBackThePreviousVersionAndNeverReinstallsIt(t *testing.
 	last := evs[len(evs)-1]
 	w.eq([]string{last.Type, last.From, last.To}, []string{state.JournalBack, "v1.8.5", "v1.8.1"})
 	w.in("traefik : plugin bouncer retour à v1.8.1", w.posted())
-	w.in("Version v1.8.5 jamais réinstallée automatiquement", w.posted())
+	w.in("La version v1.8.5 ne sera plus installée automatiquement", w.posted())
 	// jamais réinstallée, et un second retour est refusé
 	w.clock.t += 3600
 	w.run("auto")
@@ -245,14 +245,14 @@ func TestRevertPlugin_AFailedRevertPutsBackTheInstalledVersion(t *testing.T) {
 	}
 	c := w.posted()
 	w.in("Retour impossible : plugin bouncer (traefik)", c)
-	w.in("Version v1.8.5 remise, Traefik vérifié", c)
-	w.notIn("URGENT", c)
+	w.in("Version v1.8.5 rétablie, Traefik vérifié", c)
+	w.notIn("Urgent", c)
 	// cassé dans les deux versions : commandes à la main
 	w.breaksWith("v1.8.1", "v1.8.5")
 	if rc, err := w.revert(yes); err != nil || rc != 1 {
 		t.Fatalf("code %d, erreur %v", rc, err)
 	}
-	w.in("URGENT — Retour impossible : plugin bouncer (traefik)", w.posted())
+	w.in("Urgent : Retour impossible : plugin bouncer (traefik)", w.posted())
 	w.in("restart traefik`", w.posted())
 }
 
@@ -283,7 +283,7 @@ func TestPluginWatch_NoneAfterARevert(t *testing.T) {
 	}
 	w.later(24*time.Hour, issueAt(500, "open", at+3600, 0, "", "Problem"))
 	w.run("auto", M{"window": "22:00-23:00"})
-	w.notIn("Plugin Traefik installé", w.posted())
+	w.notIn("Plugin Traefik à surveiller", w.posted())
 }
 
 func TestRevertPlugin_RefusesBeforeTouchingAnything(t *testing.T) {

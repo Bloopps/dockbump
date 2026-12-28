@@ -38,7 +38,7 @@ func TestDigestVersion_UnknownCandidateIsNotAccelerated(t *testing.T) {
 	b.vers["traefik:v3.6@"+dg(1)] = "v3.6.2"
 	u := b.mkSec(nil)
 	b.cycle(u, true)
-	b.in("je NE l'accélère PAS", b.posted())
+	b.in("sa version est inconnue : le délai normal s'applique", b.posted())
 	b.eq(len(b.cmds("docker", "pull")), 1, "repli : téléchargement pour lire l'étiquette")
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
@@ -51,7 +51,7 @@ func TestDigestVersion_UnknownCurrentVersionAlerts(t *testing.T) {
 	b.vers["traefik:v3.6@"+dg(2)] = "v3.6.3"
 	u := b.mkSec(nil)
 	b.cycle(u, true)
-	b.in("Impossible de savoir si la version en cours est touchée", b.posted())
+	b.in("La version installée est inconnue", b.posted())
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
@@ -64,7 +64,7 @@ func TestDigestVersion_TagNameGivesCurrentVersionOnlyWhenUpToDate(t *testing.T) 
 		b.world.Add("traefik", "/stack/traefik", "traefik", "traefik:v3.6.2", 1)
 		b.gh["traefik/traefik"] = ghReply{200, b.advs(), "etag-1"}
 		b.cycle(b.mkSec(nil), true)
-		b.in("VULNÉRABLE : traefik 3.6.2", b.posted())
+		b.in("Faille de sécurité sans correctif : traefik 3.6.2", b.posted())
 	})
 	t.Run("compose passé à v3.6.3, conteneur pas encore recréé", func(t *testing.T) {
 		b := newBase(t)
@@ -73,7 +73,7 @@ func TestDigestVersion_TagNameGivesCurrentVersionOnlyWhenUpToDate(t *testing.T) 
 		b.gh["traefik/traefik"] = ghReply{200, b.advs(), "etag-1"}
 		b.cycle(b.mkSec(nil), true)
 		// l'image en cours n'est PAS forcément 3.6.3 : la version reste inconnue, l'avis est à vérifier
-		b.in("Impossible de savoir si la version en cours est touchée", b.posted())
+		b.in("La version installée est inconnue", b.posted())
 	})
 }
 
@@ -111,7 +111,7 @@ func TestDigestVersion_ReleaseNotesCompareToDigestVersion(t *testing.T) {
 	b.releasesOf("traefik/traefik", "e1", release(b.clock, "v3.6.3", "Fixes CVE-2026-4242"), release(b.clock, "v3.6.2", ""))
 	u := b.make([]M{svc(M{"release_notes": true, "release_notes_repos": []string{"traefik/traefik"}})})
 	b.cycle(u, true)
-	b.notIn("Notes de release non analysées", b.posted())
+	b.notIn("Notes de version non lues", b.posted())
 	b.in("CVE-2026-4242", b.posted())
 }
 
@@ -129,11 +129,11 @@ func TestDigestVersion_PartialLabelComesAfterTheRegistry(t *testing.T) {
 		b.releasesOf("traefik/traefik", "e1", release(b.clock, "v3.6.3", "Fixes CVE-2026-4242"), release(b.clock, "v24.10.0", "Fixes CVE-2026-5151"))
 		u := b.make([]M{svc(M{"release_notes": true, "release_notes_repos": []string{"traefik/traefik"}})})
 		b.cycle(u, true)
-		b.notIn("Notes de release non analysées", b.posted())
+		b.notIn("Notes de version non lues", b.posted())
 		b.in("CVE-2026-5151", b.posted(), "plus récente que les deux")
 		if viaRegistry {
 			b.in("CVE-2026-4242", b.posted(), "comparée à 3.6.2, pas à 24.04")
-			b.in("traefik 3.6.2 → v24.10.0 (2 releases)", b.posted())
+			b.in("traefik 3.6.2 → v24.10.0 (2 versions)", b.posted())
 		} else {
 			b.notIn("CVE-2026-4242", b.posted(), "rien d'autre : 24.04 sert")
 			b.in("traefik 24.04 → v24.10.0", b.posted())

@@ -39,8 +39,8 @@ func TestTraefikPlugins_ReportsNewerReleaseAndDedupes(t *testing.T) {
 	b.eq(b.cycle(u, true), 0)
 	b.eq(len(b.posts), 1, b.logtext())
 	c := b.posted()
-	for _, want := range []string{"Plugins Traefik", "Plugin Traefik en retard : crowdsec", "v1.7.1 → v1.8.1",
-		"https://github.com/" + repo + "/releases/tag/v1.8.1", "Mise à jour à la main (plugins en notify)"} {
+	for _, want := range []string{"Plugins Traefik", "Nouvelle version d'un plugin Traefik : crowdsec", "v1.7.1 → v1.8.1",
+		"https://github.com/" + repo + "/releases/tag/v1.8.1", "À installer manuellement"} {
 		b.in(want, c)
 	}
 	b.notIn("geoblock", c)
@@ -124,7 +124,7 @@ func TestTraefikPlugins_CitesSecurityFromEverySkippedRelease(t *testing.T) {
 	b.notIn("GHSA-2222-3333-4444", c)
 }
 
-// Le simple mot « security » (signal faible) ne suffit pas à annoncer un correctif de sécurité.
+// Le simple La sécurité est mentionnée (signal faible) ne suffit pas à annoncer un correctif de sécurité.
 func TestTraefikPlugins_WeakSecurityWordIsNotCited(t *testing.T) {
 	b := newBase(t)
 	b.traefik()
@@ -135,7 +135,7 @@ func TestTraefikPlugins_WeakSecurityWordIsNotCited(t *testing.T) {
 	b.eq(b.cycle(u, true), 0)
 	b.eq(len(b.posts), 1, b.logtext())
 	b.in("v1.7.1 → v1.8.4", b.posted())
-	b.notIn("Sécurité citée", b.posted())
+	b.notIn("Sécurité mentionnée", b.posted())
 }
 
 func TestTraefikPlugins_UnreadableConfigAlertsOnce(t *testing.T) {
@@ -183,8 +183,8 @@ func TestTraefikPlugins_MissingOrUnreadableVersionAlertsOnce(t *testing.T) {
 			b.eq(b.cycle(u, true), 0)
 			b.cycle(u, true)
 			b.eq(len(b.posts), 1)
-			b.in("Plugin Traefik non comparé : p", b.posted())
-			b.in("impossible de la comparer", b.posted())
+			b.in("Plugin Traefik non vérifié : p", b.posted())
+			b.in("ne peuvent pas être recherchées", b.posted())
 			b.eq(len(b.ghCalls), 0, "aucune requête GitHub quand la version est illisible")
 		})
 	}
@@ -209,7 +209,7 @@ func TestTraefikPlugins_CheckLogsWithoutSendingOrPersisting(t *testing.T) {
 	u := b.make([]M{svc(M{"traefik_config": cfg})})
 	b.eq(b.cycle(u, false), 0)
 	b.eq(len(b.posts), 0)
-	b.in("ALERTE plugins Traefik", b.logtext())
+	b.in("Plugins Traefik : ", b.logtext())
 	b.eq(len(u.state.Alerts), 0, "check ne mémorise rien")
 	// Le passage run envoie ensuite l'alerte.
 	b.cycle(u, true)
@@ -376,7 +376,7 @@ func TestTraefikPlugins_AdvisoriesDoNotChangeTheNotification(t *testing.T) {
 	if with != without {
 		t.Errorf("messages différents :\n--- avec avis\n%s\n--- sans avis\n%s", with, without)
 	}
-	if !strings.Contains(with, "Plugin Traefik en retard : auth") {
+	if !strings.Contains(with, "Nouvelle version d'un plugin Traefik : auth") {
 		t.Errorf("l'alerte habituelle manque :\n%s", with)
 	}
 }

@@ -67,12 +67,12 @@ func (u *Updater) watchInstalled(e *Eval, p traefik.Plugin, repo string) *Plugin
 	w.Issues = u.blockingIssues(repo, issues, since, pub, ev.To)
 	for _, wi := range w.Issues {
 		found = append(found, wi.Why)
-		title := "Plugin Traefik installé : " + wi.Why + " (" + name
+		title := "Plugin Traefik à surveiller : " + wi.Why + " (" + name
 		if svc.Name != name {
 			title += ", " + svc.Name
 		}
 		title += ")"
-		lines := []string{fmt.Sprintf("%s %s, installé par l'outil le %s : %s depuis.", name, ev.To, dayMonth(ev.At), wi.Why),
+		lines := []string{fmt.Sprintf("%s %s, installé par dockbump le %s : %s depuis.", name, ev.To, dayMonth(ev.At), wi.Why),
 			"« " + wi.Title + " »"}
 		if wi.URL != "" {
 			lines = append(lines, "Lien : "+wi.URL)

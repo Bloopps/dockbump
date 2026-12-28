@@ -61,7 +61,7 @@ function dur(ms) {                                    // « 12 min », « 4 h 10
 }
 function age(ms) { const m = Math.max(1, Math.floor(ms / MIN)); return m < 60 ? m + NB + "min" : m < 1440 ? Math.floor(m / 60) + NB + "h" : Math.floor(m / 1440) + NB + "j"; }
 const fresh = (ms, t, n) => ms < MIN ? "Vérifié à l'instant" : ms < H ? "Vérifié il y a " + age(ms) : "Vérifié " + clock(t, n);
-const LIVE = { in: (t, n) => t > n ? "dans " + dur(t - n) : "au prochain passage", since: (t, n) => age(n - t), clock, fresh: (t, n) => fresh(n - t, t, n), stale: (t, n) => dur(n - t) };
+const LIVE = { in: (t, n) => t > n ? "dans " + dur(t - n) : "à la prochaine vérification", since: (t, n) => age(n - t), clock, fresh: (t, n) => fresh(n - t, t, n), stale: (t, n) => dur(n - t) };
 function live(kind, sec) {
   const t = sec * 1000, s = el("span", kind === "fresh" ? "" : "nw", LIVE[kind](t, now()));
   s.dataset.live = kind; s.dataset.t = t; return s;
@@ -143,7 +143,7 @@ function vulnPanel(v) {
         el("div", "ids", i.cve ? anchor(i.cve, i.cve_url) : null, i.ghsa ? anchor(i.ghsa, i.url) : null))));
     }
     if (cited.length) box.append(el("div", "vr", el("span", "sev s-unknown", SEV.unknown[cited.length > 1 ? 1 : 0]),
-      el("div", "", cited.length > 1 ? "Citées dans les notes, avis pas encore publiés" : "Citée dans les notes, avis pas encore publié", el("div", "ids", cited.map(i => el("span", "", i))))));
+      el("div", "", cited.length > 1 ? "Citées dans les notes, détail pas encore publié" : "Citée dans les notes, détail pas encore publié", el("div", "ids", cited.map(i => el("span", "", i))))));
   }
   return box;
 }
@@ -297,7 +297,7 @@ function draw() {
   const v = down ? { count: 1, tone: "red", icon: "power", title: "dockbump ne tourne plus" } : s.verdict;
   tab((v.count ? `(${v.count}) ` : "") + "Mises à jour", v.tone, v.icon);
   const h = header(v, down ? null : live("fresh", s.end));
-  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucun passage depuis ", live("stale", s.end))); out.push(h, el("div", "urgent", actions([down])), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
+  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucune vérification depuis ", live("stale", s.end))); out.push(h, el("div", "urgent", actions([down])), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
   for (const g of GROUPS) {
     if (g === "Sécurité" && s.plan && !down) {
       const n = el("span", "n"), sec = el("section", "", el("h2", "", "Installations prévues", n));

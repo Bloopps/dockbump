@@ -121,7 +121,7 @@ func TestRepoDetection_RepoChangeIsReportedOnce(t *testing.T) {
 	b.clock.days(8)
 	b.cycle(b.make(notify), true)
 	b.in("Dépôt GitHub changé : traefik", b.posted())
-	b.in("passe de traefik/traefik à traefik-labs/traefik", b.posted())
+	b.in("Nouveau dépôt : traefik-labs/traefik", b.posted())
 	b.clock.days(8)
 	b.cycle(b.make(notify), true)
 	b.eq(strings.Count(b.posted(), "Dépôt GitHub changé"), 1, "alerte unique")

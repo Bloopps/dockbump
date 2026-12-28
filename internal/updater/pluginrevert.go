@@ -86,7 +86,7 @@ func (u *Updater) RevertPluginCmd(service, plugin string, ask func(question stri
 			Plugin: shown, Repo: done.Repo, Text: textutil.CleanText("vérifié : "+verified, 300), To: done.From, Type: state.JournalBack}, now)
 		u.log(fmt.Sprintf("✓ %s : retour à %s %s réussi, vérifié (%s)", svc.Name, shown, done.From, verified))
 		u.report.Add("retour", svc.Name+" : plugin "+shown+" retour à "+done.From,
-			"Vérifié : "+verified+".\nVersion "+done.To+" jamais réinstallée automatiquement.", "ok")
+			"Vérifié : "+verified+".\nLa version "+done.To+" ne sera plus installée automatiquement.", "ok")
 	} else {
 		code = 1
 		restored, back := u.pluginRollback(e, edit, before)
@@ -95,10 +95,10 @@ func (u *Updater) RevertPluginCmd(service, plugin string, ask func(question stri
 		title := "Retour impossible : plugin " + shown + " (" + svc.Name + ")"
 		lines := []string{fmt.Sprintf("Traefik ne fonctionne pas comme avant avec %s %s : %s.", shown, done.From, reason)}
 		if restored {
-			lines = append(lines, "Version "+done.To+" remise, Traefik vérifié ("+back+").")
+			lines = append(lines, "Version "+done.To+" rétablie, Traefik vérifié ("+back+").")
 		} else {
-			title = "URGENT — " + title
-			lines = append(lines, "Remise impossible : "+back+". À faire à la main :",
+			title = "Urgent : " + title
+			lines = append(lines, "La version "+done.To+" n'a pas pu être rétablie : "+back+". Pour la rétablir :",
 				"`sudo cp "+shownArg(edit.Backup)+" "+shownArg(svc.TraefikConfig)+"`",
 				"`sudo "+shownCmd(with(base(svc), "restart", svc.Service))+"`")
 		}

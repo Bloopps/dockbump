@@ -39,7 +39,7 @@ const (
 	maxManifest    = 4 << 20
 	releasesFirst  = 30
 	releasesNext   = 10
-	releaseLabel   = "ALERTE notes de release"
+	releaseLabel   = "Notes de version"
 	releasesResync = 7 * 86400
 )
 
@@ -450,7 +450,7 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 			// Ni une panne ni une erreur à répéter : le registre ne connaît pas l'image (construite sur l'hôte, ou privée
 			// sans identifiants lisibles par l'outil). Rien à surveiller ; dit une fois et dans l'état des services.
 			why := "image introuvable sur son registre : elle est privée, ou construite sur ce serveur"
-			u.alert(quiet(svc), []string{"absent:" + svc.Name + ":" + ref}, "Service non vérifié : "+svc.Name, why, "info", "INFO registre", "info")
+			u.alert(quiet(svc), []string{"absent:" + svc.Name + ":" + ref}, "Service non vérifié : "+svc.Name, why, "info", "Information", "info")
 			return &Eval{Svc: svc, Status: "skipped", Kind: "absent", Detail: why, Ref: ref}, nil
 		}
 		return nil, err

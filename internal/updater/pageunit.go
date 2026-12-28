@@ -556,7 +556,7 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 		n.mark("attend")
 	}
 	if e.FailedBefore && e.Status == "pending" && !e.Applied { // déjà tentée, ou quittée avec revert
-		n.row("Écartée", text(orDefault(stripV(textutil.CleanText(c.u.remoteVersion(e, false), 40)), "la nouvelle image")+", l'outil attend la suivante"))
+		n.row("Non retenue", text(orDefault(stripV(textutil.CleanText(c.u.remoteVersion(e, false), 40)), "la nouvelle image")+", dockbump attend la suivante"))
 	}
 	if n.done == 0 && c.u.doneRecently(s.last) {
 		n.acts = append(n.acts, c.goBack(s)...)
@@ -693,9 +693,9 @@ func modeWords(k modeKey) string {
 	case "auto":
 		return "automatique après " + delayWords(k.cooldown)
 	case "manual":
-		return "ne rien faire"
+		return "Ignorer"
 	}
-	return "prévenir"
+	return "Prévenir"
 }
 
 // delayWords : « 1 jour », « 3 jours », « 6 h », « 30 min ».

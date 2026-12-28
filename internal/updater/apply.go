@@ -265,7 +265,7 @@ func (u *Updater) fail(unit string, todo, touched []*Eval, targets []target, ver
 	}
 	u.recordIntact(untouchedEvals, versions, "non modifié : un autre service de la même mise à jour ne démarre pas")
 	lines := []string{
-		failed + " ne démarre pas avec la nouvelle image. dockbump ne revient jamais seul en arrière : c'est à vous de décider.",
+		failed + " ne démarre pas avec la nouvelle image. Le retour à la version précédente n'est pas automatique.",
 		"Image précédente conservée : " + strings.Join(before, ", ") + ".",
 		"Pour revenir : `sudo dockbump revert " + strings.Join(touchedNames, " ") + "`",
 	}

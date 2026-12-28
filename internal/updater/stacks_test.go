@@ -86,7 +86,7 @@ func TestDetected_NewServiceAnnouncedOnce(t *testing.T) {
 	b.notIn("Nouveau service", b.posted(), "première observation")
 	pass("web", "worker")
 	b.in("Nouveau service suivi : app/worker", b.posted())
-	b.in(`ignorer = ["worker"] dans [app]`, b.posted())
+	b.in("sudo dockbump edit app", b.posted())
 	pass("web", "worker")
 	b.eq(strings.Count(b.posted(), "Nouveau service"), 1)
 	pass() // pile introuvable pendant cette vérification

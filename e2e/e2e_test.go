@@ -693,7 +693,7 @@ func TestReleaseUnreadableVersionGivesOneAlertAndNoRequest(t *testing.T) {
 	if len(posts) != 1 {
 		t.Fatalf("%d messages, attendu 1", len(posts))
 	}
-	mustContain(t, content(t, posts[0]), "Impossible de comparer")
+	mustContain(t, content(t, posts[0]), "La version installée est inconnue")
 	if got := releaseGets(srv); len(got) != 0 {
 		t.Fatalf("requêtes = %v", got)
 	}
@@ -721,7 +721,7 @@ func TestOneReportUpdateAndReleaseAlertArriveInASinglePost(t *testing.T) {
 	if len(posts) != 1 {
 		t.Fatalf("UN seul message pour le passage, obtenu %d", len(posts))
 	}
-	mustContain(t, content(t, posts[0]), "1 mise à jour", "Mises à jour réussies", "Notes de release à lire", "CVE-2026-12345")
+	mustContain(t, content(t, posts[0]), "1 mise à jour", "Mises à jour réussies", "À lire : ", "CVE-2026-12345")
 	mustNotContain(t, out, "SECRET-TOKEN")
 	r.ok("run")
 	if n := len(srv.Posts()); n != 1 {
@@ -793,7 +793,7 @@ func TestANewServiceInAFollowedStackIsFollowedAndAnnouncedOnce(t *testing.T) {
 	if len(posts) != 1 {
 		t.Fatalf("%d message(s), attendu 1", len(posts))
 	}
-	mustContain(t, fmt.Sprint(posts[0]), "Nouveau service suivi : traefik/whoami", `ignorer = ["whoami"] dans [traefik]`)
+	mustContain(t, fmt.Sprint(posts[0]), "Nouveau service suivi : traefik/whoami", "sudo dockbump edit traefik")
 	r.ok("run")
 	if n := len(srv.Posts()); n != 1 {
 		t.Fatalf("annoncé une seule fois, obtenu %d messages", n)

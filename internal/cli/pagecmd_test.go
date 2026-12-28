@@ -102,7 +102,7 @@ func TestPage_KeepsItsCertificateInItsOwnDirectory(t *testing.T) {
 		_, stop, out, _ := startPage(t, state, map[string]string{"DOCKBUMP_PAGE_ADDR": "127.0.0.1:0", "CACHE_DIRECTORY": cache})
 		stop()
 		m := print.FindAllString(out.String(), -1)
-		if len(m) != 2 || strings.Contains(out.String(), "non gardé") {
+		if len(m) != 2 || strings.Contains(out.String(), "ne peut pas être conservé") {
 			t.Fatalf("empreinte non annoncée, ou certificat dit non gardé : %s", out)
 		}
 		seen = append(seen, strings.Join(m, " "))
@@ -115,7 +115,7 @@ func TestPage_KeepsItsCertificateInItsOwnDirectory(t *testing.T) {
 func TestPage_NeedsNoConfigurationNoLockAndWritesNothing(t *testing.T) {
 	state := t.TempDir()
 	addr, stop, _, _ := startPage(t, state, map[string]string{"DOCKBUMP_PAGE_ADDR": "127.0.0.1:0", "CONFIGURATION_DIRECTORY": filepath.Join(t.TempDir(), "absent")})
-	if code, body := fetch(t, "https://"+addr+"/etat.json"); code != 200 || !strings.Contains(body, "Aucun passage enregistré") {
+	if code, body := fetch(t, "https://"+addr+"/etat.json"); code != 200 || !strings.Contains(body, "Aucune vérification enregistrée") {
 		t.Errorf("sans instantané : %d %s", code, body)
 	}
 	stop()

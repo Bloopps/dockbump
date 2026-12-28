@@ -345,7 +345,7 @@ func TestPage_AnUpcomingInstallIsNeverHiddenByAnAvailableVersion(t *testing.T) {
 		! Mettre en pause : sudo dockbump hold app
 		* new web | nouvelle image | Disponible depuis {depuis 0}
 		  Version : non indiquée par l'image
-		  Mode : prévenir
+		  Mode : Prévenir
 		* auto api | nouvelle image | S'installe {dans 259200} · {heure 259200}
 		  Version : non indiquée par l'image
 		Étiquette : [1]`)
@@ -451,7 +451,7 @@ func TestPage_ADoneUpdateDisappearsWhenTheAppChangesAgain(t *testing.T) {
 	b.eq(rc, 0, b.logtext())
 	b.voit(b.snap(u, false), "traefik", `
 		ok | 3.6.2
-		Écartée : 3.6.3, l'outil attend la suivante
+		Non retenue : 3.6.3, dockbump attend la suivante
 		Étiquette : [v3.6]
 		Historique : retour à 3.6.2 ; 3.6.2 → 3.6.3`)
 }
@@ -886,7 +886,7 @@ func TestPage_TheFooterSaysTheCommonSettingsOnceAndTheOddOnesInTheirSheet(t *tes
 	b.voit(s, "two", `
 		ok | 2.0.0
 		Étiquette : [2]
-		Mode : prévenir`)
+		Mode : Prévenir`)
 	b.eq(appNamed(t, s, "one").Sheet.Rows, []page.Row{{Label: "Étiquette", Parts: []page.Part{{K: page.PartTag, T: "1"}}}}, "le réglage le plus courant n'est pas répété")
 
 	// sans adresse de notification lisible : aucune alerte ne part, la page le dit

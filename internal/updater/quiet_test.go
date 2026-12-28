@@ -25,7 +25,7 @@ func TestQuiet_ManualIsNeverAnnouncedAndNothingIsLostOnModeChange(t *testing.T) 
 	b.clock.days(1)
 	b.cycle(setup("notify", b), true)
 	b.eq(len(b.posts), 1)
-	for _, want := range []string{"CVE-2026-1111", "GHSA-", "Nouvelles versions disponibles", "mot « security »"} {
+	for _, want := range []string{"CVE-2026-1111", "GHSA-", "Nouvelles versions disponibles", "La sécurité est mentionnée"} {
 		b.in(want, b.posted())
 	}
 }

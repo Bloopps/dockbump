@@ -132,7 +132,7 @@ func TestPluginInstall_InstallsVerifiesAndJournals(t *testing.T) {
 	w.in("routeurs actifs : 1, middlewares actifs : 2, comme avant, dont 1 du plugin", ev.Text)
 	c := w.posted()
 	w.in("traefik : plugin bouncer v1.8.1 → v1.8.5", c)
-	w.in("Plugins en auto : installé si les contrôles passent", c, "le texte « en retard » ne dit plus « à la main »")
+	w.in("Installation automatique si tous les contrôles réussissent", c, "le texte « en retard » ne dit plus « à la main »")
 	w.notIn("SECRET", w.logtext()+c, "ni la configuration des middlewares ni les erreurs de Traefik")
 	// passage suivant : à jour, rien de plus
 	n := len(w.posts)
@@ -158,10 +158,10 @@ func TestPluginInstall_ABrokenTraefikIsRolledBackAndTheVersionNeverRetried(t *te
 	w.in("routeur web@file désactivé (actif avant)", evs[0].Text)
 	c := w.posted()
 	for _, want := range []string{"Plugin Traefik : bouncer (traefik)", "routeur web@\u200bfile désactivé (actif avant)",
-		"Retour fait : version v1.8.1 remise", "Version v1.8.5 jamais réessayée automatiquement"} {
+		"Version v1.8.1 rétablie", "La version v1.8.5 ne sera plus installée automatiquement"} {
 		w.in(want, c)
 	}
-	w.notIn("URGENT", c)
+	w.notIn("Urgent", c)
 	w.notIn("SECRET", w.logtext()+c)
 	// jamais réessayée, même des jours plus tard
 	w.clock.days(2)
@@ -190,7 +190,7 @@ func TestPluginInstall_AFailedRollbackAsksForManualCommands(t *testing.T) {
 		t.Fatalf("journal : %+v", evs)
 	}
 	c := w.posted()
-	for _, want := range []string{"URGENT — Plugin Traefik : bouncer", "Retour impossible : configuration d'avant remise, mais Traefik ne revient pas comme avant",
+	for _, want := range []string{"Urgent : Plugin Traefik : bouncer", "Retour impossible : configuration d'avant remise, mais Traefik ne revient pas comme avant",
 		"`sudo cp " + evs[0].Backup + " " + w.cfg + "`", "`sudo docker compose --project-directory /stack/traefik restart traefik`"} {
 		w.in(want, c)
 	}
@@ -205,7 +205,7 @@ func TestPluginInstall_ARestartThatFailsIsAFailure(t *testing.T) {
 	w.eq(w.file(), plugYAML)
 	c := w.posted()
 	w.in("docker compose restart a échoué", c)
-	w.in("URGENT", c, "le redémarrage du retour échoue aussi")
+	w.in("Urgent", c, "le redémarrage du retour échoue aussi")
 }
 
 func TestPluginInstall_WaitsForTraefikToComeBack(t *testing.T) {
@@ -488,5 +488,5 @@ func TestPluginInstall_AnAutoServiceWithoutThePluginsKeyOnlyNotifies(t *testing.
 	w.eq(u.cfg.Services[0].Mode, "auto")
 	w.eq(w.file(), plugYAML)
 	w.eq(len(w.world.Restarts), 0)
-	w.in("Mise à jour à la main (plugins en notify)", w.posted())
+	w.in("À installer manuellement", w.posted())
 }

@@ -149,7 +149,7 @@ func TestFailures_FailedStartAlertsAndNeverRollsBack(t *testing.T) {
 	msg := b.allPosts()
 	b.eq(len(b.posts), 1)
 	b.in("Échecs de mise à jour", msg)
-	b.in("dockbump ne revient jamais seul en arrière", msg)
+	b.in("Le retour à la version précédente n'est pas automatique", msg)
 	b.in("id-traefik-old", msg, "l'image précédente est nommée pour un retour à la main")
 }
 
@@ -255,7 +255,7 @@ func TestModes_NotifyModeNotifiesOnceAndNeverApplies(t *testing.T) {
 	b.eq(len(b.world.Ups), 0)
 	content := b.posts[0].content()
 	b.in("Nouvelles versions disponibles", content)
-	b.in("dockbump now <service> --yes", content)
+	b.in("dockbump now SERVICE --yes", content)
 	b.regex(`traefik\s+3\.6\.2 → 3\.6\.3`, content)
 }
 
@@ -504,7 +504,7 @@ func TestGroups_StopsAtTheFirstFailureAndNamesTheUntouched(t *testing.T) {
 	b.eq(b.cycle(u, true), 1)
 	b.eq(ups(b.world), []string{"migrate"}, "on s'arrête au premier échec")
 	msg := b.allPosts()
-	b.in("dockbump ne revient jamais seul en arrière", msg)
+	b.in("Le retour à la version précédente n'est pas automatique", msg)
 	b.in("Non modifiés : web, admin", msg)
 }
 

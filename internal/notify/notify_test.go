@@ -22,7 +22,7 @@ import (
 func full() *Report {
 	r := NewReport()
 	r.Add("maj", "homepage → a1b2c3d4e5f6", "", "ok")
-	r.Add("notes", "Notes de release à lire : portainer 2.44.0 → 2.45.1", "Motifs : CVE-2026-1111\nLien : https://x", "warn")
+	r.Add("notes", "À lire : portainer 2.44.0 → 2.45.1", "Points relevés : CVE-2026-1111\nLien : https://x", "warn")
 	r.Add("echec", "boutique (web)", "web ne repart pas\nPas touchés : admin", "error")
 	r.Add("secu", "Correctif de sécurité détecté : traefik", "GHSA-2222-3333-4444 corrigé dans 3.7.14", "warn")
 	r.AddReady("immich", "3.4.3 → 3.4.4")
@@ -42,7 +42,7 @@ func TestReportEmpty(t *testing.T) {
 }
 
 func TestReportTitleCountsWithPlurals(t *testing.T) {
-	want := "dockbump : 1 échec · 1 alerte de sécurité · 2 versions disponibles · 1 note de release · 1 mise à jour"
+	want := "dockbump : 1 échec · 1 faille de sécurité · 2 versions disponibles · 1 note de version à lire · 1 mise à jour"
 	if got := full().Title(); got != want {
 		t.Errorf("titre : %q", got)
 	}
@@ -70,7 +70,7 @@ func TestReportLevelIsTheWorstOne(t *testing.T) {
 func TestReportSectionsComeInOrderOfImportance(t *testing.T) {
 	text := full().Render(true, ReportBudget)
 	last := -1
-	for _, h := range []string{"Échecs de mise à jour", "Sécurité (avis)", "Nouvelles versions disponibles", "Notes de release (alertes seulement", "Mises à jour réussies"} {
+	for _, h := range []string{"Échecs de mise à jour", "Failles de sécurité", "Nouvelles versions disponibles", "Notes de version", "Mises à jour réussies"} {
 		i := strings.Index(text, h)
 		if i < 0 || i < last {
 			t.Fatalf("%q mal placé (%d après %d) :\n%s", h, i, last, text)
@@ -140,7 +140,7 @@ func TestReportBudgetIsRespectedAndTheImportantPartSurvives(t *testing.T) {
 	if !strings.Contains(text, "Échecs de mise à jour") || !strings.Contains(text, "```\nservice") {
 		t.Errorf("la partie importante doit survivre :\n%s", text)
 	}
-	if !regexp.MustCompile(`… \d+ élément\(s\) non affiché\(s\)`).MatchString(text) {
+	if !regexp.MustCompile(`… \d+ éléments? n(e sont|'est) pas affichés?`).MatchString(text) {
 		t.Errorf("le nombre d'éléments cachés est indiqué :\n%s", text)
 	}
 	if strings.Count(text, "```")%2 != 0 {

@@ -344,7 +344,7 @@ func (u *Updater) revertFail(items []*revertItem, touched []*Eval, reason string
 	}
 	text := reason
 	if !intact {
-		text += "\ndockbump ne tente rien de plus : c'est à vous d'intervenir."
+		text += "\nUne intervention manuelle est nécessaire."
 	}
 	u.log(fmt.Sprintf("✗ %s : retour impossible.\n%s", strings.Join(names, ", "), textutil.UpperFirst(reason)))
 	u.report.Add("echec", "Retour impossible : "+strings.Join(names, ", "), text, "error")

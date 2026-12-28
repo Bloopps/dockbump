@@ -64,8 +64,8 @@ func TestReportDelivery_SecurityAlertsAndUpdatesShareTheSameMessage(t *testing.T
 	b.cycle(b.make(svcs), true)
 	b.eq(len(b.posts), 1, b.logtext())
 	c := b.posts[0].content()
-	b.eq(strings.Count(c, "VULNÉRABLE"), 2)
-	for _, section := range []string{"Sécurité (avis)", "Mises à jour réussies", "Nouvelles versions disponibles"} {
+	b.eq(strings.Count(c, "Faille de sécurité sans correctif"), 2)
+	for _, section := range []string{"Failles de sécurité", "Mises à jour réussies", "Nouvelles versions disponibles"} {
 		b.in(section, c)
 	}
 }
@@ -285,7 +285,7 @@ func TestManualScan_CheckNotifySendsTheStateTableOfTheSelection(t *testing.T) {
 	b.regex(`b\s+différée\s+image `, c)
 	b.regex(`c\s+à jour`, c)
 	b.ok(!regexpMatch(`\ba\s+(différée|à jour)`, c))
-	b.in("2 services scannés", c)
+	b.in("2 services vérifiés", c)
 	b.eq(len(b.world.Ups), 0)
 }
 

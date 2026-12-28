@@ -259,7 +259,7 @@ func TestRevert_AFailedVerificationAlertsAndStops(t *testing.T) {
 	b.in("restarting", j[1].Text)
 	c := b.posted()
 	b.in("Retour impossible", c)
-	b.in("dockbump ne tente rien de plus", c)
+	b.in("Une intervention manuelle est nécessaire", c)
 	// l'empreinte quittée reste « déjà tentée » : le retour est voulu
 	b.eq(u.state.Get("traefik:v3.6").Failed, true)
 }

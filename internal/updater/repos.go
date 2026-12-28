@@ -66,8 +66,8 @@ func (u *Updater) detectRepos(evals []*Eval) {
 		if prev != nil && prev.Repo != "" && !strings.EqualFold(prev.Repo, rec.Repo) {
 			now := orDefault(rec.Repo, "aucun")
 			u.alert(quiet(svc), []string{"repo-change:" + svc.Name + ":" + prev.Repo + ":" + now}, "Dépôt GitHub changé : "+svc.Name,
-				fmt.Sprintf("Le dépôt détecté pour %s passe de %s à %s. Avis de sécurité et notes de release suivent ce changement.",
-					svc.Name, prev.Repo, now), "info", "INFO dépôt GitHub", "info")
+				fmt.Sprintf("Ancien dépôt : %s\nNouveau dépôt : %s\nLes failles et les notes de version seront lues dans le nouveau.",
+					prev.Repo, now), "info", "Information", "info")
 			u.add(secCheck, Fact{Mark: MarkGuess, Who: svc.Name, Text: "dépôt GitHub changé : " + prev.Repo + " → " + now})
 		}
 		u.state.Repos[svc.Name] = rec
