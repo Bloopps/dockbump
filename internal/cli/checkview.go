@@ -26,7 +26,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 		return "sudo env DOCKER_CONFIG=" + dockerConfig + " docker login " + host + " -u <compte> --password-stdin"
 	}
 	sections := []viewSection{
-		{"Faites", "fait", v.Done, []string{updater.MarkFail, updater.MarkOK}},
+		{"Mises à jour", "fait", v.Done, []string{updater.MarkFail, updater.MarkOK}},
 		{"Nouvelles versions", "nouvelle version", v.New, []string{updater.MarkReady, updater.MarkWarn, updater.MarkWait}},
 		{"À lire", "à lire", v.Read, []string{updater.MarkSec, updater.MarkPlugin, updater.MarkWeak}},
 		{"À vérifier", "à vérifier", v.Check, []string{updater.MarkErr, updater.MarkWarn, updater.MarkGuess, updater.MarkInfo}},
@@ -44,7 +44,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 	upToDate := upToDateItems(v.UpToDate)
 	excluded := excludedGroups(v.Excluded)
 	when := frenchTime(at)
-	if !pal.on {
+	if !pal.on && !pal.tty {
 		var counts []string
 		for _, s := range sections {
 			if n := len(s.facts); n > 0 {
@@ -57,7 +57,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 			head += " · limité à " + strings.Join(v.Scope, ", ")
 		}
 		if !v.Apply {
-			head += " (observation : rien n'est installé)"
+			head += " (rien n'est installé)"
 		}
 		log(head)
 		for _, s := range sections {
@@ -77,20 +77,24 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 			log("à jour : " + strings.Join(upToDate, ", "))
 		}
 		if len(excluded) > 0 {
-			log("écartés d'office : " + strings.Join(excluded, " ; "))
+			log("non suivis : " + strings.Join(excluded, " ; "))
 		}
 		return
 	}
 
-	head := " " + pal.wrap("1;36", "dockbump") + pal.dim(" · "+cmd) + "   " + pal.dim(fmt.Sprintf("%d %s · %s", v.Services, plural(v.Services, "service", "services"), when))
+	if pal.tty {
+		renderFrames(pal.screen(width, wideFrame), v, cmd, when, sections, upToDate, excluded, log)
+		return
+	}
+	head := " " + pal.strong("dockbump") + pal.dim(" · "+cmd) + "   " + pal.dim(fmt.Sprintf("%d %s · %s", v.Services, plural(v.Services, "service", "services"), when))
 	if len(v.Scope) > 0 {
 		head += pal.dim(" · limité à " + strings.Join(v.Scope, ", "))
 	}
 	if !v.Apply {
-		note := pal.dim(" · observation : rien n'est installé")
+		note := pal.dim(" · rien n'est installé")
 		if width > 0 && visible(head+note) > width {
 			log(head)
-			head = " " + strings.Repeat(" ", visible("dockbump · "+cmd)+3) + pal.dim("observation : rien n'est installé") // sous le nombre de services
+			head = " " + strings.Repeat(" ", visible("dockbump · "+cmd)+3) + pal.dim("rien n'est installé") // sous le nombre de services
 		} else {
 			head += note
 		}
@@ -123,10 +127,10 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 			}
 		}
 	} else if v.Services > 0 {
-		log(" " + pal.dim("aucun service à jour"))
+		log(" " + pal.dim("Aucun service à jour"))
 	}
 	if len(excluded) > 0 {
-		label := fmt.Sprintf("Écartés d'office (%d)", len(v.Excluded))
+		label := fmt.Sprintf("Non suivis (%d)", len(v.Excluded))
 		first := true
 		for _, e := range excluded {
 			for _, l := range wrapWords(e, width-26) {
@@ -141,12 +145,75 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 	}
 }
 
+// renderFrames : la même vue au terminal, un cadre par rubrique, le nombre de lignes à droite.
+func renderFrames(p palette, v *updater.View, cmd, when string, sections []viewSection, upToDate, excluded []string, log func(string)) {
+	about := []string{cmd, fmt.Sprintf("%d %s", v.Services, plural(v.Services, "service", "services")), when}
+	if len(v.Scope) > 0 {
+		about = append(about, "limité à "+strings.Join(v.Scope, ", "))
+	}
+	if !v.Apply {
+		about = append(about, "rien n'est installé")
+	}
+	log("")
+	for i, l := range wrapItems(about, " · ", p.cols-14) {
+		head := strings.Repeat(" ", visible(p.badge()))
+		if i == 0 {
+			head = p.badge()
+		}
+		log(" " + head + "  " + p.dim(l))
+	}
+	log("")
+	colors := map[string]string{"Mises à jour": p.green(), "À vérifier": p.amber()}
+	for _, s := range sections {
+		if len(s.facts) == 0 {
+			continue
+		}
+		color := colors[s.title]
+		if color == "" {
+			color = p.blue()
+		}
+		log(p.titled(color, s.title, strconv.Itoa(len(s.facts))))
+		whoW := 0
+		for _, f := range s.facts {
+			whoW = max(whoW, visible(f.Who))
+		}
+		for _, f := range s.facts {
+			factLines(p, f, min(whoW, 26), p.width, log)
+		}
+		log(p.end(""))
+	}
+	if len(upToDate) > 0 {
+		log(p.titled(p.green(), "À jour", strconv.Itoa(len(upToDate))))
+		for _, l := range wrapItems(colorVersions(p, upToDate), p.dim(" · "), p.inner()) {
+			log(p.bar(l))
+		}
+		log(p.end(""))
+	} else if v.Services > 0 {
+		log(" " + p.dim("Aucun service à jour"))
+	}
+	if len(excluded) > 0 {
+		log(p.titled(p.grey(), "Non suivis", strconv.Itoa(len(v.Excluded))))
+		for _, e := range excluded {
+			for _, l := range wrapWords(e, p.inner()) {
+				log(p.bar(p.dim(l)))
+			}
+		}
+		log(p.end(""))
+	}
+}
+
 // factLines : « icône  qui  texte », puis les lignes de suite sous le texte ; tout est replié à la largeur du terminal.
 func factLines(pal palette, f updater.Fact, whoW, width int, log func(string)) {
+	if pal.frame && pal.inner()-whoW < 34 { // cadre étroit : le texte passe sous le nom
+		whoW = 0
+	}
 	indent := 3 + whoW + 2 // icône (2 colonnes) + espace, qui, deux espaces
 	room := 0
 	if width > 0 {
 		room = max(30, width-4-indent) // - 4 : la barre du bandeau
+	}
+	if pal.frame {
+		room = max(10, pal.inner()-indent)
 	}
 	first := markIcon(pal, f.Mark) + " "
 	text := wrapWords(f.Text, room)
@@ -174,10 +241,10 @@ func factLines(pal palette, f updater.Fact, whoW, width int, log func(string)) {
 	}
 }
 
-// moreColor : liens et commandes en cyan (à copier), le reste en gris.
+// moreColor : liens et commandes en bleu gras (à copier), le reste en gris.
 func moreColor(pal palette, whole, part string) string {
 	if strings.HasPrefix(whole, "http") || strings.HasPrefix(whole, "sudo ") {
-		return pal.cyan(part)
+		return pal.strong(part)
 	}
 	return pal.dim(part)
 }
@@ -211,7 +278,7 @@ func rank(order []string, mark string) int {
 
 func countOf(s viewSection, n int) string {
 	switch s.title {
-	case "Faites":
+	case "Mises à jour":
 		fails := 0
 		for _, f := range s.facts {
 			if f.Mark == updater.MarkFail {
@@ -295,15 +362,16 @@ func colorVersions(pal palette, items []string) []string {
 	return out
 }
 
-// excludedGroups : « base de données : immich/database, portabase/db », une entrée par raison, dans l'ordre d'arrivée.
+// excludedGroups : « image locale : boutique/api, boutique/web », une entrée par raison, dans l'ordre d'arrivée.
 func excludedGroups(facts []updater.Fact) []string {
 	var reasons []string
 	names := map[string][]string{}
 	for _, f := range facts {
-		if _, ok := names[f.Text]; !ok {
-			reasons = append(reasons, f.Text)
+		why := shortReason(f.Text)
+		if _, ok := names[why]; !ok {
+			reasons = append(reasons, why)
 		}
-		names[f.Text] = append(names[f.Text], f.Who)
+		names[why] = append(names[why], f.Who)
 	}
 	out := make([]string, len(reasons))
 	for i, r := range reasons {

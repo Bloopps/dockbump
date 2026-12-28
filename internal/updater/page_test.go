@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Bloopps/dockbump/internal/fakeworld"
@@ -344,7 +345,7 @@ func TestPage_AnUpcomingInstallIsNeverHiddenByAnAvailableVersion(t *testing.T) {
 		! Mettre en pause : sudo dockbump hold app
 		* new web | nouvelle image | Disponible depuis {depuis 0}
 		  Version : non indiquée par l'image
-		  Mode : prévenir
+		  Mode : Prévenir
 		* auto api | nouvelle image | S'installe {dans 259200} · {heure 259200}
 		  Version : non indiquée par l'image
 		Étiquette : [1]`)
@@ -358,7 +359,7 @@ func TestPage_AReadyUpdateIsReadyAtItsReadyTimeWithAnInstallCommand(t *testing.T
 	b.clock.days(4)
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
-		auto | 3.6.2 → 3.6.3 | S'installe au prochain passage
+		auto | 3.6.2 → 3.6.3 | S'installe à la prochaine vérification
 		! Installer : sudo dockbump now traefik --yes
 		! Mettre en pause : sudo dockbump hold traefik
 		Étiquette : [v3.6]`)
@@ -450,7 +451,7 @@ func TestPage_ADoneUpdateDisappearsWhenTheAppChangesAgain(t *testing.T) {
 	b.eq(rc, 0, b.logtext())
 	b.voit(b.snap(u, false), "traefik", `
 		ok | 3.6.2
-		Écartée : 3.6.3, l'outil attend la suivante
+		Non retenue : 3.6.3, dockbump attend la suivante
 		Étiquette : [v3.6]
 		Historique : retour à 3.6.2 ; 3.6.2 → 3.6.3`)
 }
@@ -489,7 +490,7 @@ func TestPage_AnIntactFailureOffersNoRevert(t *testing.T) {
 			! Réessayer : sudo dockbump now traefik --yes
 			Problème : `+reason+`
 			En place : 3.6.2, inchangée
-			Installation : nouvel essai au prochain passage
+			Installation : nouvel essai à la prochaine vérification
 			Étiquette : [v3.6]`)
 	}
 	// et « Réessayer » installe vraiment
@@ -517,7 +518,7 @@ func TestPage_AStoppedAppIsNotWatchedAndHasNoDetail(t *testing.T) {
 	b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Status = "exited"
 	s := b.snap(u, false)
 	b.eq(len(s.Apps), 0, "arrêtée volontairement : rien à en dire")
-	b.eq(*s.Off, page.Off{Sum: "traefik", Rows: []page.OffRow{{Label: "Arrêtée", Text: "traefik"}}})
+	b.eq(*s.Off, page.Off{Sum: "1 application", Items: []page.OffItem{{Name: "traefik", Why: "Application arrêtée"}}})
 	b.eq(verdictText(s), "amber | Aucune application suivie")
 }
 
@@ -834,7 +835,7 @@ func TestPage_ThePluginsOfTraefikAreAGroupWithTheirFaillesAndTheUpToDateOnesJoin
 		  Issues : vérifiées {dans 18000}
 		  Notes : 1.8.1<` + repo + `/releases/tag/v1.8.1>
 		* part never-read | 0.1.0
-		  Suivi : releases GitHub illisibles, réessayé au prochain passage`
+		  Suivi : versions GitHub illisibles, nouvel essai à la prochaine vérification`
 	b.voit(b.snap(u, false), "traefik", `
 		grave |  | Corrige !1 faille grave! · version à changer`+plug+`
 		= geo-block 1.2.1
@@ -885,7 +886,7 @@ func TestPage_TheFooterSaysTheCommonSettingsOnceAndTheOddOnesInTheirSheet(t *tes
 	b.voit(s, "two", `
 		ok | 2.0.0
 		Étiquette : [2]
-		Mode : prévenir`)
+		Mode : Prévenir`)
 	b.eq(appNamed(t, s, "one").Sheet.Rows, []page.Row{{Label: "Étiquette", Parts: []page.Part{{K: page.PartTag, T: "1"}}}}, "le réglage le plus courant n'est pas répété")
 
 	// sans adresse de notification lisible : aucune alerte ne part, la page le dit
@@ -910,16 +911,16 @@ func TestPage_WhenTheTimerOnlyChecksNothingIsAnnouncedAsInstalled(t *testing.T) 
 	b.eq(s.Settings[0], "Installation : à la main, le minuteur ne fait que vérifier")
 }
 
-func TestPage_ServicesLeftOutOnPurposeAreListedByReasonNotAsApps(t *testing.T) {
+func TestPage_ServicesLeftOutOnPurposeAreListedWithTheirReasonNotAsApps(t *testing.T) {
 	b, _ := quietSetup(t, nil)
 	b.world.Add("pinned", "/stack/pinned", "pinned", "example.org/pinned@"+dg(5), 5)
 	u := b.mkPage([]M{svc(M{"mode": "notify", "advisories": []string{"example/traefik"}}), svcN("pinned", "/stack/pinned", "", M{})})
-	u.skipped = []Skipped{{"web/db", "base de données : une montée de version peut exiger une migration"}, {"web/api", "listé dans « ignorer »"},
-		{"web/front", "image construite localement (build dans le compose) : aucun registre à surveiller"}, {"web/x", "raison inconnue (détail) : suite"}}
+	u.skipped = []Skipped{{"web/db", "base de données sans version précise : avec l'étiquette « latest », une version pourrait s'installer"}, {"web/api", "choisi dans les réglages"},
+		{"web/front", "image construite sur ce serveur : aucune nouvelle version à rechercher"}, {"web/x", "raison inconnue (détail) : suite"}}
 	s := b.snap(u, false)
 	b.eq(appNames(s), []string{"traefik"}, "un service épinglé n'est pas une application")
-	b.eq(*s.Off, page.Off{Sum: "5 services", Rows: []page.OffRow{{Label: "Bases de données", Text: "web/db"}, {Label: "Construites ici", Text: "web/front"},
-		{Label: "Dans « ignorer »", Text: "web/api"}, {Label: "Version figée", Text: "pinned"}, {Label: "raison inconnue", Text: "web/x"}}})
+	b.eq(*s.Off, page.Off{Sum: "5 services", Items: []page.OffItem{{Name: "pinned", Why: "Version figée dans le compose"}, {Name: "web/api", Why: "Choisi dans les réglages"},
+		{Name: "web/db", Why: "Base de données sans version précise"}, {Name: "web/front", Why: "Image construite sur ce serveur"}, {Name: "web/x", Why: "Raison inconnue"}}})
 }
 
 func TestPage_TheListIsOrderedByGravityThenReadyTimeThenName(t *testing.T) {
@@ -1285,4 +1286,28 @@ func TestPage_AnAdvisoryWhoseRangeContradictsItsOwnFixDoesNotFlagTheFixedVersion
 	b.releasesOf("example/traefik", "r")
 	a = appNamed(t, b.snap(u, false), "traefik")
 	b.eq(a.Kind, page.KindSec, "aucune release lisible : la plage écrite fait foi")
+}
+
+func TestPage_AFullPassSaysItIsRunningUntilItsSnapshotIsThere(t *testing.T) {
+	during := func(names []string, opt mk) (seen, after bool) {
+		b := newBase(t)
+		opt.PageDir = b.pageDir()
+		u := b.make([]M{svcN("web", "/stack/web", "", nil), svcN("blog", "/stack/blog", "", nil)}, opt)
+		clock := u.now
+		running := func() bool { return page.Running(b.pageDir(), time.Now(), time.Minute) }
+		u.now = func() int64 { seen = seen || running(); return clock() }
+		if _, err := u.Cycle(false, names, false); err != nil {
+			t.Fatal(err)
+		}
+		return seen, running()
+	}
+	if seen, after := during(nil, mk{}); !seen || after {
+		t.Errorf("passage complet : dit pendant %v, encore après %v", seen, after)
+	}
+	if seen, _ := during([]string{"web"}, mk{}); seen {
+		t.Error("une sélection n'écrit pas l'instantané : rien n'arrive")
+	}
+	if seen, _ := during(nil, mk{NoSave: true}); seen {
+		t.Error("une simulation n'écrit rien")
+	}
 }

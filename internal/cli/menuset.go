@@ -50,67 +50,67 @@ const (
 )
 
 var modeOptions = []option{
-	{"manual", "ne rien faire", "n'annonce rien, n'installe rien"},
-	{"notify", "prévenir", "vous prévient dès qu'une version sort, et c'est vous qui lancez l'installation"},
-	{"auto", "auto", "installe seul une nouvelle version une fois le délai passé, puis vérifie que le service repart"},
+	{"manual", "Ignorer", "aucun message, aucune installation"},
+	{"notify", "Prévenir", "vous recevez un message, et vous lancez l'installation vous-même"},
+	{"auto", "Installer automatiquement", "la nouvelle version s'installe après le délai, puis dockbump vérifie que le service redémarre"},
 }
 
 var settingsList = []*setting{
 	{key: keyMode, label: "Mode", kind: kindEnum, def: "notify", stack: true, service: true, opts: modeOptions,
-		help: "Ce que l'outil fait d'une nouvelle version."},
+		help: "Que faire quand une nouvelle version sort ?"},
 	{key: "delai", label: "Délai", kind: kindDuration, def: "3d", root: true, stack: true, service: true,
 		opts: []option{{val: "1d"}, {val: "3d"}, {val: "7d"}, {val: "14d"}},
 		ask:  "Durée (exemples : 12h, 2d, 1w)",
-		help: "En auto, une nouvelle version doit rester identique ce temps-là avant d'être installée. En prévenir, vous êtes prévenu tout de suite."},
+		help: "Temps d'attente avant une installation automatique. Si la version change entre-temps, l'attente recommence."},
 	{key: "fenetre", label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
-		opts: []option{{"", "à toute heure", ""}, {val: "02:00-05:00"}},
+		opts: []option{{"", "À toute heure", ""}, {val: "02:00-05:00"}},
 		ask:  "Plage horaire (exemple : 02:00-05:00)",
-		help: "En auto, l'outil n'installe que dans cette plage (heure du serveur)."},
+		help: "Les installations automatiques ont lieu pendant cette plage seulement, à l'heure du serveur."},
 	{key: keyPlugins, label: "Plugins Traefik", kind: kindEnum, stack: true, service: true,
 		opts: []option{
-			{"manual", "prévenir, sans contrôles", "prévient seulement, sans évaluer les contrôles"},
-			{"notify", "prévenir", "vous prévient et montre les contrôles, n'installe rien"},
-			{"auto", "auto", "installe un plugin quand tous les contrôles passent, et redémarre Traefik (quelques secondes de coupure)"},
+			{"manual", "Prévenir, sans contrôles", "vous recevez un message, sans contrôle préalable"},
+			{"notify", "Prévenir", "vous recevez un message avec le résultat des contrôles"},
+			{"auto", "Installer automatiquement", "le plugin s'installe si tous les contrôles réussissent. Traefik redémarre : comptez quelques secondes de coupure"},
 		},
-		help: "Ce que l'outil fait d'une nouvelle version d'un plugin."},
-	{key: keyTool, label: "Nouvelles versions de dockbump", kind: kindEnum, def: "notify", root: true,
+		help: "Que faire quand une nouvelle version d'un plugin sort ?"},
+	{key: keyTool, label: "Mises à jour de dockbump", kind: kindEnum, def: "notify", root: true,
 		opts: []option{
-			{"manual", "ne rien faire", "ne regarde pas si une nouvelle version de dockbump existe"},
-			{"notify", "prévenir", "vous prévient dès qu'une version de dockbump sort ; vous l'installez avec « sudo dockbump update »"},
-			{"auto", "auto", "installe seul les corrections de dockbump une fois le délai passé ; une version qui change davantage est seulement annoncée"},
+			{"manual", "Ignorer", "les nouvelles versions de dockbump ne sont pas recherchées"},
+			{"notify", "Prévenir", "vous recevez un message, puis vous lancez « sudo dockbump update »"},
+			{"auto", "Installer automatiquement", "les corrections s'installent après le délai. Les versions plus importantes sont seulement annoncées"},
 		},
-		help: "Ce que dockbump fait de ses propres mises à jour."},
-	{key: "garder_ancienne_image", label: "Garder l'ancienne image", kind: kindBool, def: "false", root: true, stack: true, service: true,
-		help: "Oui : l'image d'avant reste sur le disque après une mise à jour réussie."},
-	{key: "securite", label: "Correctif de sécurité", kind: kindEnum, def: "rapide", root: true, stack: true, service: true, adv: true,
-		opts: []option{{"alerte", "délai normal", "prévient seulement, le délai reste le même"},
-			{"rapide", "plus vite", "un correctif confirmé attend le délai de sécurité au lieu du délai normal"}},
-		help: "Quand la nouvelle version corrige une faille connue."},
+		help: "Que faire quand une nouvelle version de dockbump sort ?"},
+	{key: "garder_ancienne_image", label: "Conserver l'ancienne image", kind: kindBool, def: "false", root: true, stack: true, service: true,
+		help: "L'image précédente reste sur le disque après une mise à jour réussie."},
+	{key: "securite", label: "Correctifs de sécurité", kind: kindEnum, def: "rapide", root: true, stack: true, service: true, adv: true,
+		opts: []option{{"alerte", "Délai normal", "le correctif attend aussi longtemps que les autres versions"},
+			{"rapide", "Délai réduit", "un correctif confirmé attend seulement le délai de sécurité"}},
+		help: "Délai appliqué quand une nouvelle version corrige une faille connue."},
 	{key: "delai_securite", label: "Délai de sécurité", kind: kindDuration, def: "6h", root: true, stack: true, service: true, adv: true,
 		opts: []option{{val: "1h"}, {val: "6h"}, {val: "12h"}, {val: "1d"}},
 		ask:  "Durée (exemples : 6h, 1d)",
-		help: "Le délai d'un correctif de sécurité, s'il passe plus vite."},
+		help: "Temps d'attente avant l'installation automatique d'un correctif de sécurité."},
 	{key: "severite_min", label: "Gravité minimale", kind: kindEnum, def: "high", root: true, stack: true, service: true, adv: true,
-		opts: []option{{"low", "faible", ""}, {"medium", "moyenne", ""}, {"high", "élevée", ""}, {"critical", "critique", ""}},
-		help: "Les failles moins graves que ce niveau ne donnent pas d'alerte."},
+		opts: []option{{"low", "Faible", ""}, {"medium", "Moyenne", ""}, {"high", "Élevée", ""}, {"critical", "Critique", ""}},
+		help: "Les failles moins graves ne sont pas signalées."},
 	{key: "attente_sante", label: "Attente après installation", kind: kindDuration, def: "180s", root: true, stack: true, service: true, adv: true,
 		opts: []option{{val: "60s"}, {val: "180s"}, {val: "300s"}, {val: "600s"}},
 		ask:  "Durée (exemples : 90s, 5m)",
-		help: "Temps laissé au service pour repartir avant de conclure à un échec."},
+		help: "Temps laissé au service pour redémarrer. Au-delà, la mise à jour est signalée en échec."},
 	{key: "notes", label: "Lire les notes de version", kind: kindBool, def: "true", root: true, stack: true, service: true, adv: true,
-		help: "Signale les notes qui parlent de sécurité."},
-	{key: "notes_ignorer", label: "Notes à ignorer", kind: kindList, stack: true, service: true, adv: true, none: "aucune",
+		help: "Signale les notes de version qui parlent de sécurité."},
+	{key: "notes_ignorer", label: "Notes à ignorer", kind: kindList, stack: true, service: true, adv: true, none: "Aucune",
 		ask:  "Expression régulière (exemple : ^chore)",
-		help: "Les extraits de notes qui correspondent ne sont pas signalés."},
-	{key: "depot", label: "Dépôt GitHub", kind: kindList, stack: true, service: true, adv: true, none: "détecté",
+		help: "Les phrases qui correspondent à ces expressions ne sont pas signalées."},
+	{key: "depot", label: "Dépôt GitHub", kind: kindList, stack: true, service: true, adv: true, none: "Détecté",
 		ask:  "Dépôt (propriétaire/nom)",
-		help: "À remplir seulement si l'outil ne le trouve pas ou se trompe."},
-	{key: keyURL, label: "Adresse à tester", kind: kindText, service: true, adv: true, none: "aucune",
+		help: "À indiquer seulement si dockbump ne le trouve pas, ou se trompe."},
+	{key: keyURL, label: "Adresse à tester", kind: kindText, service: true, adv: true, none: "Aucune",
 		ask:  "Adresse (http:// ou https://)",
-		help: "Testée après chaque installation, en plus des vérifications automatiques."},
-	{key: keyCodes, label: "Codes acceptés", kind: kindCodes, service: true, adv: true, none: "aucun",
+		help: "Cette adresse est testée après chaque installation, en plus des contrôles habituels."},
+	{key: keyCodes, label: "Codes HTTP acceptés", kind: kindCodes, service: true, adv: true, none: "Aucun",
 		ask:  "Codes HTTP (exemple : 200, 302)",
-		help: "Les réponses de cette adresse qui veulent dire « tout va bien »."},
+		help: "Réponses de cette adresse qui signifient que le service fonctionne."},
 }
 
 func settingOf(key string) *setting {
@@ -193,9 +193,9 @@ func (s *setting) show(v []string) string {
 		return textutil.CleanText(strings.Join(v, ", "), 200)
 	case kindBool:
 		if len(v) == 1 && v[0] == "true" {
-			return "oui"
+			return "Oui"
 		}
-		return "non"
+		return "Non"
 	}
 	if len(v) == 0 {
 		return s.none
@@ -267,7 +267,7 @@ func (s *setting) parse(text string) ([]string, error) {
 		v = strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == ';' })
 		for _, c := range v {
 			if len(c) != 3 || strings.Trim(c, "0123456789") != "" {
-				return nil, fmt.Errorf("« %s » n'est pas un code HTTP (exemple : 200, 302)", textutil.CleanText(c, 20))
+				return nil, fmt.Errorf("« %s » n'est pas un code HTTP. Exemple : 200, 302", textutil.CleanText(c, 20))
 			}
 		}
 		if len(v) == 0 {
@@ -276,7 +276,7 @@ func (s *setting) parse(text string) ([]string, error) {
 		doc = "[x]\n[x.y]\n" + keyURL + " = \"http://x\"\n" + s.key + " = "
 	case keyURL:
 		if u, err := url.Parse(text); err != nil || u.Host == "" || strings.ContainsAny(text, " \t") {
-			return nil, fmt.Errorf("adresse invalide (exemple : https://exemple.fr/health)")
+			return nil, fmt.Errorf("adresse non valide. Exemple : https://exemple.fr/health")
 		}
 		doc = "[x]\n[x.y]\n" + keyCodes + " = [200]\n" + s.key + " = "
 	}

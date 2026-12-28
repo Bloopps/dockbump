@@ -228,7 +228,7 @@ func (u *Updater) pageFacts(e *Eval) *pageSvc {
 	s.waiting = e.Status == "pending" && !e.FailedBefore
 	applied := e.Applied && s.last != nil && s.last.At >= u.startOfPass && !s.last.Intact
 	if applied {
-		// mise à jour tentée à ce passage : le conteneur a été recréé avec la nouvelle image (réussie ou non), ce que
+		// mise à jour tentée pendant cette vérification : le conteneur a été recréé avec la nouvelle image (réussie ou non), ce que
 		// l'évaluation d'avant la mise à jour ne sait pas
 		s.waiting = false
 		loose, strict = stripV(versionIn(s.last.To, s.last.ToDigest)), ""

@@ -32,12 +32,12 @@ func TestView_FromUpToDateToDone(t *testing.T) {
 
 	b.newRemote(2)
 	b.cycle(u, false)
-	b.eq(facts(u.View().New), "wait|traefik|3.6.2 → 3.6.3 · dans 3 j (délai 3 j)")
+	b.eq(facts(u.View().New), "wait|traefik|3.6.2 → 3.6.3 · installation dans 3 j (délai 3 j)")
 	b.eq(len(u.View().UpToDate), 0)
 
 	b.clock.days(3.1)
 	b.cycle(u, false)
-	b.eq(facts(u.View().New), "ready|traefik|3.6.2 → 3.6.3 · prête : installée au prochain passage run")
+	b.eq(facts(u.View().New), "ready|traefik|3.6.2 → 3.6.3 · prête, sera installée à la prochaine vérification automatique")
 
 	b.cycle(u, true)
 	v = u.View()
@@ -58,7 +58,7 @@ func TestView_InNotifyANewVersionIsSimplyAvailable(t *testing.T) {
 	b.eq(facts(u.View().New), "ready|traefik|3.6.2 → 3.6.3 · disponible|sudo dockbump now traefik --yes")
 	b.clock.days(2)
 	b.cycle(u, false)
-	b.eq(facts(u.View().New), "ready|traefik|3.6.2 → 3.6.3 · disponible, vue depuis 2 j|sudo dockbump now traefik --yes")
+	b.eq(facts(u.View().New), "ready|traefik|3.6.2 → 3.6.3 · disponible depuis 2 j|sudo dockbump now traefik --yes")
 }
 
 // Un redémarrage raté : « Faites » en échec, avec la raison et la façon de revenir en arrière.
@@ -70,9 +70,9 @@ func TestView_FailedUpdateIsDoneWithItsReason(t *testing.T) {
 	v := u.View()
 	b.eq(len(v.Done), 1)
 	b.eq(v.Done[0].Mark, MarkFail)
-	b.in("ne repart pas avec la nouvelle image", v.Done[0].Text)
+	b.in("ne démarre pas avec la nouvelle image", v.Done[0].Text)
 	more := strings.Join(v.Done[0].More, "\n")
-	b.in("Images précédentes conservées", more)
+	b.in("Image précédente conservée", more)
 	b.in("Pour revenir", more)
 	b.eq(len(v.New), 0)
 }
@@ -98,7 +98,7 @@ func TestView_UnwatchedServices(t *testing.T) {
 	b.stop("exited")
 	u = b.mkStopped(nil)
 	b.cycle(u, false)
-	b.eq(facts(u.View().Check), "info|traefik|conteneur arrêté (exited), non touché")
+	b.eq(facts(u.View().Check), "info|traefik|conteneur arrêté (exited), non vérifié")
 
 	b = newBase(t)
 	b.traefik()
@@ -111,8 +111,8 @@ func TestView_UnwatchedServices(t *testing.T) {
 // Dépôt GitHub deviné ou absent, version introuvable : « À vérifier », avec le réglage qui le corrige.
 func TestView_WatchLimits(t *testing.T) {
 	for level, want := range map[string]string{
-		"probable": "guess|traefik|dépôt deviné (description Docker Hub) : acme/proxy · alertes seulement|sudo dockbump edit   →   depot = \"acme/proxy\" dans [traefik]",
-		"none":     "warn|traefik|aucun dépôt GitHub trouvé : ni avis ni notes de release|sudo dockbump edit   →   depot = \"propriétaire/dépôt\" dans [traefik]",
+		"probable": "guess|traefik|dépôt GitHub à confirmer : acme/proxy (trouvé par : description Docker Hub)|Pour le confirmer, ouvrez « Réglages avancés », puis « Dépôt GitHub » :|sudo dockbump edit traefik",
+		"none":     "warn|traefik|dépôt GitHub introuvable : les failles de sécurité et les notes de version ne sont pas vérifiées|Pour l'indiquer, ouvrez « Réglages avancés », puis « Dépôt GitHub » :|sudo dockbump edit traefik",
 	} {
 		b := newBase(t)
 		b.traefik()
@@ -125,14 +125,21 @@ func TestView_WatchLimits(t *testing.T) {
 		b.cycle(u, false)
 		got := facts(u.View().Check)
 		b.in(want, got, level)
+		if level == "none" { // une base de données : rien à corriger, rien à dire
+			u.cfg.Services[0].Database = true
+			b.cycle(u, false)
+			if got := facts(u.View().Check); strings.Contains(got, "dépôt GitHub") {
+				t.Errorf("base de données : %s", got)
+			}
+		}
 		if level == "probable" {
-			b.in("warn|traefik|version introuvable (ni étiquette, ni empreinte connue du registre) : avis de sécurité non évalués", got)
+			b.in("warn|traefik|version installée inconnue : les failles de sécurité ne sont pas vérifiées", got)
 		}
 	}
 }
 
 // Notes de release : une ligne par service pour toutes les releases qui annoncent des failles corrigées, avec les
-// identifiants et les liens ; le mot « security » seul est un signal faible, à part.
+// identifiants et les liens ; le La sécurité est mentionnée seul est un signal faible, à part.
 func TestView_ReleaseNotesOneLinePerService(t *testing.T) {
 	b := newRel(t)
 	b.releases("e1", release(b.clock, "v3.7.14", "Fixes CVE-2026-1111"), release(b.clock, "v3.7.15", "Fixes GHSA-qxcr-4rv3-v23r"),
@@ -140,9 +147,9 @@ func TestView_ReleaseNotesOneLinePerService(t *testing.T) {
 	u := b.mkRel(rel{})
 	b.cycle(u, false)
 	got := facts(u.View().Read)
-	b.in("sec|traefik|3.7.14 et 3.7.15 corrigent des failles (en cours : 3.7.13)|CVE-2026-1111 · GHSA-qxcr-4rv3-v23r|"+
+	b.in("sec|traefik|3.7.14 et 3.7.15 corrigent des failles de sécurité (version installée : 3.7.13)|CVE-2026-1111 · GHSA-qxcr-4rv3-v23r|"+
 		"https://github.com/traefik/traefik/releases/tag/v3.7.14|https://github.com/traefik/traefik/releases/tag/v3.7.15", got)
-	b.in("weak|traefik|3.7.16 cite « security », sans faille nommée|https://github.com/traefik/traefik/releases/tag/v3.7.16", got)
+	b.in("weak|traefik|3.7.16 mentionne la sécurité, sans faille identifiée|https://github.com/traefik/traefik/releases/tag/v3.7.16", got)
 	b.eq(strings.Count(got, "\n"), 1, "deux lignes : les failles, le signal faible")
 }
 
@@ -155,9 +162,9 @@ func TestView_SecurityFix(t *testing.T) {
 	b.cycle(u, true)
 	read := facts(u.View().Read)
 	b.in("sec|traefik|", read)
-	b.in("corrigé dans 3.6.3 (en cours : 3.6.2) : délai ramené à", read)
+	b.in("corrigé dans 3.6.3 (version installée : 3.6.2). Délai réduit à", read)
 	b.in("https://github.com/advisories/GHSA-", read)
-	b.in("(délai de sécurité) · correctif de sécurité GHSA-", facts(u.View().New))
+	b.in("(délai réduit) · correctif de sécurité GHSA-", facts(u.View().New))
 }
 
 // Hors check / run, rien n'est rangé (NowCmd, Hold n'ont pas de vue).

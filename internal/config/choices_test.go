@@ -81,24 +81,24 @@ func TestChoices_Refusals(t *testing.T) {
 	cases := map[string]string{
 		"[settings]\nstate_file = \"/x\"\n":          "ancien format",
 		"[[service]]\nname = \"a\"\n":                "ancien format",
-		"[[pile]]\n":                                 "tableaux de tables",
-		"mode = \"auto\"\n":                          "se règle par pile",
+		"[[pile]]\n":                                 "n'est pas accepté",
+		"mode = \"auto\"\n":                          "se règle par application",
 		"verifier_url = \"https://x\"\n":             "se règle par service",
 		"[a]\nverifier_url = \"https://x\"\n":        "se règle par service ([a.service])",
-		"[a]\nmod = \"auto\"\n":                      "clé(s) inconnue(s) ['mod']",
+		"[a]\nmod = \"auto\"\n":                      "réglage inconnu : « mod ».\nVouliez-vous dire « mode » ?",
 		"[a]\nmode = \"automatique\"\n":              "mode doit valoir",
-		"[A]\n":                                      "nom de pile invalide",
-		"[a.b]\n":                                    "la pile a n'est pas suivie",
-		"[a]\n[a.b]\nignorer = [\"x\"]\n":            "se règle par pile",
+		"[A]\n":                                      "nom d'application non valide",
+		"[a.b]\n":                                    "l'application a n'est pas suivie",
+		"[a]\n[a.b]\nignorer = [\"x\"]\n":            "se règle par application",
 		"[a]\nignorer = [\"b\"]\n[a.b]\n":            "dans « ignorer »",
 		"[a]\ndelai = \"3 jours\"\n":                 "delai",
 		"[a]\nfenetre = \"25:00-26:00\"\n":           "fenetre",
 		"[a]\ndepot = \"pas un dépôt\"\n":            "depot doit être",
-		"[a]\nsecurite = \"fast\"\n":                 "« rapide »",
-		"[a]\n[a.b]\nverifier_url = \"https://x\"\n": "demande codes_attendus",
-		"[a]\n[a.b]\ncodes_attendus = [200]\n":       "codes_attendus sans verifier_url",
+		"[a]\nsecurite = \"fast\"\n":                 "doit valoir rapide ou alerte",
+		"[a]\n[a.b]\nverifier_url = \"https://x\"\n": "s'accompagne de codes_attendus",
+		"[a]\n[a.b]\ncodes_attendus = [200]\n":       "codes_attendus nécessite verifier_url",
 		"[a]\n[a.b]\nverifier_url = \"ftp://x\"\ncodes_attendus = [200]\n": "http://",
-		"[a]\nnotes_ignorer = [\"(\"]\n":                                   "expression invalide",
+		"[a]\nnotes_ignorer = [\"(\"]\n":                                   "expression non valide",
 		"[a]\nnotes = \"oui\"\n":                                           "true ou false",
 	}
 	for src, want := range cases {
@@ -135,7 +135,7 @@ func TestChoices_PluginsModeIsAStackOrServiceChoice(t *testing.T) {
 	for src, want := range map[string]string{
 		"[traefik]\nplugins = \"rapide\"\n": "plugins doit valoir auto, notify ou manual",
 		"[traefik]\nplugins = true\n":       "plugins doit valoir auto, notify ou manual",
-		"plugins = \"auto\"\n":              "se règle par pile",
+		"plugins = \"auto\"\n":              "se règle par application",
 	} {
 		if _, err := choices(t, src); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q : %v", src, err)

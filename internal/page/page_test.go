@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLinksAreBuiltOnlyFromValidatedIdentifiers(t *testing.T) {
@@ -67,7 +68,7 @@ func TestWriteIsAtomicReadableAndRoundTrips(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), Dir)
 	in := &Snapshot{Start: 100, End: 160, Cmd: "run", Exit: 1, Apps: []App{{Name: "web", Kind: KindSec, Ver: Ver{From: "1.0", To: "1.1"}, Say: [][]Part{{{K: PartIn, At: 500}}},
 		Sheet: &Sheet{Rows: []Row{{Label: "Étiquette", Parts: []Part{{K: PartTag, T: "v3"}}}}}}},
-		Off: &Off{Sum: "1 service", Rows: []OffRow{{Label: "Bases de données", Text: "web/db"}}}, Settings: []string{"Alertes : Discord"}}
+		Off: &Off{Sum: "1 service", Items: []OffItem{{Name: "web/db", Why: "Image construite sur ce serveur"}}}, Settings: []string{"Alertes : Discord"}}
 	if err := Write(dir, in); err != nil {
 		t.Fatal(err)
 	}
@@ -131,4 +132,23 @@ func TestRanksFollowTheGravityOrder(t *testing.T) {
 			t.Errorf("%s doit être plus grave que %s", order[i-1], order[i])
 		}
 	}
+}
+
+func TestRunningLastsFromBeginToEndAndExpires(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), Dir)
+	if Running(dir, time.Now(), time.Minute) {
+		t.Error("aucun passage n'a commencé")
+	}
+	end := Begin(dir)
+	if !Running(dir, time.Now(), time.Minute) || Running(dir, time.Now().Add(2*time.Minute), time.Minute) {
+		t.Error("en cours dès le début, plus au-delà de la durée donnée (passage tué)")
+	}
+	if end(); Running(dir, time.Now(), time.Minute) {
+		t.Error("le passage est fini")
+	}
+	blocked := filepath.Join(t.TempDir(), "fichier")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Begin(blocked)() // un dossier impossible à écrire n'arrête pas un passage
 }

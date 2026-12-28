@@ -10,7 +10,7 @@ import (
 
 func TestTrustedFile(t *testing.T) {
 	const p = "/etc/dockbump/updates.toml"
-	if err := CheckTrusted(p, 0, 1000, fs.FileMode(0o644)); err == nil || !strings.Contains(err.Error(), "doit appartenir à root") {
+	if err := CheckTrusted(p, 0, 1000, fs.FileMode(0o644)); err == nil || !strings.Contains(err.Error(), "sudo chown root:root "+p) {
 		t.Errorf("pas à root : %v", err)
 	}
 	if err := CheckTrusted(p, 0, 0, fs.FileMode(0o666)); err == nil {

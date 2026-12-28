@@ -88,8 +88,8 @@ func stackSvc(stack, name, image string) *stacks.Service {
 
 // defaultWorld : « app » (web, base écartée d'office), « edge » (Traefik), « other » (non suivie au départ).
 func defaultWorld() []*stacks.Stack {
-	db := stackSvc("app", "db", "postgres:17")
-	db.Excluded = "base de données : écartée d'office"
+	db := stackSvc("app", "db", "postgres")
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	return []*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
@@ -346,7 +346,7 @@ func TestTheEngineGetsWhatWasDetected(t *testing.T) {
 	}
 }
 
-// Une pile suivie introuvable ou une table de service absent devient un service en erreur : le cœur le signale
+// Une application introuvable ou une table de service absent devient un service en erreur : le cœur le signale
 // (jamais en silence), avec le dernier emplacement connu.
 func TestProblemsReachTheEngineAsServicesInError(t *testing.T) {
 	r := newRig(t, "[app]\n[app.nope]\nmode = \"manual\"\n[gone]\n")
@@ -364,8 +364,8 @@ func TestProblemsReachTheEngineAsServicesInError(t *testing.T) {
 		byName[s.Name] = s
 	}
 	gone, nope := byName["gone"], byName["app/nope"]
-	if gone == nil || !strings.Contains(gone.Problem, "pile suivie introuvable") ||
-		!strings.Contains(gone.Problem, "dernier emplacement connu : /srv/gone") || !strings.Contains(gone.Problem, "docker compose -p gone") {
+	if gone == nil || !strings.Contains(gone.Problem, "application introuvable") ||
+		!strings.Contains(gone.Problem, "dernier dossier connu : /srv/gone") || !strings.Contains(gone.Problem, "docker compose -p gone") {
 		t.Fatalf("pile introuvable : %+v", gone)
 	}
 	if nope == nil || !strings.Contains(nope.Problem, "pas de service nope") || nope.Stack != "app" {
@@ -384,7 +384,7 @@ func TestNotifyTestCommand(t *testing.T) {
 	if rc := r.run("notify-test"); rc != 1 {
 		t.Errorf("code %d, attendu 1", rc)
 	}
-	r.must("aucune URL")
+	r.must("Les notifications ne sont pas configurées")
 }
 
 func TestNotifyTestSendsAMessageAndNeverPrintsTheURL(t *testing.T) {
@@ -421,7 +421,7 @@ func TestBadConfigExitCode2(t *testing.T) {
 		if rc := r.run("validate"); rc != 2 {
 			t.Errorf("%q : code %d, attendu 2\n%s", text, rc, r.out)
 		}
-		r.must("configuration : ")
+		r.must("✗ Fichier de réglages non valide : ")
 		r.must(want)
 	}
 	r := newRig(t, "")
@@ -442,10 +442,48 @@ func TestLockPreventsConcurrentRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls, _ := r.record()
-	if rc := r.run("run"); rc != 0 {
-		t.Errorf("code %d, attendu 0", rc)
+	waits := 0
+	r.env.Pause = func(time.Duration) { waits++ }
+	if rc := r.run("run"); rc != 0 || waits != 0 { // le minuteur n'attend pas : l'heure suivante vient
+		t.Errorf("code %d, attendu 0 ; %d attentes", rc, waits)
 	}
-	r.must("autre passage")
+	r.must("Une vérification est en cours")
+	// check attend : il part dès que le verrou est rendu, et renonce s'il ne l'est jamais
+	r.fresh()
+	if rc := r.run("check"); rc != 0 || len(*calls) != 0 || waits != busyTries {
+		t.Errorf("verrou jamais rendu : code %d, appels %v, %d attentes", rc, *calls, waits)
+	}
+	r.must("Une vérification est déjà en cours")
+	r.must("rien n'a été modifié")
+	r.fresh()
+	waits = 0
+	r.env.Pause = func(time.Duration) {
+		if waits++; waits == 3 {
+			_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+		}
+	}
+	if rc := r.run("check"); rc != 0 || len(*calls) != 1 || waits != 3 {
+		t.Errorf("verrou rendu : code %d, appels %v, %d attentes", rc, *calls, waits)
+	}
+	r.mustNot("rien n'a été modifié")
+	*calls = nil
+	relock := func() {
+		if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// les réglages sont relus après l'attente : ceux d'avant ne valent plus
+	relock()
+	r.fresh()
+	r.env.Pause = func(time.Duration) {
+		r.writeCfg("delai = \"n'importe quoi\"\n[app]\n")
+		_ = syscall.Flock(int(held.Fd()), syscall.LOCK_UN)
+	}
+	if rc := r.run("check"); rc == 0 || len(*calls) != 0 {
+		t.Errorf("réglages devenus invalides pendant l'attente : code %d, appels %v", rc, *calls)
+	}
+	r.writeCfg("[app]\n")
+	relock() // rendu malgré l'erreur
 	if len(*calls) != 0 {
 		t.Errorf("le cœur ne doit pas tourner quand le verrou est pris : %+v", *calls)
 	}
@@ -453,7 +491,7 @@ func TestLockPreventsConcurrentRuns(t *testing.T) {
 	r.fresh()
 	r.run("validate")
 	r.run("list")
-	r.mustNot("autre passage")
+	r.mustNot("Une vérification est en cours")
 	held.Close()
 	if rc := r.run("run"); rc != 0 || len(*calls) != 1 {
 		t.Errorf("après libération : code %d, appels %v", rc, *calls)
@@ -472,7 +510,7 @@ func TestUntrustedConfigRefusedAsRoot(t *testing.T) {
 		if rc := Main(args, r.env); rc != 2 {
 			t.Errorf("%s : code %d, attendu 2", cmd, rc)
 		}
-		r.must("doit appartenir à root")
+		r.must("modifiable par d'autres comptes que root")
 	}
 	r.fresh()
 	if rc := r.run("validate"); rc == 2 {
@@ -486,7 +524,7 @@ func TestStateErrorExitsWith1(t *testing.T) {
 	if rc := r.run("check"); rc != 1 {
 		t.Errorf("code %d, attendu 1", rc)
 	}
-	r.must("erreur : ")
+	r.must("✗ L'historique de dockbump est illisible")
 }
 
 func TestUnknownNameExitsWith1(t *testing.T) {
@@ -534,8 +572,8 @@ func TestSetWebhookHiddenInputDetectedFormatAndTestMessage(t *testing.T) {
 	if rc := r.run("set-webhook"); rc != 0 {
 		t.Fatalf("code %d : %s", rc, r.out.String())
 	}
-	if !strings.Contains(prompt, "invisible") {
-		t.Errorf("invite %q sans « invisible »", prompt)
+	if !strings.Contains(prompt, "masquée") {
+		t.Errorf("invite %q sans « masquée »", prompt)
 	}
 	got, _ := os.ReadFile(filepath.Join(r.cfgDir, "webhook"))
 	format, _ := os.ReadFile(filepath.Join(r.cfgDir, "webhook.format"))
@@ -545,7 +583,7 @@ func TestSetWebhookHiddenInputDetectedFormatAndTestMessage(t *testing.T) {
 	if len(*hits) != 1 || (*hits)[0] != "/hook/SECRET-TOKEN" {
 		t.Fatalf("message de test : %v", *hits)
 	}
-	r.must("message de test envoyé")
+	r.must("✓ Message de test envoyé.")
 	r.mustNot("SECRET-TOKEN")
 }
 
@@ -572,7 +610,7 @@ func TestSetWebhookSaysWhenTheTestMessageFails(t *testing.T) {
 	if rc := r.run("set-webhook"); rc != 1 {
 		t.Fatalf("code %d : %s", rc, r.out.String())
 	}
-	r.must("l'URL est enregistrée")
+	r.must("L'adresse reste enregistrée")
 	r.mustNot("SECRET-TOKEN")
 }
 
@@ -636,7 +674,7 @@ func TestOptionPrefixesAndEqualsForm(t *testing.T) {
 
 func TestHelpAndVersion(t *testing.T) {
 	r := newRig(t, "")
-	if rc := Main([]string{"-h"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "Commandes :") {
+	if rc := Main([]string{"-h"}, r.env); rc != 0 || !strings.Contains(r.out.String(), "Utilisation : sudo dockbump COMMANDE") {
 		t.Errorf("-h : code %d, sortie %q", rc, r.out.String())
 	}
 	r.fresh()
@@ -683,13 +721,13 @@ func TestMigrateUnits(t *testing.T) {
 	os.WriteFile(svc, []byte(pristine), 0o644)
 	os.WriteFile(filepath.Join(r.env.UnitDir, pageUnit), []byte(renderUnit(r.env, deploy.PageService)), 0o644) // la page : voir TestMigratePageUnit
 	r.run("migrate", "--yes")
-	r.must("unités systemd à jour")
+	r.must("unités systemd sont à jour")
 
 	old := "# dockbump-unit-version: 1\n[Service]\nExecStart=/usr/local/sbin/dockbump --config /etc/dockbump/updates.toml run\nNice=5\n"
 	os.WriteFile(svc, []byte(old), 0o644)
 	r.fresh()
 	r.run("validate")
-	r.must("unité(s) systemd")
+	r.must("services systemd")
 	r.env.Stdin = strings.NewReader("n\n")
 	r.fresh()
 	r.run("migrate")
@@ -727,7 +765,7 @@ func TestMigrateUnits(t *testing.T) {
 	os.WriteFile(svc, []byte(strings.Replace(string(b), "Nice=10", "Nice=3", 1)), 0o644)
 	r.fresh()
 	r.run("migrate", "--yes")
-	r.must("unités systemd à jour")
+	r.must("unités systemd sont à jour")
 }
 
 // Les adresses de remplacement du registre et de Docker Hub sont réservées aux tests : 127.0.0.1 ou localhost seulement.

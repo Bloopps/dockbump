@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/textutil"
@@ -23,6 +21,11 @@ import (
 type palette struct {
 	on    bool
 	width int
+	flat  bool // sans barre à gauche : init, et tout ce qui est hors d'un cadre
+	tty   bool // terminal capable de cadres (frame.go)
+	light bool // fond clair annoncé par le terminal
+	frame bool // dans un cadre, de cols colonnes
+	cols  int
 }
 
 func newPalette(env *Env) palette {
@@ -30,12 +33,33 @@ func newPalette(env *Env) palette {
 	if !isFile || !env.IsTerminal(f) {
 		return palette{}
 	}
-	return palette{on: env.Getenv("NO_COLOR") == "" && env.Getenv("TERM") != "dumb", width: termWidth(f)}
+	if env.Getenv("TERM") == "dumb" {
+		return palette{width: termWidth(f)}
+	}
+	return palette{on: env.Getenv("NO_COLOR") == "", width: termWidth(f), flat: true, tty: true, light: lightBackground(env.Getenv("COLORFGBG"))}
+}
+
+// lightBackground lit COLORFGBG (« texte;fond »), que certains terminaux remplissent : 7 et 9 à 15 sont des fonds clairs. Absent, le
+// fond est supposé sombre.
+func lightBackground(v string) bool {
+	n, err := strconv.Atoi(v[strings.LastIndex(v, ";")+1:])
+	return err == nil && (n == 7 || n >= 9 && n <= 15)
+}
+
+// tone : le code de couleur selon le fond du terminal.
+func (p palette) tone(dark, light string) string {
+	if p.light {
+		return light
+	}
+	return dark
 }
 
 // wrapped replie un texte (sans couleur) pour qu'il tienne dans le bandeau, après used colonnes. Les commandes et les liens ne
 // passent jamais par ici : coupés, ils ne se copient plus.
 func (p palette) wrapped(s string, used int) []string {
+	if p.frame {
+		return wrapWords(s, max(10, p.inner()-used))
+	}
 	if p.width <= 0 {
 		return []string{s}
 	}
@@ -57,20 +81,38 @@ func (p palette) para(first, s string, style func(string) string, log func(strin
 }
 
 func (p palette) wrap(code, s string) string {
-	if !p.on {
+	if !p.on || s == "" {
 		return s
 	}
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
-func (p palette) ok(s string) string   { return p.wrap("32", s) }
-func (p palette) warn(s string) string { return p.wrap("33", s) }
-func (p palette) bad(s string) string  { return p.wrap("31", s) }
-func (p palette) dim(s string) string  { return p.wrap("2", s) }
-func (p palette) cyan(s string) string { return p.wrap("36", s) }
 
-// Bandeau : chaque section commence par « ◆ Titre », ses lignes sont précédées d'une barre, une note éventuelle la ferme.
+// Couleurs de la palette de 256, que tous les terminaux connaissent (sudo efface COLORTERM, qui annoncerait les couleurs exactes) :
+// adoucies sur fond sombre, plus soutenues sur fond clair. Vert, ambre et rouge gardent leur sens : réussi, attention, échec.
+func (p palette) green() string { return p.tone("38;5;114", "38;5;28") }
+func (p palette) amber() string { return p.tone("38;5;179", "38;5;130") }
+func (p palette) blue() string  { return p.tone("38;5;111", "38;5;26") }
+func (p palette) grey() string  { return p.tone("38;5;245", "38;5;242") }
+
+func (p palette) ok(s string) string   { return p.wrap(p.green(), s) }
+func (p palette) warn(s string) string { return p.wrap(p.amber(), s) }
+func (p palette) bad(s string) string  { return p.wrap(p.tone("38;5;210", "38;5;160"), s) }
+func (p palette) dim(s string) string  { return p.wrap(p.grey(), s) }
+
+// rail : les traits des cadres.
+func (p palette) rail(s string) string { return p.wrap(p.tone("38;5;240", "38;5;250"), s) }
+
+func (p palette) accent(s string) string { return p.wrap(p.blue(), s) }
+
+// strong : titres, ligne choisie, commandes et liens à copier.
+func (p palette) strong(s string) string { return p.wrap("1;"+p.blue(), s) }
+
+// Une section : son titre, ses lignes, sa fin. Dans un cadre au terminal ; sinon « ◆ Titre », puis des lignes précédées d'une barre.
 func (p palette) title(t, aside string) string {
-	l := " " + p.wrap("1;36", "◆ "+t)
+	if p.frame {
+		return p.titled(p.blue(), t, aside)
+	}
+	l := " " + p.strong("◆ "+t)
 	if aside != "" {
 		l += "   " + p.dim(aside)
 	}
@@ -78,18 +120,42 @@ func (p palette) title(t, aside string) string {
 }
 
 func (p palette) bar(s string) string {
-	if s == "" {
-		return " " + p.cyan("│")
+	switch {
+	case p.frame:
+		left := " " + p.rail("│") + "  "
+		if visible(s) > p.inner()+2 { // une commande ou un lien, jamais coupé : il passe par-dessus le bord
+			return left + s
+		}
+		return left + padRight(s, p.inner()+2) + p.rail("│")
+	case p.flat && p.tty:
+		return strings.TrimRight(" "+s, " ")
+	case p.flat:
+		return strings.TrimRight("   "+s, " ")
+	case s == "":
+		return " " + p.accent("│")
 	}
-	return " " + p.cyan("│") + "  " + s
+	return " " + p.accent("│") + "  " + s
 }
 
 func (p palette) end(s string) string {
-	if s == "" {
-		return " " + p.cyan("╰─")
+	switch {
+	case p.frame:
+		return " " + p.rail("╰"+strings.Repeat("─", p.cols-3)+"╯")
+	case s == "":
+		return " " + p.accent("╰─")
 	}
-	return " " + p.cyan("╰─") + " " + s
+	return " " + p.accent("╰─") + " " + s
 }
+
+// close ferme le cadre ; hors cadre, une section de init n'a pas de fin.
+func (p palette) close(log func(string)) {
+	if p.frame {
+		log(p.end(""))
+	}
+}
+
+// answer : la réponse donnée à une question.
+func (p palette) answer(s string) string { return p.bar(p.ok("✓") + " " + s) }
 
 // modeWord : le nom d'un mode pour l'utilisateur, le même partout (init, edit, list, page) ; notify, auto et manual restent les
 // mots du fichier.
@@ -102,20 +168,20 @@ func modeWord(m string) string {
 	return m
 }
 
-// modeName : prévenir en bleu, auto en jaune (il installe), ne rien faire estompé.
-func (p palette) modeName(m string) string {
-	switch m {
-	case "notify":
-		return p.wrap("34", modeWord(m))
-	case "auto":
-		return p.warn(modeWord(m))
-	}
-	return p.dim(modeWord(m))
+// modeVerb : le même en un mot, pour les listes et le récapitulatif de init.
+func modeVerb(m string) string {
+	v, _, _ := strings.Cut(modeWord(m), " ")
+	return v
 }
 
-func (p palette) delay(s string) string { return p.wrap("35", s) }
+// modeColor : le mode en un mot, dans sa couleur.
+func (p palette) modeColor(m string) string {
+	return p.paint(m, modeVerb(m))
+}
 
-// delayChoices : les délais proposés par init (d les fait tourner) ; tout autre se règle avec edit.
+func (p palette) delay(s string) string { return p.accent(s) }
+
+// delayChoices : les délais proposés par init (d les fait tourner dans la liste détaillée) ; tout autre se règle avec edit.
 var delayChoices = []string{"1d", "3d", "7d", "14d"}
 
 const defaultDelay = "3d"
@@ -157,118 +223,88 @@ func (p palette) mark(k check) string {
 
 // problemLines : un contrôle en échec, et la commande qui le corrige.
 func problemLines(p palette, k check, log func(string)) {
-	p.para(p.mark(k)+" ", k.label+" — "+k.detail, nil, log)
+	p.para(p.mark(k)+" ", k.label+" : "+k.detail, nil, log)
 	if k.fix != "" {
-		log(p.bar("    " + p.dim("→ ") + p.cyan(k.fix)))
+		log(p.bar("    " + p.dim("→ ") + p.strong(k.fix)))
 	}
 }
 
-// laterIDs : ce qui se règle après l'écriture du fichier (« Reste à faire »), jamais un problème d'installation.
+// laterIDs : ce qui se règle après l'écriture du fichier (rappelé à la fin), jamais un problème d'installation.
 var laterIDs = []string{"webhook", "creds", "timer", "token"}
 
-// serverSection : Docker, Compose, registres et réseau en deux lignes si tout va bien ; chaque problème sinon, puis les
-// contrôles d'installation en échec que le plan ne règle pas. Renvoie le nombre de points bloquants.
+// serverSection : une seule ligne si tout va bien ; sinon chaque problème avec sa solution, y compris les contrôles
+// d'installation que init ne règle pas lui-même. Renvoie le nombre de points bloquants.
 func serverSection(p palette, checks []check, steps []installStep, log func(string)) int {
-	by := map[string][]check{}
-	for _, k := range checks {
-		by[k.id()] = append(by[k.id()], k)
-	}
-	log(p.title("Serveur", ""))
-	var tools []string
-	for _, id := range []string{"docker", "compose", "registry"} {
-		for _, k := range by[id] {
-			if !k.ok {
-				continue
-			}
-			v := strings.TrimPrefix(strings.TrimPrefix(k.detail, "démon joignable, "), "version ")
-			switch id {
-			case "docker":
-				tools = append(tools, "Docker "+v)
-			case "compose":
-				tools = append(tools, "Compose "+v)
-			default:
-				tools = append(tools, strings.TrimPrefix(k.detail, "docker "))
-			}
-		}
-	}
-	if len(tools) > 0 {
-		log(p.bar(p.ok("✓") + " " + strings.Join(tools, " · ")))
-	}
-	blocked := 0
-	for _, id := range []string{"docker", "compose", "registry"} {
-		for _, k := range by[id] {
-			if !k.ok {
-				problemLines(p, k, log)
-				blocked++
-			}
-		}
-	}
-	netOK := true
-	for _, k := range by["net"] {
-		if !k.ok {
-			netOK = false
-			problemLines(p, k, log)
-		}
-	}
-	if netOK && len(by["net"]) > 0 {
-		log(p.bar(p.ok("✓") + " GitHub et Docker Hub joignables"))
-	}
-	covered := map[string]bool{}
+	handled := map[string]bool{}
 	for _, s := range steps {
 		switch s.kind {
 		case "bin":
-			covered["bin"] = true
+			handled["bin"] = true
 		case "unit":
-			covered["units"] = true
+			handled["units"] = true
 		}
 	}
+	f := p.screen(p.width, frameWidth)
+	var fine, wrong []string
+	blocked := 0
+	add := func(s string) { wrong = append(wrong, s) }
 	for _, k := range checks {
-		if k.ok || slices.Contains(laterIDs, k.id()) || slices.Contains([]string{"docker", "compose", "registry", "net"}, k.id()) {
+		if k.ok {
+			v := strings.TrimPrefix(strings.TrimPrefix(k.detail, "démon joignable, "), "version ")
+			switch k.id() {
+			case "docker":
+				fine = append(fine, "Docker "+v)
+			case "compose":
+				fine = append(fine, "Compose "+v)
+			case "net":
+				if !slices.Contains(fine, "Internet") {
+					fine = append(fine, "Internet")
+				}
+			}
 			continue
 		}
-		if covered[k.id()] {
+		if slices.Contains(laterIDs, k.id()) || handled[k.id()] {
 			continue
 		}
-		problemLines(p, k, log)
+		problemLines(f, k, add)
 		if k.level == blocking {
 			blocked++
 		}
 	}
-	log(p.end(""))
-	return blocked
-}
-
-// planSection : « Ce que je vais faire », les dossiers sur une seule ligne.
-func planSection(p palette, steps []installStep, log func(string)) {
-	log("")
-	log(p.title("Ce que je vais faire", ""))
-	var dirs []string
-	for _, s := range steps {
-		if s.kind == "dir" {
-			dirs = append(dirs, s.path)
-			continue
+	if len(fine) > 0 && blocked == 0 {
+		if p.tty {
+			for _, l := range p.answered("Serveur", strings.Join(fine, " · ")) {
+				log(l)
+			}
+		} else {
+			log(p.answer(strings.Join(fine, " · ")))
 		}
-		p.para("• ", s.what, nil, log)
 	}
-	if len(dirs) > 0 {
-		p.para("• ", "créer "+strings.Join(dirs, ", "), nil, log)
+	if len(wrong) > 0 {
+		log("")
+		log(f.titled(f.amber(), "Points à corriger sur ce serveur", ""))
+		log(f.gap())
+		for _, l := range wrong {
+			log(l)
+		}
+		f.close(log)
 	}
-	log(p.end(""))
+	return blocked
 }
 
 // shortReason : la raison d'une exclusion d'office en quelques mots.
 func shortReason(excluded string) string {
 	switch r := strings.ToLower(excluded); {
-	case strings.Contains(r, "base de données"):
-		return "base de données"
+	case strings.HasPrefix(r, "base de données"): // avant les autres : sa raison cite un nom d'image
+		return strings.Replace(firstClause(excluded), "base de données", "base", 1)
 	case strings.Contains(r, "épinglée"):
-		return "épinglée par digest"
-	case strings.Contains(r, "construite") || strings.Contains(r, "jamais tirée"):
-		return "construite ici"
+		return "version figée"
+	case strings.HasPrefix(r, "image construite") || strings.HasPrefix(r, "image locale"):
+		return "image locale"
 	case strings.Contains(r, "watchtower"):
-		return "Watchtower"
+		return "outil de mise à jour"
 	case strings.Contains(r, "socket"):
-		return "proxy du socket"
+		return "proxy d'accès à Docker"
 	}
 	return firstClause(excluded)
 }
@@ -284,66 +320,26 @@ func shortProblem(pb string) string {
 }
 
 func plural(n int, one, many string) string {
-	if n == 1 {
+	if n < 2 {
 		return one
 	}
 	return many
 }
 
-// stacksTable : une ligne par pile : numéro, nom, services suivis, puis écartés (groupés par raison) et erreurs.
+// stacksTable : les piles trouvées, numérotées, avec ce qui n'est pas suivi et les erreurs.
 func stacksTable(p palette, cands []*candidate, log func(string)) {
-	log("")
-	log(p.title("Piles Compose trouvées", ""))
-	log(p.bar(""))
 	width := 0
 	for _, c := range cands {
-		width = max(width, utf8.RuneCountInString(c.st.Name))
+		width = max(width, visible(c.st.Name))
 	}
-	width = min(width, 24)
 	numW := len(strconv.Itoa(len(cands)))
 	for i, c := range cands {
-		name := c.st.Name + strings.Repeat(" ", max(0, width-utf8.RuneCountInString(c.st.Name)))
-		count := "—         " // colonne de largeur fixe : les lignes restent alignées
-		if n := len(c.follow); n > 0 {
-			count = fmt.Sprintf("%d %s", n, plural(n, "service ", "services"))
-		}
-		cols := []string{count}
-		var reasons []string
-		byReason := map[string][]string{}
-		for _, ex := range c.excludedRaw {
-			r := shortReason(ex.reason)
-			if byReason[r] == nil {
-				reasons = append(reasons, r)
-			}
-			byReason[r] = append(byReason[r], ex.name)
-		}
+		note := aside(p, c)
 		if len(c.follow) == 0 && len(c.problemsRaw) == 0 {
-			why := "rien à suivre"
-			if len(reasons) > 0 {
-				why += " (" + strings.Join(reasons, ", ") + ")"
-			}
-			cols = append(cols, p.dim(why))
-		} else {
-			for _, r := range reasons {
-				names := byReason[r]
-				cols = append(cols, p.dim(fmt.Sprintf("%s %s (%s)", strings.Join(names, ", "), plural(len(names), "écarté", "écartés"), r)))
-			}
+			note = "   " + p.dim("non suivie : ") + strings.TrimSpace(note)
 		}
-		var pbs []string
-		byPb := map[string][]string{}
-		for _, pb := range c.problemsRaw {
-			s := shortProblem(pb.reason)
-			if byPb[s] == nil {
-				pbs = append(pbs, s)
-			}
-			byPb[s] = append(byPb[s], pb.name)
-		}
-		for _, s := range pbs {
-			cols = append(cols, p.bad("✗ "+strings.Join(byPb[s], ", ")+" : "+s))
-		}
-		log(p.bar(strings.TrimRight(fmt.Sprintf("%*d  %s   %s", numW, i+1, p.cyan(name), strings.Join(cols, "   ")), " ")))
+		log(p.bar(strings.TrimRight(fmt.Sprintf("%*d. %s", numW, i+1, padRight(c.st.Name, width))+note, " ")))
 	}
-	log(p.end(""))
 }
 
 // parseModes : « » (tout en notify), « auto » (toutes), « 2=auto, 5=manual » (numéros de la liste, parmi les piles
@@ -366,224 +362,6 @@ func parseModes(a string, chosen []int) (map[int]string, string, bool) {
 		out[i-1] = mode
 	}
 	return out, "", true
-}
-
-// todoSection : ce qui reste à faire après l'écriture, dans l'ordre où le faire : une phrase simple par étape, puis la
-// commande seule sur sa ligne. Le jeton de registre vient après le premier check, qui est ce qui signale une image privée.
-func todoSection(p palette, checks []check, pass string, watchtowers []string, log func(string)) {
-	type step struct {
-		text []string // ce que fait l'étape et pourquoi, en phrases simples
-		cmd  string   // la commande, seule sur sa ligne
-	}
-	var steps []step
-	if len(watchtowers) > 0 {
-		steps = append(steps, step{[]string{
-			"Choisir entre Watchtower et dockbump : Watchtower est en marche sur ce serveur.",
-			"Deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour arrêter Watchtower :",
-		}, "sudo docker stop " + strings.Join(watchtowers, " ")})
-	}
-	var creds *step
-	timerOff := false
-	byID := map[string]check{}
-	for _, k := range checks {
-		byID[k.id()] = k
-	}
-	for _, id := range []string{"webhook", "creds", "timer"} {
-		k, there := byID[id]
-		if !there || k.ok {
-			continue
-		}
-		switch id {
-		case "webhook":
-			if strings.HasSuffix(k.detail, " absent") {
-				steps = append(steps, step{[]string{
-					"Brancher les notifications : sans elles, aucune alerte n'arrive.",
-					"Collez l'URL du webhook (Discord, ntfy…) quand elle est demandée ; un message de test part aussitôt.",
-				}, "sudo dockbump set-webhook"})
-			} else {
-				steps = append(steps, step{[]string{"Protéger le webhook : d'autres comptes du serveur peuvent le lire."}, k.fix})
-			}
-		case "creds":
-			if strings.HasSuffix(k.detail, "absent (utile seulement pour un registre privé)") {
-				creds = &step{[]string{
-					"Seulement si ce passage dit « privée sans identifiants lisibles » :",
-					"donnez un jeton en lecture seule pour son registre (ex. ghcr.io), puis refaites l'étape précédente.",
-				}, "sudo env " + strings.Replace(k.fix, "<registre>", "<registre> -u <compte>", 1)}
-			} else {
-				steps = append(steps, step{[]string{"Protéger les identifiants du registre : d'autres comptes du serveur peuvent les lire."}, k.fix})
-			}
-		case "timer":
-			timerOff = true
-		}
-	}
-	if len(steps) == 0 && !timerOff { // plus rien d'obligatoire : les alertes arrivent, le passage automatique tourne
-		log("")
-		log(p.title("C'est prêt", "plus rien à faire"))
-		log(p.bar(""))
-		p.para("", "Dans quelques minutes, pour voir ce qui a une mise à jour, sans rien installer :", nil, log)
-		log(p.bar("     " + p.cyan("sudo dockbump check")))
-		log(p.end(""))
-		return
-	}
-	look := "Faire un premier passage : il dit ce qui a une mise à jour, sans rien installer."
-	if !timerOff { // le passage automatique s'en charge
-		look = "Dans quelques minutes, voir ce qui a une mise à jour, sans rien installer."
-	}
-	steps = append(steps, step{[]string{look}, "sudo dockbump check"})
-	if creds != nil {
-		steps = append(steps, *creds)
-	}
-	log("")
-	log(p.title("Reste à faire", "dans l'ordre"))
-	for i, st := range steps {
-		log(p.bar(""))
-		for j, t := range st.text {
-			if j == 0 {
-				p.para(p.wrap("1", fmt.Sprintf("%d.", i+1))+" ", t, nil, log)
-			} else {
-				p.para("   ", t, p.dim, log)
-			}
-		}
-		log(p.bar("     " + p.cyan(st.cmd)))
-	}
-	log(p.bar(""))
-	if timerOff {
-		for i, l := range p.wrapped("Ensuite, pour un passage automatique toutes les heures ("+pass+") :", 0) {
-			if i == 0 {
-				log(p.end(l))
-			} else {
-				log("    " + l)
-			}
-		}
-		log("        " + p.cyan(timerOnCmd))
-	} else {
-		log(p.end(""))
-	}
-}
-
-// previewSection : ce que le fichier va dire, en clair (piles suivies, modes, délais, services laissés de côté), avant
-// la question qui l'écrit. window : fenêtre commune ("" : aucune). replacing : il remplace un fichier existant (init --force), gardé en copie.
-func previewSection(p palette, path string, chosen []*candidate, def, window string, replacing bool, log func(string)) {
-	byMode := map[string][]string{}
-	byDelay := map[string][]string{} // délais à part : pile, ou pile/service
-	var skipped []string
-	anyAuto := false
-	for _, c := range chosen {
-		m := cmp.Or(c.mode, "notify")
-		byMode[m] = append(byMode[m], c.st.Name)
-		anyAuto = anyAuto || c.hasAuto()
-		if d := stackDelay(c, def); d != def {
-			byDelay[d] = append(byDelay[d], c.st.Name)
-		}
-		var off []string
-		for _, sr := range c.subs {
-			if !sr.follow {
-				off = append(off, sr.names...)
-				continue
-			}
-			for _, n := range sr.names {
-				if sr.mode != "" && sr.mode != m {
-					byMode[sr.mode] = append(byMode[sr.mode], c.st.Name+"/"+n)
-				}
-				if sr.delay != "" && sr.delay != stackDelay(c, def) {
-					byDelay[sr.delay] = append(byDelay[sr.delay], c.st.Name+"/"+n)
-				}
-			}
-		}
-		if len(off) > 0 {
-			skipped = append(skipped, c.st.Name+" : "+strings.Join(off, ", "))
-		}
-	}
-	const label = 12
-	pad := func(name string) string { return name + strings.Repeat(" ", max(1, label-visible(name))) }
-	// row : icône (2 colonnes), nom de la ligne, puis le texte ; items : noms séparés par « · », repliés vers 100 colonnes
-	// et alignés sous le texte.
-	limit := 100
-	if p.width > 0 {
-		limit = min(limit, p.width-1)
-	}
-	row := func(icon, name, text string, items []string) {
-		first := p.bar(icon + " " + pad(name))
-		indent := p.bar(strings.Repeat(" ", 3+label))
-		parts := p.wrapped(text, 3+label)
-		for _, l := range parts[:len(parts)-1] {
-			log(first + l)
-			first = indent
-		}
-		text = parts[len(parts)-1]
-		line, prefix := text, first
-		for _, it := range items {
-			sep := p.dim(" · ")
-			if line == text {
-				sep = map[bool]string{true: "", false: " "}[text == ""]
-			}
-			if line != "" && visible(prefix+line+sep+it) > limit {
-				log(prefix + line)
-				line, prefix, sep = "", indent, ""
-			}
-			line += sep + p.cyan(it)
-		}
-		log(prefix + line)
-	}
-	means := map[string]string{
-		"notify": "dès qu'une version sort ; c'est vous qui l'installez",
-		"auto":   "installe seul les nouvelles versions, et vous le dit",
-		"manual": "ni message ni installation",
-	}
-	icons := map[string]string{"notify": "🔔", "auto": "⚡", "manual": "🔕"}
-	log(p.title("Ce qui sera écrit", path))
-	log(p.bar(""))
-	var all []string
-	for _, c := range chosen {
-		all = append(all, c.st.Name)
-	}
-	row("📦", strconv.Itoa(len(chosen))+" "+plural(len(chosen), "pile", "piles"), "", all)
-	log(p.bar(""))
-	if len(byMode) == 1 {
-		for m := range byMode {
-			row(icons[m], p.modeName(m), "partout : "+means[m], nil)
-		}
-	} else {
-		most := "notify" // le mode le plus courant : « toutes les autres », sans répéter la liste
-		for m, l := range byMode {
-			if len(l) > len(byMode[most]) {
-				most = m
-			}
-		}
-		for _, m := range []string{"notify", "auto", "manual"} {
-			switch {
-			case m == most && len(byMode[m]) > 3:
-				row(icons[m], p.modeName(m), means[m]+" : toutes les autres", nil)
-			case len(byMode[m]) > 0:
-				row(icons[m], p.modeName(m), means[m]+" :", byMode[m])
-			}
-		}
-	}
-	what := "avant d'installer une nouvelle version, en auto"
-	if !anyAuto { // sans auto, le délai ne joue pas : une version est annoncée dès qu'elle sort
-		what += " (aucune pile n'y est)"
-	}
-	if len(byDelay) == 0 {
-		row("⏳", p.delay(humanDelay(def)), what, nil)
-	} else {
-		row("⏳", p.delay(humanDelay(def)), what+", sauf :", nil)
-		for _, d := range delayChoicesAnd(byDelay) {
-			row("  ", p.delay(humanDelay(d)), "", byDelay[d])
-		}
-	}
-	if window != "" {
-		row("🕑", window, "heures d'installation, en auto", nil)
-	}
-	if len(skipped) > 0 {
-		row("➖", "de côté", strings.Join(skipped, p.dim(" · ")), nil)
-	}
-	log(p.bar(""))
-	if replacing {
-		log(p.end("l'ancien fichier est gardé en copie (" + filepath.Base(path) + ".bak-<date>)"))
-	} else {
-		log(p.end(""))
-	}
-	log("   " + p.dim("✎ plus tard : sudo dockbump edit (le fichier est commenté)"))
 }
 
 // delayChoicesAnd : les délais de byDelay, du plus court au plus long (ceux de delayChoices d'abord).

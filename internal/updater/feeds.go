@@ -54,7 +54,7 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 		if rec.Err == 0 {
 			u.log(fmt.Sprintf("  %s : %s injoignable (HTTP %d) ; réessai plus tard", label, repo, code))
 		}
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: repo, Text: fmt.Sprintf("GitHub injoignable (%s, HTTP %d) : réessai au prochain passage", label, code)})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: repo, Text: githubDown(code) + " (" + label + "). Nouvel essai à la prochaine vérification"})
 		cp := *rec
 		cp.Fetched, cp.Err = now, code
 		if !cp.Ok || cp.Items == nil {
@@ -70,7 +70,7 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 // (TrimContradictions), d'après la dernière release déjà en cache : aucune requête de plus.
 func (u *Updater) advisories(repo string) []textutil.Advisory {
 	list := pollFeed(u, u.state.Advisories, repo, "security-advisories?per_page=50", textutil.CompactAdvisory,
-		"veille de sécurité", nil, nil, nil)
+		"failles de sécurité", nil, nil, nil)
 	latest := u.latestCachedRelease(repo)
 	if latest == "" {
 		return list
@@ -118,7 +118,7 @@ func (u *Updater) releases(repo string) []textutil.Release {
 	}
 	lastFull := rec.Full
 	return pollFeed(u, u.state.Releases, repo, fmt.Sprintf("releases?per_page=%d", n), textutil.CompactRelease,
-		"notes de release", []int{404}, []int{403, 429}, func(f *state.Feed[textutil.Release]) {
+		"notes de version", []int{404}, []int{403, 429}, func(f *state.Feed[textutil.Release]) {
 			if full {
 				f.Full = now
 			} else {
@@ -164,4 +164,15 @@ func (u *Updater) labelReleaseVersions(target string) (full, partial string) {
 		}
 	}
 	return full, partial
+}
+
+// githubDown : ce qui empêche de lire GitHub.
+func githubDown(code int) string {
+	switch code {
+	case 0:
+		return "GitHub ne répond pas"
+	case 403, 429:
+		return "limite de requêtes de GitHub atteinte"
+	}
+	return fmt.Sprintf("GitHub a répondu HTTP %d", code)
 }

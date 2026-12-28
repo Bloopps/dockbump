@@ -22,7 +22,7 @@ commande, ou vous le laissez faire après quelques jours, le temps que les premi
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-sombre.png">
-    <img src="docs/images/page-claire.png" alt="La page de suivi : deux applications à mettre à jour, dont une pour la sécurité, et quatre à jour" width="640">
+    <img src="docs/images/page-claire.png" alt="La page web : deux applications à mettre à jour, dont une pour la sécurité, et quatre à jour" width="640">
   </picture>
 </p>
 
@@ -30,7 +30,7 @@ commande, ou vous le laissez faire après quelques jours, le temps que les premi
 
 - **Il prévient** sur Discord, ntfy ou un autre webhook. Rien ne s'installe sans votre accord.
 - **Il repère les failles** publiées sur GitHub : si votre version en a une, il le dit, avec la version qui la corrige.
-- **Il vérifie après chaque mise à jour** que l'application marche toujours. Sinon, il vous alerte.
+- **Il vérifie après chaque mise à jour** que l'application marche toujours. Sinon, il vous prévient.
 - **Il revient en arrière** en une commande, si la nouvelle version ne vous convient pas.
 - **Il trouve tout seul** vos applications et leurs réglages : pas d'étiquette à ajouter dans vos fichiers compose.
 
@@ -46,8 +46,9 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` vous pose quelques questions : les applications à suivre, où envoyer les alertes, et si vous voulez la page de suivi. Il ne met
-rien à jour. Une question peut attendre : relancez `sudo dockbump init` plus tard.
+`init` vous pose quatre questions : les applications à suivre, le traitement des nouvelles versions, l'adresse de notification, et l'activation
+de la page web. Il affiche un récapitulatif avant d'installer, et ne met rien à jour. Les notifications et la page peuvent être
+configurées plus tard : relancez `sudo dockbump init`.
 
 > [!IMPORTANT]
 > Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes applications.
@@ -64,15 +65,15 @@ Chaque question est expliquée dans le [guide d'installation](docs/DEPLOIEMENT.m
 | mettre en pause, puis reprendre | `sudo dockbump hold blog`, `sudo dockbump unhold blog` |
 | changer les réglages, dans un menu | `sudo dockbump edit` |
 
-## Prévenir, ou installer seul
+## Prévenir ou installer automatiquement
 
-Au départ, toutes les applications sont en « prévenir ». Avec `sudo dockbump edit`, vous choisissez pour chacune :
+Au départ, toutes les applications sont en mode « Prévenir ». Avec `sudo dockbump edit`, vous choisissez pour chacune :
 
 | Mode | Nouvelle version | Correctif d'une faille grave |
 | --- | --- | --- |
-| **prévenir** | un message, vous installez | un message, vous installez |
-| **auto** | installée après 3 jours | installée après 6 heures |
-| **ne rien faire** | rien | rien |
+| **Prévenir** | un message, vous installez | un message, vous installez |
+| **Installer automatiquement** | installée après 3 jours | installée après 6 heures |
+| **Ignorer** | rien | rien |
 
 Les 3 jours se changent, et vous pouvez limiter les installations à certaines heures, la nuit par exemple.
 
@@ -80,10 +81,11 @@ Les 3 jours se changent, et vous pouvez limiter les installations à certaines h
 
 - **Sauvegardez vos données.** dockbump met à jour des applications, il ne sauvegarde rien. Si la nouvelle version a transformé sa base de
   données, l'ancienne peut refuser de démarrer.
-- **Une mise à jour qui échoue n'est pas annulée toute seule.** Vous recevez une alerte, et `revert` remet l'ancienne version.
-- **Les bases de données ne sont jamais mises à jour**, ni les images construites sur votre serveur, ni celles figées par une empreinte
-  (`@sha256:…`).
-- **La page de suivi n'a pas de mot de passe.** Elle est facultative et ne permet pas d'agir, mais tout votre réseau local peut la voir.
+- **Une mise à jour qui échoue n'est pas annulée toute seule.** Vous recevez une notification, et `revert` rétablit l'ancienne version.
+- **Une base de données ne change jamais de version majeure** : dockbump ne la suit que si sa version est écrite dans le compose
+  (`postgres:17`, pas `postgres:latest`). Il vous prévient ; il ne l'installe seul que si vous le choisissez pour elle.
+- **Ne sont pas suivies** : les images construites sur votre serveur et celles figées par une empreinte (`@sha256:…`).
+- **La page web n'a pas de mot de passe.** Elle est facultative et ne permet pas d'agir, mais tout votre réseau local peut la voir.
 - Podman et l'ancienne commande `docker-compose` ne sont pas gérés.
 
 ## Mettre à jour ou retirer dockbump
@@ -98,7 +100,7 @@ dockbump vous prévient de ses propres nouvelles versions. `uninstall` supprime 
 
 ## En savoir plus
 
-- [Guide d'installation](docs/DEPLOIEMENT.md) : images privées, installation automatique, page de suivi, dépannage.
+- [Guide d'installation](docs/DEPLOIEMENT.md) : images privées, installation automatique, page web, dépannage.
 - [Référence](docs/REFERENCE.md) : tous les réglages et commandes, plugins Traefik, sécurité, limites connues.
 - [Journal des versions](CHANGELOG.md).
 

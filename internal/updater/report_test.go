@@ -64,8 +64,8 @@ func TestReportDelivery_SecurityAlertsAndUpdatesShareTheSameMessage(t *testing.T
 	b.cycle(b.make(svcs), true)
 	b.eq(len(b.posts), 1, b.logtext())
 	c := b.posts[0].content()
-	b.eq(strings.Count(c, "VULNÉRABLE"), 2)
-	for _, section := range []string{"Sécurité (avis)", "Mises à jour réussies", "Nouvelles versions disponibles"} {
+	b.eq(strings.Count(c, "Faille de sécurité sans correctif"), 2)
+	for _, section := range []string{"Failles de sécurité", "Mises à jour réussies", "Nouvelles versions disponibles"} {
 		b.in(section, c)
 	}
 }
@@ -145,7 +145,7 @@ func TestReportDelivery_NotificationFailureDoesNotBreakThePass(t *testing.T) {
 		return errors.New("réseau coupé")
 	}
 	b.eq(b.cycle(u, true), 0)
-	b.in("notification non envoyée", b.logtext())
+	b.in("n'a pas pu être envoyé", b.logtext())
 }
 
 // ── TestManualScan ──────────────────────────────────────────────────────────
@@ -285,7 +285,7 @@ func TestManualScan_CheckNotifySendsTheStateTableOfTheSelection(t *testing.T) {
 	b.regex(`b\s+différée\s+image `, c)
 	b.regex(`c\s+à jour`, c)
 	b.ok(!regexpMatch(`\ba\s+(différée|à jour)`, c))
-	b.in("2 services scannés", c)
+	b.in("2 services vérifiés", c)
 	b.eq(len(b.world.Ups), 0)
 }
 
@@ -331,7 +331,7 @@ func TestManualScan_StatusRows(t *testing.T) {
 	b.world.FailRegistry["img/q:1"] = true
 	b.eq(row(u.evaluate(u.cfg.Services[1]))[1], "ERREUR")
 	u.state.Holds = append(u.state.Holds, "p")
-	b.eq(row(u.evaluate(u.cfg.Services[0]))[1:], []string{"ignoré", "en pause (hold)"})
+	b.eq(row(u.evaluate(u.cfg.Services[0]))[1:], []string{"ignoré", "en pause"})
 	b.world.Images["id-r-old"] = []string{"img/r@" + dg(2)}
 	b.eq(row(u.evaluate(u.cfg.Services[2])), []string{"r", "à jour", ""})
 }

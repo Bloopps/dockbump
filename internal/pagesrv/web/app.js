@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 2, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 3, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -16,7 +16,7 @@ if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"
 const SVG = "http://www.w3.org/2000/svg";
 const ICONS = {
   shield: ["M12 3l7.500 2.800v5.400c0 4.800-3.200 8-7.500 9.800-4.300-1.800-7.500-5-7.500-9.800V5.800z", "M12 8.500v4", "M12 15.800v.01"],
-  up: ["M12 19V5", "M6 11l6-6 6 6"], check: ["M5 12.500l4.500 4.500L19 7.500"], x: ["M6.500 6.500l11 11", "M17.500 6.500l-11 11"], pause: ["M9 6.500v11", "M15 6.500v11"],
+  up: ["M12 19V5", "M6 11l6-6 6 6"], check: ["M5 12.500l4.500 4.500L19 7.500"], x: ["M6.500 6.500l11 11", "M17.500 6.500l-11 11"], pause: ["M9 6.500v11", "M15 6.500v11"], minus: ["M6.500 12h11"],
   warn: ["M12 4.500l8.500 14.500H3.500z", "M12 10.500v3.500", "M12 16.500v.01"], clock: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 8v4.300l2.800 1.700"],
   eye: ["M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6z", "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z", "M4.500 4.500l15 15"],
   power: ["M12 4v8", "M7.200 7.200a6.800 6.800 0 1 0 9.600 0"], copy: ["M9 9h11v11H9z", "M5 15V5h10"], out: ["M9 6h9v9", "M18 6L6.500 17.500"], chev: ["M6 9.500l6 6 6-6"],
@@ -61,7 +61,7 @@ function dur(ms) {                                    // « 12 min », « 4 h 10
 }
 function age(ms) { const m = Math.max(1, Math.floor(ms / MIN)); return m < 60 ? m + NB + "min" : m < 1440 ? Math.floor(m / 60) + NB + "h" : Math.floor(m / 1440) + NB + "j"; }
 const fresh = (ms, t, n) => ms < MIN ? "Vérifié à l'instant" : ms < H ? "Vérifié il y a " + age(ms) : "Vérifié " + clock(t, n);
-const LIVE = { in: (t, n) => t > n ? "dans " + dur(t - n) : "au prochain passage", since: (t, n) => age(n - t), clock, fresh: (t, n) => fresh(n - t, t, n), stale: (t, n) => dur(n - t) };
+const LIVE = { in: (t, n) => t > n ? "dans " + dur(t - n) : "à la prochaine vérification", since: (t, n) => age(n - t), clock, fresh: (t, n) => fresh(n - t, t, n), stale: (t, n) => dur(n - t) };
 function live(kind, sec) {
   const t = sec * 1000, s = el("span", kind === "fresh" ? "" : "nw", LIVE[kind](t, now()));
   s.dataset.live = kind; s.dataset.t = t; return s;
@@ -143,7 +143,7 @@ function vulnPanel(v) {
         el("div", "ids", i.cve ? anchor(i.cve, i.cve_url) : null, i.ghsa ? anchor(i.ghsa, i.url) : null))));
     }
     if (cited.length) box.append(el("div", "vr", el("span", "sev s-unknown", SEV.unknown[cited.length > 1 ? 1 : 0]),
-      el("div", "", cited.length > 1 ? "Citées dans les notes, avis pas encore publiés" : "Citée dans les notes, avis pas encore publié", el("div", "ids", cited.map(i => el("span", "", i))))));
+      el("div", "", cited.length > 1 ? "Citées dans les notes, détail pas encore publié" : "Citée dans les notes, détail pas encore publié", el("div", "ids", cited.map(i => el("span", "", i))))));
   }
   return box;
 }
@@ -199,14 +199,20 @@ function fold(list, alone, down) {
 function header(v, sub) {
   return el("header", "verdict t-" + v.tone, el("span", "v-ic", icon(v.icon)), el("div", "", el("h1", "", tidy(v.title)), v.parts ? el("p", "v-p", parts(v.parts)) : null, sub ? el("p", "v-t", sub) : null));
 }
-function foot(s) {
-  let off = null;
-  if (s.off) {
-    const sum = el("summary", "", el("span", "", tidy("Non suivis : " + s.off.sum)), icon("chev", "chev")); sum.id = "off-s";
-    off = el("details", "", sum, el("dl", "", s.off.rows.flatMap(r => [el("dt", "", tidy(r.label)), el("dd", "", r.text)]))); off.id = "off";
+// ce que l'outil ne suit pas : une section comme les autres, sans rien à faire.
+function unwatched(off) {
+  if (!off) return null;
+  const badge = () => el("span", "badge", icon("minus")), n = off.items.length;
+  const list = off.items.map(i => el("div", "app row k-off", badge(), el("span", "head", el("span", "name", i.name)), el("span", "say", i.why)));
+  let body = list;
+  if (n > 1) {
+    const sum = el("summary", "row", badge(), el("span", "head", el("span", "name", tidy(off.sum))),
+      el("span", "say names", off.items.flatMap((i, k) => [el("span", "nw", i.name + (k < n - 1 ? "," : "")), " "])), icon("chev", "chev"));
+    body = el("details", "fold k-off", sum, list); body.id = "off"; sum.id = "off-s";
   }
-  return el("footer", "foot", off, el("p", "", (s.settings || []).map(x => el("span", "", tidy(x)))));
+  return el("section", "", el("h2", "", "Non suivis", el("span", "n", String(n))), el("div", "card", body));
 }
+function foot(s) { return el("footer", "foot", el("p", "", (s.settings || []).map(x => el("span", "", tidy(x))))); }
 
 // ── frise : les noms tant qu'ils tiennent, sinon des points empilés à toucher ──
 let meter;
@@ -291,7 +297,7 @@ function draw() {
   const v = down ? { count: 1, tone: "red", icon: "power", title: "dockbump ne tourne plus" } : s.verdict;
   tab((v.count ? `(${v.count}) ` : "") + "Mises à jour", v.tone, v.icon);
   const h = header(v, down ? null : live("fresh", s.end));
-  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucun passage depuis ", live("stale", s.end))); out.push(h, el("div", "urgent", actions([down])), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
+  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucune vérification depuis ", live("stale", s.end))); out.push(h, el("div", "urgent", actions([down])), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
   for (const g of GROUPS) {
     if (g === "Sécurité" && s.plan && !down) {
       const n = el("span", "n"), sec = el("section", "", el("h2", "", "Installations prévues", n));
@@ -301,6 +307,7 @@ function draw() {
     const quiet = l.filter(a => a.kind === "ok" && !a.say), loud = l.filter(a => !quiet.includes(a)), alone = l.length === s.apps.length;
     main.append(el("section", "", alone ? null : el("h2", "", g, el("span", "n", String(l.length))), el("div", "card", loud.map(a => row(a, down)), quiet.length ? fold(quiet, !loud.length, down) : null)));
   }
+  const off = unwatched(s.off); if (off) main.append(off);
   out.push(main, foot(s));
   return out;
 }
@@ -351,6 +358,7 @@ async function load() {
     // l'heure du serveur change à chaque réponse : seul le reste décide d'un nouveau dessin
     const text = JSON.stringify([d.snapshot, d.screen, d.down]), back = offline > 1;
     offline = 0;
+    if (d.screen) wait = RETRY;                              // rien à montrer encore : l'instantané peut arriver d'un instant à l'autre
     if (data) data.now = d.now;
     if (text !== raw) { raw = text; data = d; markNew(); render(); } else if (back) render(); else tick();
   } catch (e) {                                              // un essai manqué n'est rien ; deux de suite, la page le dit

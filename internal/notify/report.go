@@ -20,16 +20,16 @@ type Section struct {
 // Sections du rapport, dans l'ordre d'affichage.
 var Sections = []Section{
 	{"echec", "🚨", "Échecs de mise à jour", "échec", "échecs"},
-	{"secu", "⚠️", "Sécurité (avis)", "alerte de sécurité", "alertes de sécurité"},
-	{"pret", "📦", "Nouvelles versions disponibles (pour installer : `sudo dockbump now <service> --yes`)", "version disponible", "versions disponibles"},
+	{"secu", "⚠️", "Failles de sécurité", "faille de sécurité", "failles de sécurité"},
+	{"pret", "📦", "Nouvelles versions disponibles (pour installer : `sudo dockbump now SERVICE --yes`)", "version disponible", "versions disponibles"},
 	{"outil", "⬆️", "Nouvelle version de dockbump", "nouvelle version de dockbump", "nouvelles versions de dockbump"},
-	{"notes", "📝", "Notes de release (alertes seulement, délai inchangé)", "note de release", "notes de release"},
-	{"plugins", "🔌", "Plugins Traefik", "alerte de plugin Traefik", "alertes de plugins Traefik"},
+	{"notes", "📝", "Notes de version", "note de version à lire", "notes de version à lire"},
+	{"plugins", "🔌", "Plugins Traefik", "information sur les plugins Traefik", "informations sur les plugins Traefik"},
 	{"erreur", "⚠️", "Erreurs de vérification", "erreur", "erreurs"},
 	{"maj", "✅", "Mises à jour réussies", "mise à jour", "mises à jour"},
 	{"retour", "↩️", "Retours à la version précédente", "retour", "retours"},
-	{"info", "ℹ️", "Infos", "info", "infos"},
-	{"etat", "📋", "État des services (scan manuel)", "service scanné", "services scannés"},
+	{"info", "ℹ️", "Informations", "information", "informations"},
+	{"etat", "📋", "État des services", "service vérifié", "services vérifiés"},
 }
 
 // tableSpec : en-tête et largeur maximale de chaque colonne d'un tableau.
@@ -135,6 +135,15 @@ func (r *Report) Title() string {
 		}
 	}
 	return "dockbump : " + strings.Join(parts, " · ")
+}
+
+// hiddenLine : ce que le message ne montre pas, faute de place.
+func hiddenLine(n int) string {
+	what := "éléments ne sont pas affichés"
+	if n == 1 {
+		what = "élément n'est pas affiché"
+	}
+	return fmt.Sprintf("… %d %s. Liste complète : `journalctl -u dockbump`", n, what)
 }
 
 // esc nettoie un texte et neutralise les mentions, quel que soit le format.
@@ -247,7 +256,7 @@ func (r *Report) Render(fence bool, budget int) string {
 		}
 	}
 	if hidden > 0 {
-		out = append(out, fmt.Sprintf("… %d élément(s) non affiché(s) : voir le journal (`journalctl -u dockbump`).", hidden))
+		out = append(out, hiddenLine(hidden))
 	}
 	return strings.Join(out, "\n")
 }

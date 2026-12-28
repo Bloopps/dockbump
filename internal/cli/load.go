@@ -112,7 +112,7 @@ func load(env *Env, g globals, run dockerx.Runner, all bool) (*loaded, error) {
 		if st != nil && !strings.Contains(pr.Name, "/") {
 			if rec := st.Stacks[stack]; rec != nil && rec.WorkDir != "" {
 				hint := stacks.Location{WorkDir: rec.WorkDir, Files: rec.Files, EnvFiles: rec.EnvFiles}
-				reason += fmt.Sprintf(" ; dernier emplacement connu : %s (« %s up -d » la relance)", rec.WorkDir,
+				reason += fmt.Sprintf(". Son dernier dossier connu : %s. Pour la relancer : %s up -d", rec.WorkDir,
 					strings.Join(hint.ComposeArgs(stack), " "))
 			}
 		}

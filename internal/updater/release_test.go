@@ -102,15 +102,15 @@ func TestReleaseNotes_RealWorldCases(t *testing.T) {
 			content := b.posts[0].content()
 			if c.strong {
 				b.in(strings.TrimLeft(c.current, "v")+" → "+c.tag, content)
-				b.in("Notes de release à lire", content)
+				b.in("À lire : ", content)
 				b.in("https://github.com/traefik/traefik/releases/tag/"+c.tag, content)
-				b.in("Motifs :", content)
+				b.in("Points relevés :", content)
 				b.in("⚠️", content)
 			} else {
 				b.in(c.tag, content)
-				b.in("Signal faible", content)
+				b.in("La sécurité est mentionnée", content)
 				b.in("ℹ️", content)
-				b.notIn("Motifs :", content)
+				b.notIn("Points relevés :", content)
 			}
 		})
 	}
@@ -154,8 +154,8 @@ func TestReleaseNotes_OneAlertPerServiceAndPersisted(t *testing.T) {
 	u := b.mkRel(rel{})
 	b.cycle(u, true)
 	b.eq(len(b.posts), 1, "un seul rapport")
-	b.eq(strings.Count(b.posted(), "Notes de release à lire"), 1, "une entrée pour toutes les releases du service")
-	b.in("(2 releases)", b.posted())
+	b.eq(strings.Count(b.posted(), "À lire : "), 1, "une entrée pour toutes les releases du service")
+	b.in("(2 versions)", b.posted())
 	b.in("CVE-2026-1111", b.posted())
 	b.in("CVE-2026-2222", b.posted())
 	b.cycle(u, true)
@@ -180,7 +180,7 @@ func TestReleaseNotes_DedupKeyIsPerService(t *testing.T) {
 		svcN("traefik2", "/stack/t2", "", M{"release_notes": true, "release_notes_repos": []string{"traefik/traefik"}})}
 	b.cycle(b.make(svcs), true)
 	b.eq(len(b.posts), 1)
-	b.eq(strings.Count(b.posts[0].content(), "Notes de release à lire"), 2, "une entrée par service")
+	b.eq(strings.Count(b.posts[0].content(), "À lire : "), 2, "une entrée par service")
 	b.eq(len(b.ghCalls), 1, "un seul appel pour un dépôt partagé")
 }
 
@@ -213,7 +213,7 @@ func TestReleaseNotes_UnreadableCurrentVersionAlertsOnceAndScansNothing(t *testi
 			b.cycle(u, true)
 			b.cycle(u, true)
 			b.eq(len(b.posts), 1)
-			b.in("Impossible de comparer", b.posts[0].content())
+			b.in("La version installée est inconnue", b.posts[0].content())
 			b.notIn("CVE-2026-1111", b.posted())
 			b.eq(len(b.ghCalls), 0, "aucune requête quand la version ne peut pas être comparée")
 		})
@@ -261,7 +261,7 @@ func TestReleaseNotes_IgnoreIsCaseInsensitiveAndHidesOnlyMatchingHits(t *testing
 	b.eq(len(b.posts), 1)
 	b.in("CVE-2026-7777", b.posted())
 	head := strings.SplitN(strings.ToLower(b.posted()), "lien", 2)[0]
-	b.notIn("vulnerabilit", strings.SplitN(head, "motifs", 2)[1])
+	b.notIn("vulnerabilit", strings.SplitN(head, "points relevés", 2)[1])
 }
 
 func TestReleaseNotes_IgnoreCanSilenceTheWeakSignalToo(t *testing.T) {
@@ -276,7 +276,7 @@ func TestReleaseNotes_StrongReleaseHasNoExtraInfoAlert(t *testing.T) {
 	b.releases("e1", release(b.clock, "v3.7.14", "This security fix improves security."))
 	b.cycle(b.mkRel(rel{}), true)
 	b.eq(len(b.posts), 1)
-	b.in("Notes de release à lire", b.posted())
+	b.in("À lire : ", b.posted())
 }
 
 func TestReleaseNotes_WeakSignalsAreGroupedAndDeduplicated(t *testing.T) {
@@ -345,7 +345,7 @@ func TestReleaseNotes_CheckLogsButSendsNothing(t *testing.T) {
 	b.eq(b.cycle(u, false), 0)
 	b.eq(len(b.posts), 0)
 	b.in("notes de release traefik: version détectée v3.7.13", b.logtext())
-	b.in("ALERTE notes de release", b.logtext())
+	b.in("Notes de version : ", b.logtext())
 	b.eq(len(u.state.Alerts), 0, "check n'engage aucune alerte")
 	b.cycle(b.mkRel(rel{none: true}), false)
 	b.in("version NON détectée", b.logtext())
@@ -361,7 +361,7 @@ func TestReleaseNotes_APIFailureNeverBlocksNormalUpdates(t *testing.T) {
 			b.eq(b.cycle(u, true), 0)
 			b.eq(len(b.world.Ups), 1, "la mise à jour normale a eu lieu")
 			b.in("injoignable", b.logtext())
-			b.ok(!(len(b.posts) > 0 && strings.Contains(b.posted(), "Notes de release")))
+			b.ok(!(len(b.posts) > 0 && strings.Contains(b.posted(), "Notes de version")))
 		})
 	}
 }
@@ -488,7 +488,7 @@ func TestReleaseNotes_AreOffByDefault(t *testing.T) {
 		b.notIn("/releases", c.url)
 	}
 	for _, p := range b.posts {
-		b.notIn("Notes de release", p.content())
+		b.notIn("Notes de version", p.content())
 	}
 }
 

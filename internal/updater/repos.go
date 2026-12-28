@@ -46,16 +46,16 @@ func (u *Updater) detectRepos(evals []*Eval) {
 		}
 		res, err := u.resolveRepo(e)
 		if err != nil {
-			u.log(fmt.Sprintf("  %s : dépôt GitHub non vérifié (%s), nouvel essai au prochain passage", svc.Name, textutil.CleanText(err.Error(), 150)))
-			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "dépôt GitHub non vérifié (" + textutil.CleanText(err.Error(), 150) + ") : nouvel essai au prochain passage"})
+			u.log(fmt.Sprintf("  %s : dépôt GitHub non vérifié (%s), nouvel essai à la prochaine vérification", svc.Name, textutil.CleanText(err.Error(), 150)))
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "dépôt GitHub non vérifié (" + textutil.CleanText(err.Error(), 150) + "). Nouvel essai à la prochaine vérification"})
 			if prev != nil {
 				e.useRepo(prev)
 			}
 			var ge *sources.GitHubError
 			if errors.As(err, &ge) && ge.Throttled() {
 				halted = true
-				u.log("  détection des dépôts GitHub suspendue jusqu'au prochain passage (un jeton GitHub relève la limite de débit)")
-				u.add(secCheck, Fact{Mark: MarkWarn, Who: "GitHub", Text: "limite de débit atteinte : détection des dépôts reprise au prochain passage (un jeton GitHub relève la limite)"})
+				u.log("  détection des dépôts GitHub suspendue jusqu'à la prochaine vérification (un jeton GitHub relève la limite de débit)")
+				u.add(secCheck, Fact{Mark: MarkWarn, Who: "GitHub", Text: "limite de requêtes atteinte. La recherche des dépôts reprendra à la prochaine vérification"})
 			}
 			continue
 		}
@@ -66,8 +66,8 @@ func (u *Updater) detectRepos(evals []*Eval) {
 		if prev != nil && prev.Repo != "" && !strings.EqualFold(prev.Repo, rec.Repo) {
 			now := orDefault(rec.Repo, "aucun")
 			u.alert(quiet(svc), []string{"repo-change:" + svc.Name + ":" + prev.Repo + ":" + now}, "Dépôt GitHub changé : "+svc.Name,
-				fmt.Sprintf("Le dépôt détecté pour %s passe de %s à %s. Avis de sécurité et notes de release suivent ce changement.",
-					svc.Name, prev.Repo, now), "info", "INFO dépôt GitHub", "info")
+				fmt.Sprintf("Ancien dépôt : %s\nNouveau dépôt : %s\nLes failles et les notes de version seront lues dans le nouveau.",
+					prev.Repo, now), "info", "Information", "info")
 			u.add(secCheck, Fact{Mark: MarkGuess, Who: svc.Name, Text: "dépôt GitHub changé : " + prev.Repo + " → " + now})
 		}
 		u.state.Repos[svc.Name] = rec

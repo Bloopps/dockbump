@@ -28,7 +28,7 @@ func TestCleanup_PreviousImageIsRemovedAfterASuccessfulUpdate(t *testing.T) {
 	u := b.goCleanup(nil, nil)
 	b.eq(b.cycle(u, true), 0)
 	b.eq(b.world.Removed, []string{"id-traefik-old"})
-	b.in("nettoyage : image précédente de traefik:v3.6 supprimée", b.logtext())
+	b.in("image précédente de traefik:v3.6 supprimée", b.logtext())
 	var kinds []string
 	for _, c := range b.world.Calls {
 		switch {
@@ -169,7 +169,7 @@ func TestStopped_AStoppedServiceIsNotTouchedAtAll(t *testing.T) {
 			b.stop(status)
 			u := b.mkStopped(nil)
 			b.eq(b.cycle(u, true), 0)
-			b.in("conteneur arrêté ("+status+"), non touché", b.logtext())
+			b.in("conteneur arrêté ("+status+"), non vérifié", b.logtext())
 			b.eq(len(b.world.Ups), 0)
 			for _, sub := range [][]string{{"docker", "pull"}, {"docker", "tag"}, {"docker", "image", "rm"},
 				{"docker", "buildx", "imagetools"}, {"regctl"}} {
@@ -199,7 +199,7 @@ func TestStopped_NowDoesNotStartOrUpdateAStoppedService(t *testing.T) {
 	b.stop("exited")
 	u := b.mkStopped(M{"mode": "notify"})
 	b.eq(b.nowCmd(u, true, "traefik"), 0)
-	b.in("rien à mettre à jour", b.logtext())
+	b.in("Rien à installer", b.logtext())
 	b.eq(len(b.world.Ups), 0)
 	b.eq(b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Status, "exited")
 }
@@ -258,7 +258,7 @@ func TestStopped_UnreadableStatusIsAnErrorAndChangesNothing(t *testing.T) {
 const (
 	ghsa = "GHSA-2222-3333-4444"
 	cve  = "CVE-2026-12345"
-	link = "Notes de release qui le citent : v3.7.14 https://github.com/traefik/traefik/releases/tag/v3.7.14"
+	link = "Notes de version qui en parlent : v3.7.14 https://github.com/traefik/traefik/releases/tag/v3.7.14"
 )
 
 func newTogether(t *testing.T) *env {
@@ -289,9 +289,9 @@ func TestTogether_TheReleaseThatCitesTheAdvisoryCompletesItInsteadOfASecondAlert
 	b.notes(release(b.clock, "v3.7.14", "Fixes "+ghsa))
 	b.cycle(b.mkTogether(nil), true)
 	b.eq(len(b.posts), 1, b.logtext())
-	b.in("VULNÉRABLE", b.posted())
+	b.in("Faille de sécurité sans correctif", b.posted())
 	b.in(link, b.posted())
-	b.notIn("Notes de release à lire", b.posted())
+	b.notIn("À lire : ", b.posted())
 	b.in("ne cite que l'avis", b.logtext())
 }
 
@@ -315,13 +315,13 @@ func TestTogether_AReleaseWithMoreThanTheAdvisoryStillAlertsForTheRest(t *testin
 	b.cycle(b.mkTogether(nil), true)
 	b.eq(len(b.posts), 1, "avis et note dans le même rapport")
 	content := b.posts[0].content()
-	b.in("VULNÉRABLE", content)
-	parts := strings.Split(content, "Notes de release à lire")
+	b.in("Faille de sécurité sans correctif", content)
+	parts := strings.Split(content, "À lire : ")
 	rel := parts[1]
 	b.in("CVE-2026-99999", rel)
-	b.notIn("Motifs : "+ghsa, rel)
+	b.notIn("Points relevés : "+ghsa, rel)
 	b.ok(!regexp.MustCompile(ghsa).MatchString(strings.Split(rel, "Extrait")[0]))
-	b.in("Déjà couvert par l'avis : "+ghsa, rel)
+	b.in("Déjà signalé : "+ghsa, rel)
 	b.in(link, parts[0], "le lien complète l'alerte de l'avis")
 }
 
@@ -330,7 +330,7 @@ func TestTogether_WeakSignalInAFullyCoveredReleaseIsNotReported(t *testing.T) {
 	b.notes(release(b.clock, "v3.7.14", "Better security. Fixes "+ghsa))
 	b.cycle(b.mkTogether(nil), true)
 	b.eq(len(b.posts), 1)
-	b.notIn("mot « security »", b.posted())
+	b.notIn("La sécurité est mentionnée", b.posted())
 }
 
 func TestTogether_AnAdvisoryTheToolIgnoresDoesNotCoverTheRelease(t *testing.T) {
@@ -345,8 +345,8 @@ func TestTogether_AnAdvisoryTheToolIgnoresDoesNotCoverTheRelease(t *testing.T) {
 			b.notes(release(b.clock, "v3.7.14", "Fixes "+ghsa))
 			b.cycle(b.mkTogether(nil), true)
 			b.eq(len(b.posts), 1)
-			b.in("Notes de release à lire", b.posted(), "la note est la seule source")
-			b.notIn("Déjà couvert", b.posted())
+			b.in("À lire : ", b.posted(), "la note est la seule source")
+			b.notIn("Déjà signalé", b.posted())
 		})
 	}
 }
@@ -357,7 +357,7 @@ func TestTogether_AnAdvisoryOfAnotherRepositoryDoesNotCover(t *testing.T) {
 	b.notes(release(b.clock, "v3.7.14", "Fixes "+ghsa))
 	b.cycle(b.mkTogether(M{"advisories": []string{"other/repo"}, "release_notes_repos": []string{"traefik/traefik"}}), true)
 	b.eq(len(b.posts), 1)
-	b.in("Notes de release à lire", b.posted())
+	b.in("À lire : ", b.posted())
 }
 
 func TestTogether_AnAdvisoryThatDoesNotConcernTheRunningVersionStaysSilentWithItsRelease(t *testing.T) {
@@ -380,7 +380,7 @@ func TestTogether_ConfirmedFixAlertCarriesTheReleaseLinkAndAccelerationStaysWith
 	b.in("Correctif de sécurité détecté", content)
 	b.in("Mises à jour réussies", content)
 	b.in(link, content)
-	b.notIn("Notes de release à lire", content, "jamais de seconde entrée pour la note")
+	b.notIn("À lire : ", content, "jamais de seconde entrée pour la note")
 	b.eq(len(b.world.Ups), 1, "accélérée par l'AVIS, pas par la note")
 }
 
@@ -394,7 +394,7 @@ func TestTogether_ReleaseAloneAcceleratesNothingEvenWhenTheAdvisoryExistsElsewhe
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
 	b.eq(len(b.posts), 1)
-	b.in("Notes de release à lire", b.posted())
+	b.in("À lire : ", b.posted())
 }
 
 func TestTogether_NothingIsRepeatedNextTime(t *testing.T) {
@@ -463,7 +463,7 @@ func TestApply_ContainerRenamedByUpIsAFailure(t *testing.T) {
 	b.world.Containers[fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"}].Name = "/traefik"
 	b.world.RenameOnUp["traefik"] = "traefik-traefik-1"
 	b.eq(b.cycle(u, true), 1)
-	b.in("s'appelle maintenant traefik-traefik-1 (avant : traefik)", b.logtext())
+	b.in("s'appelle maintenant traefik-traefik-1 au lieu de traefik", b.logtext())
 	b.notIn("mise à jour réussie", b.logtext())
 	b.eq(len(b.world.Removed), 0, "l'image précédente reste")
 	b.ok(u.state.Images["traefik:v3.6"].Failed, "image marquée en échec")

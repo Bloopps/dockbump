@@ -64,8 +64,10 @@ type Env struct {
 	// PickStacks fait choisir les piles dans une liste à cocher (défaut : au terminal si l'entrée et la sortie en sont
 	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte.
 	PickStacks func(p palette, l *pickList) error
-	// PickDelay fait choisir le délai commun avant la liste (défaut : au terminal, comme PickStacks ; nil : 3 jours).
-	PickDelay func(p palette, def string) (string, error)
+	// Choose pose une question à réponse unique (défaut : au terminal, comme PickStacks ; nil : par numéro).
+	Choose func(p palette, c *choice) error
+	// AskSecret fait saisir un texte sans jamais le montrer (défaut : au terminal, comme PickStacks ; nil : ReadHidden).
+	AskSecret func(p palette, in *secretInput) error
 	// EditMenu fait vivre le menu de `edit` jusqu'à l'enregistrement (nil) ou l'abandon (errQuit). Défaut : au terminal,
 	// comme PickStacks ; nil hors terminal : edit ouvre le fichier dans l'éditeur.
 	EditMenu func(p palette, m *menu) error
@@ -157,15 +159,20 @@ func (e *Env) fill() {
 				_, _ = e.reader().Discard(e.reader().Buffered())
 				return runChecklist(in, out, p, l)
 			}
-			if e.PickDelay == nil {
-				e.PickDelay = func(p palette, def string) (string, error) {
+			if e.Choose == nil {
+				e.Choose = func(p palette, c *choice) error {
 					flushInput(in)
 					_, _ = e.reader().Discard(e.reader().Buffered())
-					d := newDelayPick(def)
-					if err := runDelayPick(in, out, p, d); err != nil {
-						return "", err
-					}
-					return d.value(), nil
+					c.spill(p, termWidth(out), termHeight(out), func(s string) { fmt.Fprintln(out, s) })
+					return runScreen(in, out, func(w int) []string { return c.lines(p, w) }, c.key)
+				}
+			}
+			if e.AskSecret == nil {
+				e.AskSecret = func(p palette, s *secretInput) error {
+					flushInput(in)
+					_, _ = e.reader().Discard(e.reader().Buffered())
+					s.low = termHeight(out) > 0 && termHeight(out) < lowScreen
+					return runScreen(in, out, func(w int) []string { return s.lines(p, w) }, s.key)
 				}
 			}
 		}
@@ -290,36 +297,44 @@ func Main(args []string, env *Env) int {
 	log := func(msg string) { fmt.Fprintln(env.Stdout, msg) }
 
 	g, cmd, rest, err := parseGlobals(args)
-	if err == nil && (cmd == "help" || wantsHelp(rest)) {
-		g.help = true
-	}
-	if err == nil && !g.help && !g.version && cmd == "" {
-		err = usagef("une commande est requise")
-	}
-	if err == nil && !g.help && !g.version {
-		if _, ok := subcommands[cmd]; !ok {
-			err = usagef("commande inconnue : %s (commandes : %s)", cmd, strings.Join(commandOrder, ", "))
+	if err == nil && (cmd == "help" || g.help || wantsHelp(rest)) {
+		var text string
+		if text, err = helpText(newPalette(env), cmd, rest); err == nil {
+			fmt.Fprint(env.Stdout, text)
+			return 0
 		}
 	}
-	var sub subArgs
-	if err == nil && !g.help && !g.version {
-		sub, err = parseSub(cmd, rest)
-	}
-	if err != nil {
-		fmt.Fprintf(env.Stderr, "dockbump : %v\n(dockbump -h pour l'aide)\n", err)
-		return 2
-	}
-	if g.help {
-		fmt.Fprint(env.Stdout, helpText)
-		return 0
-	}
-	if g.version || cmd == "version" {
+	if err == nil && (g.version || cmd == "version" && len(rest) == 0) {
 		fmt.Fprintf(env.Stdout, "dockbump %s\n", env.Version)
 		return 0
 	}
+	if err == nil && cmd == "" { // aucune commande : l'aide, mais ce n'est pas une réussite
+		fmt.Fprint(env.Stderr, helpOverview(errPalette(env), false))
+		return 2
+	}
+	misused := func(err error) int {
+		msg := err.Error()
+		if _, known := subcommands[cmd]; known {
+			msg += "\nAide : dockbump help " + cmd
+		} else {
+			msg += "\nAide : dockbump help"
+		}
+		fmt.Fprintln(env.Stderr, errPalette(env).failure(msg))
+		return 2
+	}
+	if _, known := subcommands[cmd]; err == nil && !known {
+		err = unknownCommand(cmd)
+	}
+	var sub subArgs
+	if err == nil {
+		sub, err = parseSub(cmd, rest)
+	}
+	if err != nil {
+		return misused(err)
+	}
 
 	if again := needsRoot(env, g, cmd, sub); again != "" {
-		fmt.Fprintf(env.Stderr, "dockbump : droits insuffisants, à relancer avec sudo :\n    %s\n", again)
+		fmt.Fprintln(env.Stderr, errPalette(env).failure("Cette commande nécessite les droits d'administrateur. Relancez-la avec :\n  "+again))
 		return 1
 	}
 	code, err := execute(g, cmd, sub, env, log)
@@ -332,17 +347,16 @@ func Main(args []string, env *Env) int {
 	case err == nil:
 		return code
 	case errors.As(err, &ue):
-		fmt.Fprintf(env.Stderr, "dockbump : %v\n(dockbump -h pour l'aide)\n", ue)
-		return 2
+		return misused(ue)
 	case errors.As(err, &ce):
-		log("configuration : " + ce.Msg)
+		log(newPalette(env).failure(ce.Msg))
 		brokenConfig(env, g, cmd, ce, log)
 		return 2
 	case errors.As(err, &se):
-		log("erreur : " + se.Msg)
+		log(newPalette(env).failure(se.Msg))
 		return 1
 	default:
-		log("erreur : " + err.Error())
+		log(newPalette(env).failure(err.Error()))
 		return 1
 	}
 }
@@ -373,7 +387,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	case "validate":
 		return validate(env, g, runner, sub.flags["--online"], log)
 	case "list":
-		return listCmd(env, g, runner, sub.flags["--json"], sub.flags["--all"], log)
+		return listCmd(env, g, runner, sub.flags["--json"], sub.flags["--all"], sub.flags["--details"], log)
 	}
 	l, err := load(env, g, runner, false)
 	if err != nil {
@@ -381,9 +395,21 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	}
 	configOK(env, l.paths, cmd)
 	unlock, err := lock(l.paths.Lock)
+	if errors.Is(err, errBusy) && cmd == "check" { // demandé à la main, souvent juste après init : le résultat est attendu
+		log("Une vérification est déjà en cours. La vôtre commencera juste après, en général dans la minute.")
+		for i := 0; i < busyTries && errors.Is(err, errBusy); i++ {
+			env.Pause(time.Second)
+			unlock, err = lock(l.paths.Lock)
+		}
+		if err == nil { // ce passage a pu changer des conteneurs
+			if l, err = load(env, g, runner, false); err != nil {
+				unlock()
+			}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, errBusy) {
-			log("un autre passage est en cours, rien à faire")
+			log(busyText)
 			return 0, nil
 		}
 		return 0, err
@@ -392,18 +418,16 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	notifier := notify.New(l.cfg.Settings.NotifyURLFile, l.cfg.Settings.NotifyFormat, log, g.dryRun)
 	if cmd == "notify-test" {
 		if notifier.URL() == "" {
-			log("aucune URL de notification lisible : sudo dockbump set-webhook")
+			log(newPalette(env).failure("Les notifications ne sont pas configurées.\nPour les configurer :\n  sudo dockbump set-webhook"))
 			return 1, nil
 		}
-		notifier.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info")
-		log("message de test envoyé (ou signalé ci-dessus en cas d'échec)")
-		return 0, nil
+		return testResult(env, g, sendTest(notifier), log), nil
 	}
 	st, err := state.Load(l.cfg.Settings.StateFile)
 	if err != nil {
 		return 0, err
 	}
-	engineLog := log
+	engineLog := newPalette(env).styled(log)
 	if cmd == "check" || cmd == "run" {
 		engineLog = func(string) {} // le passage se lit dans sa vue (renderView), pas dans le journal détaillé du cœur
 	}
@@ -415,11 +439,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 		code, err := engine.Cycle(apply, sub.names, notify)
 		if v := engine.View(); v != nil {
 			pal := newPalette(env)
-			width := 0
-			if f, ok := env.Stdout.(*os.File); ok && pal.on {
-				width = termWidth(f)
-			}
-			renderView(pal, v, cmd, env.Now(), l.paths.DockerConfig, width, log)
+			renderView(pal, v, cmd, env.Now(), l.paths.DockerConfig, pal.width, log)
 		}
 		return code, err
 	}
@@ -437,7 +457,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 		}
 		if plugins := sub.values["--plugin"]; len(plugins) > 0 {
 			if len(plugins) != 1 || len(sub.names) != 1 {
-				return 0, usagef("revert --plugin : un seul service Traefik et un seul plugin")
+				return 0, usagef("L'option --plugin attend un seul service Traefik et un seul plugin\nExemple : sudo dockbump revert traefik/traefik --plugin geoblock")
 			}
 			return engine.RevertPluginCmd(sub.names[0], plugins[0], ask)
 		}
@@ -448,16 +468,19 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	return engine.Hold(sub.names, cmd == "hold")
 }
 
+// busyTries : check attend la fin d'un autre passage, dix minutes au plus.
+const busyTries = 600
+
 var errBusy = errors.New("verrou pris")
 
 // lock prend le verrou exclusif (non bloquant) : un seul passage à la fois. Le verrou est relâché à la fin du processus.
 func lock(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("verrou illisible : %w", err)
+		return nil, fmt.Errorf("Le dossier de dockbump n'est pas accessible.\n%w", err)
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
 	if err != nil {
-		return nil, fmt.Errorf("verrou illisible : %w", err)
+		return nil, fmt.Errorf("Le dossier de dockbump n'est pas accessible.\n%w", err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
@@ -473,8 +496,12 @@ func saveWebhook(env *Env, p paths.Paths, dry bool, read func() (string, error),
 	if err != nil || dry {
 		return format, false, err
 	}
-	n := notify.New(p.Webhook, format, fail, false)
-	return format, n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info"), nil
+	return format, sendTest(notify.New(p.Webhook, format, fail, false)), nil
+}
+
+// sendTest envoie le message de test ; vrai s'il est parti.
+func sendTest(n *notify.Notifier) bool {
+	return n.Send("dockbump : test", "Si vous lisez ceci, les notifications fonctionnent.", "info")
 }
 
 // setWebhook enregistre l'URL de notification (saisie masquée au clavier, ou première ligne de l'entrée standard),
@@ -483,7 +510,7 @@ func setWebhook(env *Env, g globals, log func(string)) (int, error) {
 	p := toolPaths(env, g)
 	read := func() (string, error) {
 		if env.IsTerminal(env.Stdin) {
-			return env.ReadHidden("URL de notification (la saisie reste invisible) : ")
+			return env.ReadHidden("Adresse du webhook (saisie masquée) : ")
 		}
 		line, err := env.reader().ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -498,10 +525,20 @@ func setWebhook(env *Env, g globals, log func(string)) (int, error) {
 	if g.dryRun {
 		return 0, nil
 	}
-	if !sent {
-		log("le message de test n'est pas parti (voir ci-dessus) ; l'URL est enregistrée, « sudo dockbump notify-test » le retente")
-		return 1, nil
+	return testResult(env, g, sent, log), nil
+}
+
+// testResult dit si le message de test est parti ; la raison d'un échec est déjà affichée.
+func testResult(env *Env, g globals, sent bool, log func(string)) int {
+	pal := newPalette(env)
+	switch {
+	case g.dryRun:
+		log("Simulation : aucun message n'a été envoyé.")
+	case !sent:
+		log(pal.failure("Le message de test n'a pas pu être envoyé. L'adresse reste enregistrée.\nPour réessayer :\n  sudo dockbump notify-test"))
+		return 1
+	default:
+		log(pal.success("Message de test envoyé."))
 	}
-	log("message de test envoyé")
-	return 0, nil
+	return 0
 }

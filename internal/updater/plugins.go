@@ -11,9 +11,9 @@ import (
 )
 
 // pluginsLabel : préfixe des lignes de journal de la veille des plugins Traefik.
-const pluginsLabel = "ALERTE plugins Traefik"
+const pluginsLabel = "Plugins Traefik"
 
-// PluginInfo : un plugin Traefik déclaré, tel que la veille l'a vu à ce passage (lu pour la page, jamais pour décider).
+// PluginInfo : un plugin Traefik déclaré, tel que la veille l'a vu pendant cette vérification (lu pour la page, jamais pour décider).
 type PluginInfo struct {
 	Name    string // nom dans la configuration
 	Module  string // moduleName
@@ -31,14 +31,14 @@ type PluginInfo struct {
 	Watch *PluginWatch
 }
 
-// PluginWatch : ce que la surveillance d'une version installée par l'outil a vu à ce passage.
+// PluginWatch : ce que la surveillance d'une version installée par l'outil a vu pendant cette vérification.
 type PluginWatch struct {
 	From, To  string       // version d'avant, version installée
 	At, Until int64        // installation, fin de la surveillance
 	Issues    []WatchIssue // issues qui auraient bloqué l'installation, signalées
-	Undecided string       // surveillance impossible à conclure à ce passage (trop d'issues) : pourquoi
+	Undecided string       // surveillance impossible à conclure pendant cette vérification (trop d'issues) : pourquoi
 	List      string       // trop d'issues : le lien de leur liste
-	Unread    bool         // issues illisibles à ce passage : nouvel essai au prochain
+	Unread    bool         // issues illisibles pendant cette vérification : nouvel essai au prochain
 }
 
 // WatchIssue : une issue qui bloque une version, ou que la surveillance signale. Title est nettoyé et borné ; URL est
@@ -65,10 +65,10 @@ func (u *Updater) pluginWatch(evals []*Eval) {
 		plugins, err := traefik.ReadPlugins(svc.TraefikConfig)
 		if err != nil {
 			u.alert(quietPlugins(svc), []string{"traefik-config:" + svc.Name}, "Plugins Traefik illisibles : "+textutil.CleanText(svc.Name, 64),
-				fmt.Sprintf("Fichier %s : %s. Aucun plugin n'est vérifié pour ce service.",
+				fmt.Sprintf("Fichier %s : %s.\nAucun plugin n'est vérifié pour ce service.",
 					textutil.CleanText(svc.TraefikConfig, 200), textutil.CleanText(err.Error(), 200)),
 				"warn", pluginsLabel, "plugins")
-			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "plugins Traefik illisibles (" + textutil.CleanText(err.Error(), 160) + ") : aucun n'est vérifié"})
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "la liste des plugins Traefik est illisible (" + textutil.CleanText(err.Error(), 160) + "). Aucun n'est vérifié"})
 			continue
 		}
 		for _, p := range plugins {
@@ -92,18 +92,18 @@ func (u *Updater) pluginAlert(e *Eval, all []traefik.Plugin, p traefik.Plugin) *
 	repo, ok := traefik.GitHubRepo(p.ModuleName)
 	if !ok {
 		u.log(fmt.Sprintf("  plugins Traefik %s: module %s hors GitHub, non comparé", svc.Name, textutil.CleanText(p.ModuleName, 120)))
-		u.add(secCheck, Fact{Mark: MarkInfo, Who: svc.Name, Text: "plugin " + name + " : module " + textutil.CleanText(p.ModuleName, 120) + " hors GitHub, non comparé"})
+		u.add(secCheck, Fact{Mark: MarkInfo, Who: svc.Name, Text: "plugin " + name + " : il n'est pas sur GitHub, ses nouvelles versions ne sont pas vérifiées"})
 		return info
 	}
 	info.Repo = repo
 	shown := textutil.CleanText(p.Version, 40)
 	cur, ok := textutil.ParseReleaseVersion(p.Version)
 	if !ok {
-		u.alert(quietPlugins(svc), []string{"traefik-version:" + svc.Name + ":" + name}, "Plugin Traefik non comparé : "+name,
-			fmt.Sprintf("%s : version %s dans %s ; impossible de la comparer aux releases GitHub.",
+		u.alert(quietPlugins(svc), []string{"traefik-version:" + svc.Name + ":" + name}, "Plugin Traefik non vérifié : "+name,
+			fmt.Sprintf("%s : version %s dans %s. Ses nouvelles versions ne peuvent pas être recherchées.",
 				name, orDefault(shown, "absente"), textutil.CleanText(svc.TraefikConfig, 200)),
 			"info", pluginsLabel, "plugins")
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "plugin " + name + " : version « " + orDefault(shown, "absente") + " » illisible, non comparée"})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "plugin " + name + " : version « " + orDefault(shown, "absente") + " » illisible, ses nouvelles versions ne sont pas vérifiées"})
 		return info
 	}
 	// versions en échec atteintes depuis (installées à la main) : plus rien à retenir
@@ -148,13 +148,13 @@ func (u *Updater) pluginAlert(e *Eval, all []traefik.Plugin, p traefik.Plugin) *
 	link := fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, latestTag)
 	info.Latest, info.URL = textutil.CleanText(latestTag, 40), link
 	mode := pluginsMode(svc)
-	how := fmt.Sprintf("Mise à jour à la main (plugins en %s) : un changement de version peut changer le format de configuration.", mode)
-	todo := ", à mettre à jour à la main"
+	how := "À installer manuellement. Lisez d'abord ses notes : la configuration du plugin peut changer."
+	todo := " · disponible, à installer à la main"
 	if mode == "auto" {
-		how = "Plugins en auto : installé si les contrôles passent (3 jours après la publication, notes, failles, issues, catalogue, API de Traefik), version d'avant remise si Traefik ne fonctionne plus comme avant."
-		todo = ", installation automatique si les contrôles passent"
+		how = "Installation automatique si tous les contrôles réussissent, au plus tôt 3 jours après la publication."
+		todo = " · sera installé automatiquement si les contrôles réussissent"
 	}
-	text := fmt.Sprintf("%s : %s → %s. %s", textutil.CleanText(p.ModuleName, 120), orDefault(shown, "?"), textutil.CleanText(latestTag, 40), how)
+	text := fmt.Sprintf("%s : %s → %s.\n%s", textutil.CleanText(p.ModuleName, 120), orDefault(shown, "?"), textutil.CleanText(latestTag, 40), how)
 	// Un correctif de sécurité peut être annoncé dans une release intermédiaire (oidc-auth : GHSA dans v0.25.0,
 	// rien dans v0.25.1) : on cite les motifs forts de toutes les releases sautées, pas seulement de la dernière.
 	var cited []string
@@ -173,10 +173,10 @@ func (u *Updater) pluginAlert(e *Eval, all []traefik.Plugin, p traefik.Plugin) *
 		cited = cited[:5]
 	}
 	if len(cited) > 0 {
-		text += "\nSécurité citée dans les releases depuis " + orDefault(shown, "?") + " : " + strings.Join(cited, ", ") + "."
+		text += "\nSécurité mentionnée dans les notes depuis " + orDefault(shown, "?") + " : " + strings.Join(cited, ", ") + "."
 	}
 	text += "\nLien : " + link
-	title := "Plugin Traefik en retard : " + name
+	title := "Nouvelle version d'un plugin Traefik : " + name
 	if svc.Name != name {
 		title += " (" + svc.Name + ")"
 	}
@@ -184,7 +184,7 @@ func (u *Updater) pluginAlert(e *Eval, all []traefik.Plugin, p traefik.Plugin) *
 	info.Check = u.pluginCheck(e, all, p, repo, cur, newer, latestRel, info.Vulns)
 	f := Fact{Mark: MarkPlugin, Who: svc.Name, Text: "plugin " + name + " " + orDefault(shown, "?") + " → " + textutil.CleanText(latestTag, 40) + todo}
 	if len(cited) > 0 {
-		f.More = []string{"sécurité citée : " + strings.Join(cited, ", ")}
+		f.More = []string{"sécurité mentionnée : " + strings.Join(cited, ", ")}
 	}
 	if c := info.Check; c != nil {
 		if c.State == CheckReady && mode == "auto" {

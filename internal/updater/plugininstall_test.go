@@ -129,10 +129,10 @@ func TestPluginInstall_InstallsVerifiesAndJournals(t *testing.T) {
 	if err != nil || string(backup) != plugYAML || ev.Hash != hashOf([]byte(plugYAML)) {
 		t.Fatalf("copie %q (%v), empreinte %s", backup, err, ev.Hash)
 	}
-	w.in("1 routeur(s) et 2 middleware(s) actifs comme avant, dont 1 du plugin", ev.Text)
+	w.in("routeurs actifs : 1, middlewares actifs : 2, comme avant, dont 1 du plugin", ev.Text)
 	c := w.posted()
 	w.in("traefik : plugin bouncer v1.8.1 → v1.8.5", c)
-	w.in("Plugins en auto : installé si les contrôles passent", c, "le texte « en retard » ne dit plus « à la main »")
+	w.in("Installation automatique si tous les contrôles réussissent", c, "le texte « en retard » ne dit plus « à la main »")
 	w.notIn("SECRET", w.logtext()+c, "ni la configuration des middlewares ni les erreurs de Traefik")
 	// passage suivant : à jour, rien de plus
 	n := len(w.posts)
@@ -158,10 +158,10 @@ func TestPluginInstall_ABrokenTraefikIsRolledBackAndTheVersionNeverRetried(t *te
 	w.in("routeur web@file désactivé (actif avant)", evs[0].Text)
 	c := w.posted()
 	for _, want := range []string{"Plugin Traefik : bouncer (traefik)", "routeur web@\u200bfile désactivé (actif avant)",
-		"Retour fait : version v1.8.1 remise", "Version v1.8.5 jamais réessayée automatiquement"} {
+		"Version v1.8.1 rétablie", "La version v1.8.5 ne sera plus installée automatiquement"} {
 		w.in(want, c)
 	}
-	w.notIn("URGENT", c)
+	w.notIn("Urgent", c)
 	w.notIn("SECRET", w.logtext()+c)
 	// jamais réessayée, même des jours plus tard
 	w.clock.days(2)
@@ -190,7 +190,7 @@ func TestPluginInstall_AFailedRollbackAsksForManualCommands(t *testing.T) {
 		t.Fatalf("journal : %+v", evs)
 	}
 	c := w.posted()
-	for _, want := range []string{"URGENT — Plugin Traefik : bouncer", "Retour impossible : configuration d'avant remise, mais Traefik ne revient pas comme avant",
+	for _, want := range []string{"Urgent : Plugin Traefik : bouncer", "Retour impossible : configuration d'avant remise, mais Traefik ne revient pas comme avant",
 		"`sudo cp " + evs[0].Backup + " " + w.cfg + "`", "`sudo docker compose --project-directory /stack/traefik restart traefik`"} {
 		w.in(want, c)
 	}
@@ -205,7 +205,7 @@ func TestPluginInstall_ARestartThatFailsIsAFailure(t *testing.T) {
 	w.eq(w.file(), plugYAML)
 	c := w.posted()
 	w.in("docker compose restart a échoué", c)
-	w.in("URGENT", c, "le redémarrage du retour échoue aussi")
+	w.in("Urgent", c, "le redémarrage du retour échoue aussi")
 }
 
 func TestPluginInstall_WaitsForTraefikToComeBack(t *testing.T) {
@@ -215,7 +215,7 @@ func TestPluginInstall_WaitsForTraefikToComeBack(t *testing.T) {
 	}
 	w.run("auto")
 	w.eq(w.declared("bouncer"), "v1.8.5")
-	w.in("prêt après 1 essai(s) supplémentaire(s)", w.events()[0].Text)
+	w.in("après 5 s", w.events()[0].Text)
 	w.ok(slices.Contains(w.sleeps, 5*time.Second), "un essai toutes les 5 s")
 }
 
@@ -224,7 +224,7 @@ func TestPluginInstall_WaitsForTheContainerToRunAgain(t *testing.T) {
 	w.world.OnRestart = func(string) { w.traefikC().Seq = []string{"restarting/", "running/"} }
 	w.run("auto")
 	w.eq(w.declared("bouncer"), "v1.8.5")
-	w.in("prêt après 1 essai(s) supplémentaire(s)", w.events()[0].Text)
+	w.in("après 5 s", w.events()[0].Text)
 }
 
 func TestPluginInstall_RefusedForAFormItCannotEdit(t *testing.T) {
@@ -247,7 +247,7 @@ func TestPluginInstall_NothingHappensInCheckNotifyOrDryRun(t *testing.T) {
 		{"check", "auto", false, false},
 		{"notify", "notify", true, false},
 		{"manual", "manual", true, false},
-		{"simulation", "auto", true, true},
+		{"Simulation", "auto", true, true},
 	} {
 		t.Run(tc.why, func(t *testing.T) {
 			w := newInstall(t)
@@ -257,7 +257,7 @@ func TestPluginInstall_NothingHappensInCheckNotifyOrDryRun(t *testing.T) {
 			w.eq(w.file(), plugYAML)
 			w.eq(len(w.world.Restarts), 0)
 			if tc.dry {
-				w.in("simulation, plugin bouncer v1.8.1 → v1.8.5 serait installé", w.logtext())
+				w.in("simulation, plugin bouncer v1.8.1 → v1.8.5 non installé", w.logtext())
 			}
 			if _, err := os.Stat(filepath.Join(filepath.Dir(w.statePath), "plugins")); err == nil {
 				t.Fatal("copie écrite sans installation")
@@ -275,12 +275,12 @@ func TestPluginInstall_PostponedNextToATraefikImageUpdateOrOutsideTheWindow(t *t
 		w.clock.days(2)
 		return w
 	}
-	// image mise à jour à ce passage : le plugin attend le suivant
+	// image mise à jour pendant cette vérification : le plugin attend le suivant
 	w := withImage(t)
 	w.run("auto", M{"cooldown": "1d"})
 	w.eq(len(w.world.Ups), 1, "l'image passe")
 	w.eq(len(w.world.Restarts), 0, "pas de plugin au même passage")
-	w.in("installation remise (l'image de Traefik a été mise à jour à ce passage)", w.logtext())
+	w.in("installation reportée (l'image de Traefik a été mise à jour pendant cette vérification)", w.logtext())
 	w.clock.t += 3600
 	w.logs = nil
 	w.run("auto", M{"cooldown": "1d"})
@@ -295,7 +295,7 @@ func TestPluginInstall_PostponedNextToATraefikImageUpdateOrOutsideTheWindow(t *t
 	w4.world.FailUp["id-"+textutil.Slice(fakeworld.DG(2), 7, 19)] = true // l'image tirée ne démarre pas
 	w4.run("auto", M{"cooldown": "1d"})
 	w4.eq(len(w4.world.Ups), 1, "l'image est essayée")
-	w4.in("ne repart pas avec la nouvelle image", w4.posted())
+	w4.in("ne démarre pas avec la nouvelle image", w4.posted())
 	w4.eq(w4.declared("bouncer"), "v1.8.1", "pas au même passage")
 	w4.clock.t += 3600
 	w4.run("auto", M{"cooldown": "1d"})
@@ -392,11 +392,11 @@ func TestPluginInstall_AcceptsTheFileThroughAnyParentMount(t *testing.T) {
 
 func TestPluginInstall_TheAPIIsReadBeforeAnything(t *testing.T) {
 	w := newInstall(t)
-	// lisible au contrôle, plus au moment d'installer : rien n'est modifié, nouvel essai au prochain passage
+	// lisible au contrôle, plus au moment d'installer : rien n'est modifié, nouvel essai à la prochaine vérification
 	w.world.TraefikAPISeq = map[string][]string{"http/routers": {apiRoutersOK, ""}}
 	w.run("auto")
 	w.eq(w.file(), plugYAML)
-	w.in("API de Traefik illisible", w.logtext())
+	w.in("API de Traefik ne répond pas", w.logtext())
 	w.world.TraefikAPISeq = nil
 	w.clock.t += 3600
 	w.run("auto")
@@ -488,5 +488,5 @@ func TestPluginInstall_AnAutoServiceWithoutThePluginsKeyOnlyNotifies(t *testing.
 	w.eq(u.cfg.Services[0].Mode, "auto")
 	w.eq(w.file(), plugYAML)
 	w.eq(len(w.world.Restarts), 0)
-	w.in("Mise à jour à la main (plugins en notify)", w.posted())
+	w.in("À installer manuellement", w.posted())
 }

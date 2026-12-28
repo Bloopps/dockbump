@@ -1,6 +1,7 @@
 package stacks
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -23,6 +24,7 @@ type fakeDocker struct {
 	local   map[string]bool   // id d'image sans RepoDigests (construite ou étiquetée sur l'hôte)
 	gone    map[string]bool   // id d'image supprimée (le conteneur reste)
 	refs    map[string]string // référence -> nombre de RepoDigests
+	ports   map[string]string // id ou référence d'image -> ports déclarés, en JSON
 	imgFail bool
 	calls   [][]string
 }
@@ -54,7 +56,13 @@ func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.
 		return dockerx.Result{Out: strings.Join(lines, "\n") + "\n"}
 	case strings.HasPrefix(j, "docker inspect --format "+traefikFormat):
 		return dockerx.Result{Out: f.inspect[argv[len(argv)-1]]}
-	case strings.HasPrefix(j, "docker image inspect --format {{.Id}} {{len .RepoDigests}} "):
+	case strings.HasPrefix(j, "docker image inspect --format "+imageFormat+" "):
+		if ref := argv[len(argv)-1]; !strings.HasPrefix(ref, "sha256:") {
+			if n, ok := f.refs[ref]; ok && !f.imgFail {
+				return dockerx.Result{Out: "sha256:x " + n + " " + cmp.Or(f.ports[ref], "null") + "\n"}
+			}
+			return dockerx.Result{RC: 1, Err: "Error: No such image"}
+		}
 		if f.imgFail {
 			return dockerx.Result{RC: 1}
 		}
@@ -69,14 +77,9 @@ func (f *fakeDocker) Run(argv []string, mutating bool, _ time.Duration) dockerx.
 			if f.local[id] {
 				n = "0"
 			}
-			lines = append(lines, id+" "+n)
+			lines = append(lines, id+" "+n+" "+cmp.Or(f.ports[id], "null"))
 		}
 		return dockerx.Result{RC: rc, Out: strings.Join(lines, "\n") + "\n", Err: "Error: No such image"}
-	case strings.HasPrefix(j, "docker image inspect --format {{len .RepoDigests}} "):
-		if n, ok := f.refs[argv[len(argv)-1]]; ok && !f.imgFail {
-			return dockerx.Result{Out: n + "\n"}
-		}
-		return dockerx.Result{RC: 1, Err: "Error: No such image"}
 	case strings.HasPrefix(j, "docker compose -p "):
 		wd := argv[argIndex(argv, "--project-directory")+1]
 		out, ok := f.compose[wd]
@@ -167,7 +170,7 @@ func detect(t *testing.T, f *fakeDocker, only map[string]bool) []*Stack {
 }
 
 // Ordre par dépendances, image cible lue dans le compose (pas celle du conteneur), groupes par image identique,
-// base de données exclue avec sa raison.
+// base de données reconnue.
 func TestDetect_OrderGroupsExclusions(t *testing.T) {
 	f := &fakeDocker{
 		cons: []rawContainer{
@@ -195,7 +198,7 @@ func TestDetect_OrderGroupsExclusions(t *testing.T) {
 	if web.Image != "ghcr.io/o/app:v2" || !strings.HasPrefix(web.Group, "ghcr.io/o/app:v2|/srv/t|") || web.FullName() != "boutique/web" {
 		t.Errorf("web : %+v", web)
 	}
-	if db := find(t, st, "db"); !strings.Contains(db.Excluded, "base de données") || db.Group != "" {
+	if db := find(t, st, "db"); db.Excluded != "" || !db.Database || db.Group != "" || web.Database {
 		t.Errorf("db : %+v", db)
 	}
 	if len(f.calls) != 4 {
@@ -273,16 +276,16 @@ func TestDetect_MissingBuiltPinnedOneOffIncomplete(t *testing.T) {
 	if s := find(t, st, "worker"); !strings.Contains(s.Problem, "aucun conteneur") || s.Location.WorkDir != "/srv/p" {
 		t.Errorf("worker : %+v", s)
 	}
-	if s := find(t, st, "front"); !strings.Contains(s.Excluded, "construite localement") {
+	if s := find(t, st, "front"); !strings.Contains(s.Excluded, "construite sur ce serveur") {
 		t.Errorf("front : %+v", s)
 	}
-	if s := find(t, st, "tool"); !strings.Contains(s.Excluded, "construite localement") || s.Problem != "" {
+	if s := find(t, st, "tool"); !strings.Contains(s.Excluded, "construite sur ce serveur") || s.Problem != "" {
 		t.Errorf("tool (construit, sans conteneur : exclu, pas d'erreur) : %+v", s)
 	}
 	if s := find(t, st, "pinned"); !strings.Contains(s.Excluded, "épinglée") {
 		t.Errorf("pinned : %+v", s)
 	}
-	if s := find(t, st, "odd"); !strings.Contains(s.Problem, "étiquettes Compose incomplètes") {
+	if s := find(t, st, "odd"); !strings.Contains(s.Problem, "dossier ou fichiers compose inconnus") {
 		t.Errorf("odd : %+v", s)
 	}
 }
@@ -299,7 +302,7 @@ func TestDetect_ComposeFailures(t *testing.T) {
 	if a.Problem != "docker compose config a échoué : open /srv/a/.env: no such file or directory" {
 		t.Errorf("a : %q", a.Problem)
 	}
-	if b := find(t, sts[1], "web"); !strings.Contains(b.Problem, "compose voit le projet autre, pas b") {
+	if b := find(t, sts[1], "web"); !strings.Contains(b.Problem, "correspond au projet autre, et non b") {
 		t.Errorf("b : %q", b.Problem)
 	}
 }
@@ -346,8 +349,7 @@ func TestDependsOnFallsBackToLabel(t *testing.T) {
 
 func TestRoleExclusion(t *testing.T) {
 	cases := map[string]bool{
-		"postgres:17-alpine": true, "ghcr.io/immich-app/postgres:18": true, "valkey/valkey:8@sha256:x": true,
-		"nicholas-fedor/watchtower:latest": true, "wollomatic/socket-proxy:1": true, "mariadb": true,
+		"nicholas-fedor/watchtower:latest": true, "wollomatic/socket-proxy:1": true,
 		"traefik:v3.6": false, "ghcr.io/o/postgres-backup:1": false, "x/redisinsight:1": false,
 	}
 	for img, want := range cases {
@@ -448,7 +450,7 @@ func TestTraefik_MostPreciseMountAndPrefixBoundary(t *testing.T) {
 	}
 }
 
-// Image jamais tirée d'un registre : exclue ; même image créée avec d'autres fichiers : deux groupes distincts.
+// Image absente des registres : exclue ; même image créée avec d'autres fichiers : deux groupes distincts.
 func TestDetect_LocalImageExcludedAndGroupsSplitByLocation(t *testing.T) {
 	two := "/srv/t/compose.yml,/srv/t/compose.web.yml"
 	f := &fakeDocker{
@@ -466,7 +468,7 @@ func TestDetect_LocalImageExcludedAndGroupsSplitByLocation(t *testing.T) {
 		local: map[string]bool{"sha256:imgserver": true},
 	}
 	st := detect(t, f, nil)[0]
-	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "jamais tirée d'un registre") {
+	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "absente des registres") {
 		t.Errorf("server : %+v", s)
 	}
 	web, admin, sync, egress := find(t, st, "web"), find(t, st, "admin"), find(t, st, "sync"), find(t, st, "egress")
@@ -475,7 +477,7 @@ func TestDetect_LocalImageExcludedAndGroupsSplitByLocation(t *testing.T) {
 	}
 	f.imgFail = true
 	for _, s := range detect(t, f, nil)[0].Services {
-		if strings.Contains(s.Excluded, "jamais tirée") {
+		if strings.Contains(s.Excluded, "absente des registres") {
 			t.Error("inspect en échec : rien n'est exclu")
 		}
 	}
@@ -494,10 +496,10 @@ func TestDetect_LocalImageWhenContainerImageIsGone(t *testing.T) {
 		refs:  map[string]string{"w/server:local": "0"},
 	}
 	st := detect(t, f, nil)[0]
-	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "jamais tirée") {
+	if s := find(t, st, "server"); !strings.Contains(s.Excluded, "absente des registres") {
 		t.Errorf("server (image du compose locale) : %+v", s)
 	}
-	if s := find(t, st, "other"); !strings.Contains(s.Excluded, "jamais tirée") {
+	if s := find(t, st, "other"); !strings.Contains(s.Excluded, "absente des registres") {
 		t.Errorf("other (décrit malgré l'absence d'une autre image) : %+v", s)
 	}
 	if s := find(t, st, "api"); s.Excluded != "" {

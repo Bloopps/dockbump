@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // CleanText nettoie un texte venu de l'extérieur : sans caractères de contrôle, sur une seule ligne, borné à
@@ -184,4 +185,13 @@ func Repr(s string) string {
 	}
 	b.WriteByte(quote)
 	return b.String()
+}
+
+// UpperFirst met la première lettre en capitale.
+func UpperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return strings.ToUpper(string(r)) + s[n:]
 }

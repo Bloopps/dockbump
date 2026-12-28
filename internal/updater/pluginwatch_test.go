@@ -49,7 +49,7 @@ func TestPluginWatch_AnIssueAfterTheInstallIsReportedOnceWithTheRevertCommand(t 
 	w.run("auto")
 	w.eq(len(w.posts), n+1, w.logtext())
 	c := w.posts[len(w.posts)-1].content()
-	for _, want := range []string{"Plugin Traefik installé : issue #500 ouverte (bouncer, traefik)", "« Bans no longer applied since v1.8.5 »",
+	for _, want := range []string{"Plugin Traefik à surveiller : issue #500 ouverte (bouncer, traefik)", "« Bans no longer applied since v1.8.5 »",
 		"https://github.com/" + plugRepo + "/issues/500", "Pour revenir à v1.8.1 : `sudo dockbump revert traefik --plugin bouncer`",
 		"Pour l'ignorer : `sudo dockbump ignore-issue example/bouncer#500`"} {
 		w.in(want, c)
@@ -79,7 +79,7 @@ func TestPluginWatch_EndsAfterSevenDaysOrWhenTheVersionChanges(t *testing.T) {
 	}
 	w2.later(24*time.Hour, issueAt(500, "open", at2+3600, 0, "", "Problem"))
 	w2.run("auto", M{"window": "22:00-23:00"})
-	w2.notIn("Plugin Traefik installé", w2.posted(), "version changée à la main : plus la nôtre")
+	w2.notIn("Plugin Traefik à surveiller", w2.posted(), "version changée à la main : plus la nôtre")
 }
 
 // Surveillance et contrôle d'une version plus récente sur le même dépôt : une seule lecture des issues par passage,
@@ -99,7 +99,7 @@ func TestPluginWatch_SharesOneIssuesReadWithTheNextVersionCheck(t *testing.T) {
 	if c == nil || !strings.Contains(c.Why, "issue #600 ouverte") {
 		t.Fatalf("contrôle de v1.8.6 : %+v", c)
 	}
-	w.in("Plugin Traefik installé : issue #600", w.posted(), "et la surveillance de v1.8.5 la signale")
+	w.in("Plugin Traefik à surveiller : issue #600", w.posted(), "et la surveillance de v1.8.5 la signale")
 }
 
 func TestIgnoreIssue_UnblocksForAllVersionsAndCanBeUndone(t *testing.T) {
@@ -119,7 +119,7 @@ func TestIgnoreIssue_UnblocksForAllVersionsAndCanBeUndone(t *testing.T) {
 	if _, err := u.IgnoreIssue("Example/Bouncer#444", true); err != nil {
 		t.Fatal(err)
 	}
-	w.in("issues écartées : example/bouncer#444", w.logtext())
+	w.in("Issues ignorées : example/bouncer#444", w.logtext())
 	w.clock.t += 3600
 	w.ready("auto")
 	// remise : elle bloque de nouveau
@@ -127,7 +127,7 @@ func TestIgnoreIssue_UnblocksForAllVersionsAndCanBeUndone(t *testing.T) {
 	if _, err := u.IgnoreIssue("example/bouncer#444", false); err != nil {
 		t.Fatal(err)
 	}
-	w.in("issues écartées : (aucune)", w.logtext())
+	w.in("example/bouncer#444 est de nouveau prise en compte", w.logtext())
 	w.clock.t += 3600
 	w.blocked("auto", "issue #444 ouverte")
 }
@@ -166,14 +166,14 @@ func TestRevertPlugin_PutsBackThePreviousVersionAndNeverReinstallsIt(t *testing.
 	if err != nil || rc != 0 {
 		t.Fatalf("code %d, erreur %v\n%s", rc, err, w.logtext())
 	}
-	w.eq(asked, "Remettre bouncer v1.8.1 ?")
+	w.eq(asked, "Revenir à bouncer v1.8.1 ?")
 	w.eq(w.file(), plugYAML, "version d'avant remise, commentaire gardé")
 	w.eq(len(w.world.Restarts), 2)
 	evs := w.events()
 	last := evs[len(evs)-1]
 	w.eq([]string{last.Type, last.From, last.To}, []string{state.JournalBack, "v1.8.5", "v1.8.1"})
 	w.in("traefik : plugin bouncer retour à v1.8.1", w.posted())
-	w.in("Version v1.8.5 jamais réinstallée automatiquement", w.posted())
+	w.in("La version v1.8.5 ne sera plus installée automatiquement", w.posted())
 	// jamais réinstallée, et un second retour est refusé
 	w.clock.t += 3600
 	w.run("auto")
@@ -186,7 +186,7 @@ func TestRevertPlugin_PutsBackThePreviousVersionAndNeverReinstallsIt(t *testing.
 
 func TestRevertPlugin_RefusesWhatItCannotUndo(t *testing.T) {
 	w := newInstall(t)
-	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "aucune installation par l'outil") {
+	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "aucune installation par dockbump") {
 		t.Fatalf("sans installation : %v", err)
 	}
 	w, _ = installed(t)
@@ -194,7 +194,7 @@ func TestRevertPlugin_RefusesWhatItCannotUndo(t *testing.T) {
 	if _, err := u.RevertPluginCmd("autre/traefik", "bouncer", yes); err == nil || !strings.Contains(err.Error(), "inconnu") {
 		t.Fatalf("service inconnu : %v", err)
 	}
-	if _, err := u.RevertPluginCmd("traefik", "absent", yes); err == nil || !strings.Contains(err.Error(), "plugin absent absent de") {
+	if _, err := u.RevertPluginCmd("traefik", "absent", yes); err == nil || !strings.Contains(err.Error(), "plugin absent n'est pas déclaré dans") {
 		t.Fatalf("plugin absent : %v", err)
 	}
 	// le catalogue ne sert plus la version d'avant : Traefik ne pourrait pas la télécharger
@@ -224,7 +224,7 @@ func TestRevertPlugin_RefusesWhatItCannotUndo(t *testing.T) {
 	if err := os.WriteFile(w.cfg, []byte(strings.Replace(plugYAML, "v1.8.1 #", "v1.8.3 #", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "n'est plus celle installée par l'outil") {
+	if _, err := w.revert(yes); err == nil || !strings.Contains(err.Error(), "n'est plus celle installée par dockbump") {
 		t.Fatalf("version changée : %v", err)
 	}
 	w.eq(len(w.world.Restarts), 1)
@@ -245,14 +245,14 @@ func TestRevertPlugin_AFailedRevertPutsBackTheInstalledVersion(t *testing.T) {
 	}
 	c := w.posted()
 	w.in("Retour impossible : plugin bouncer (traefik)", c)
-	w.in("Version v1.8.5 remise, Traefik vérifié", c)
-	w.notIn("URGENT", c)
+	w.in("Version v1.8.5 rétablie, Traefik vérifié", c)
+	w.notIn("Urgent", c)
 	// cassé dans les deux versions : commandes à la main
 	w.breaksWith("v1.8.1", "v1.8.5")
 	if rc, err := w.revert(yes); err != nil || rc != 1 {
 		t.Fatalf("code %d, erreur %v", rc, err)
 	}
-	w.in("URGENT — Retour impossible : plugin bouncer (traefik)", w.posted())
+	w.in("Urgent : Retour impossible : plugin bouncer (traefik)", w.posted())
 	w.in("restart traefik`", w.posted())
 }
 
@@ -283,7 +283,7 @@ func TestPluginWatch_NoneAfterARevert(t *testing.T) {
 	}
 	w.later(24*time.Hour, issueAt(500, "open", at+3600, 0, "", "Problem"))
 	w.run("auto", M{"window": "22:00-23:00"})
-	w.notIn("Plugin Traefik installé", w.posted())
+	w.notIn("Plugin Traefik à surveiller", w.posted())
 }
 
 func TestRevertPlugin_RefusesBeforeTouchingAnything(t *testing.T) {
@@ -292,11 +292,11 @@ func TestRevertPlugin_RefusesBeforeTouchingAnything(t *testing.T) {
 		prepare func(w *plugWorld) []M
 		want    string
 	}{
-		{"sans configuration Traefik", func(w *plugWorld) []M { return []M{svc(M{"plugins": "auto"})} }, "aucune configuration Traefik"},
+		{"sans configuration Traefik", func(w *plugWorld) []M { return []M{svc(M{"plugins": "auto"})} }, "fichier de configuration de Traefik introuvable"},
 		{"API illisible", func(w *plugWorld) []M {
 			w.world.TraefikAPI = nil
 			return nil
-		}, "API de Traefik illisible"},
+		}, "API de Traefik ne répond pas"},
 		{"montage", func(w *plugWorld) []M {
 			w.traefikC().Mounts = nil
 			return nil
@@ -308,14 +308,14 @@ func TestRevertPlugin_RefusesBeforeTouchingAnything(t *testing.T) {
 			}
 			return nil
 		}, "version écrite en ligne"},
-		{"version d'avant illisible", func(w *plugWorld) []M {
+		{"version précédente illisible", func(w *plugWorld) []M {
 			s, _ := state.Load(w.statePath)
 			s.PluginJournal[len(s.PluginJournal)-1].From = "v1 # x"
 			if err := s.Save(); err != nil {
 				w.t.Fatal(err)
 			}
 			return nil
-		}, "version d'avant illisible"},
+		}, "version précédente illisible"},
 	} {
 		t.Run(tc.why, func(t *testing.T) {
 			w, _ := installed(t)

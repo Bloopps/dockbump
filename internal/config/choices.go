@@ -141,6 +141,12 @@ func (c *Choices) Resolve(stack, service string) Effective {
 	return e
 }
 
+// OwnMode : le mode est écrit pour ce service lui-même ([pile.service]), pas hérité.
+func (c *Choices) OwnMode(stack, service string) bool {
+	s := c.Stack(stack)
+	return s != nil && s.Services[service] != nil && s.Services[service].Mode != nil
+}
+
 // Clés permises à chaque niveau.
 var (
 	advancedKeys = []string{"delai_securite", "severite_min", "securite", "attente_sante"}
@@ -163,35 +169,33 @@ var Securites = map[string]string{"rapide": "fast", "alerte": "alert"}
 // ParseChoices valide un document au nouveau format.
 func ParseChoices(doc *tomlmini.Document) (*Choices, error) {
 	if _, ok := doc.Tables["settings"]; ok {
-		return nil, errf("ancien format de configuration ([settings], [[service]]) : il n'est plus lu. " +
-			"Lancez « sudo dockbump init », qui reprend vos choix dans le nouveau fichier")
+		return nil, errf("ancien format de configuration, qui n'est plus lu.\nPour reprendre vos réglages dans le nouveau format :\n  sudo dockbump init")
 	}
 	if _, old := doc.Arrays["service"]; old {
-		return nil, errf("ancien format de configuration ([[service]]) : il n'est plus lu. " +
-			"Lancez « sudo dockbump init », qui reprend vos choix dans le nouveau fichier")
+		return nil, errf("ancien format de configuration, qui n'est plus lu.\nPour reprendre vos réglages dans le nouveau format :\n  sudo dockbump init")
 	}
 	if names := sortedKeys(doc.Arrays); len(names) > 0 {
-		return nil, errf("[[%s]] : les tableaux de tables n'existent pas ici (une pile s'écrit [nom], un service [pile.service])", textutil.CleanText(names[0], 64))
+		return nil, errf("[[%s]] n'est pas accepté : une application s'écrit [nom], un service [application.service]", textutil.CleanText(names[0], 64))
 	}
 	c := &Choices{Tool: "notify"}
-	if err := checkLevelKeys("racine du fichier", doc.Root, rootKeys, func(k string) string {
+	if err := checkLevelKeys("Début du fichier", doc.Root, rootKeys, func(k string) string {
 		switch k {
 		case "mode", "plugins", "ignorer", "depot", "notes_ignorer":
-			return "se règle par pile ([pile]) ou par service ([pile.service])"
+			return "se règle par application ([application]) ou par service ([application.service])"
 		case "verifier_url", "codes_attendus":
-			return "se règle par service ([pile.service])"
+			return "se règle par service ([application.service])"
 		}
 		return ""
 	}); err != nil {
 		return nil, err
 	}
 	var err error
-	if c.Root, err = parseRules("racine du fichier", doc.Root); err != nil {
+	if c.Root, err = parseRules("Début du fichier", doc.Root); err != nil {
 		return nil, err
 	}
 	if v, ok := doc.Root.Get("maj_dockbump"); ok {
 		if c.Tool = v.PyStr(); v.Kind != tomlmini.String || !slices.Contains(Modes, c.Tool) {
-			return nil, errf("racine du fichier : maj_dockbump doit valoir auto, notify ou manual (nouvelles versions de dockbump lui-même)")
+			return nil, errf("Début du fichier : maj_dockbump doit valoir auto, notify ou manual")
 		}
 	}
 	for _, t := range doc.Order {
@@ -200,7 +204,7 @@ func ParseChoices(doc *tomlmini.Document) (*Choices, error) {
 		}
 		where := "[" + t.Name + "]"
 		if !StackNameRE.MatchString(t.Name) {
-			return nil, errf("%s : nom de pile invalide (nom de projet Compose : minuscules, chiffres, « - », « _ »)", textutil.CleanText(where, 80))
+			return nil, errf("%s : nom d'application non valide.\nUn nom contient seulement des minuscules, des chiffres, « - » et « _ ».", textutil.CleanText(where, 80))
 		}
 		if err := checkLevelKeys(where, t, stackKeys, func(k string) string {
 			if k == "verifier_url" || k == "codes_attendus" {
@@ -221,7 +225,7 @@ func ParseChoices(doc *tomlmini.Document) (*Choices, error) {
 			}
 			for _, n := range l {
 				if !ServiceNameRE.MatchString(n) {
-					return nil, errf("%s : ignorer : nom de service invalide %s", where, textutil.Repr(n))
+					return nil, errf("%s : ignorer contient un nom de service non valide : %s", where, textutil.Repr(n))
 				}
 			}
 			s.Ignorer = l
@@ -235,18 +239,18 @@ func ParseChoices(doc *tomlmini.Document) (*Choices, error) {
 		where := "[" + t.Parent + "." + t.Name + "]"
 		s := c.Stack(t.Parent)
 		if s == nil {
-			return nil, errf("%s : la pile %s n'est pas suivie (ajoutez une table [%s] au-dessus)", textutil.CleanText(where, 80),
+			return nil, errf("%s : l'application %s n'est pas suivie.\nAjoutez [%s] au-dessus.", textutil.CleanText(where, 80),
 				textutil.CleanText(t.Parent, 64), textutil.CleanText(t.Parent, 64))
 		}
 		if !ServiceNameRE.MatchString(t.Name) {
-			return nil, errf("%s : nom de service invalide", textutil.CleanText(where, 80))
+			return nil, errf("%s : nom de service non valide", textutil.CleanText(where, 80))
 		}
 		if slices.Contains(s.Ignorer, t.Name) {
 			return nil, errf("%s : ce service est dans « ignorer » de [%s]", where, s.Name)
 		}
 		if err := checkLevelKeys(where, t, serviceKeys2, func(k string) string {
 			if k == "ignorer" {
-				return "se règle par pile ([" + t.Parent + "])"
+				return "se règle par application ([" + t.Parent + "])"
 			}
 			return ""
 		}); err != nil {
@@ -275,7 +279,7 @@ func checkLevelKeys(where string, t *tomlmini.Table, allowed []string, hint func
 	}
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return errf("%s : clé(s) inconnue(s) %s (faute de frappe ? clés possibles : %s)", where, pyList(unknown), strings.Join(allowed, ", "))
+		return errf("%s : %s", where, unknownKeys(unknown, allowed))
 	}
 	return nil
 }
@@ -312,7 +316,7 @@ func parseRules(where string, t *tomlmini.Table) (Rules, error) {
 	if v, ok := get("plugins"); ok {
 		m := v.PyStr()
 		if v.Kind != tomlmini.String || !slices.Contains(Modes, m) {
-			return r, errf("%s : plugins doit valoir auto, notify ou manual (mode des plugins Traefik de cette pile)", where)
+			return r, errf("%s : plugins doit valoir auto, notify ou manual", where)
 		}
 		r.Plugins = &m
 	}
@@ -331,11 +335,11 @@ func parseRules(where string, t *tomlmini.Table) (Rules, error) {
 	if v, ok := get("notes_ignorer"); ok {
 		l, ok := strList(v)
 		if !ok {
-			return r, errf("%s : notes_ignorer doit être une liste d'expressions", where)
+			return r, errf("%s : notes_ignorer doit être une liste d'expressions régulières", where)
 		}
 		for _, p := range l {
 			if _, err := compileIgnore(p); err != nil {
-				return r, errf("%s : notes_ignorer : expression invalide %s (%v)", where, textutil.Repr(p), err)
+				return r, errf("%s : notes_ignorer contient une expression non valide : %s (%v)", where, textutil.Repr(p), err)
 			}
 		}
 		r.NotesIgnorer = l
@@ -346,7 +350,7 @@ func parseRules(where string, t *tomlmini.Table) (Rules, error) {
 		}
 		l, ok := repoList(v)
 		if !ok || len(l) == 0 {
-			return r, errf("%s : depot doit être « propriétaire/dépôt » GitHub (ou une liste)", where)
+			return r, errf("%s : depot doit être un dépôt GitHub, par exemple « propriétaire/dépôt »", where)
 		}
 		r.Depot = l
 	}
@@ -360,14 +364,14 @@ func parseRules(where string, t *tomlmini.Table) (Rules, error) {
 	if v, ok := get("securite"); ok {
 		p, ok := Securites[v.PyStr()]
 		if !ok {
-			return r, errf("%s : securite doit valoir « rapide » (correctif confirmé appliqué après delai_securite) ou « alerte »", where)
+			return r, errf("%s : securite doit valoir rapide ou alerte", where)
 		}
 		r.Securite = &p
 	}
 	if v, ok := get("attente_sante"); ok {
 		n, err := duration(v)
 		if err != nil || n < 1 {
-			return r, errf("%s : attente_sante doit être une durée (ex. « 180s »)", where)
+			return r, errf("%s : attente_sante doit être une durée, par exemple 180s", where)
 		}
 		i := int(n)
 		r.AttenteSante = &i
@@ -379,17 +383,17 @@ func parseRules(where string, t *tomlmini.Table) (Rules, error) {
 		}
 		cv, ok := get("codes_attendus")
 		if !ok || cv.Kind != tomlmini.Array || len(cv.Items) == 0 {
-			return r, errf("%s : verifier_url demande codes_attendus (codes HTTP acceptés, ex. [200, 302])", where)
+			return r, errf("%s : verifier_url s'accompagne de codes_attendus, par exemple [200, 302]", where)
 		}
 		for _, c := range cv.Items {
 			if !isInt(c) || c.Int < 100 || c.Int > 599 {
-				return r, errf("%s : codes_attendus doit lister des codes HTTP (100 à 599)", where)
+				return r, errf("%s : codes_attendus doit être une liste de codes HTTP, de 100 à 599", where)
 			}
 			r.Codes = append(r.Codes, int(c.Int))
 		}
 		r.VerifierURL = u
 	} else if _, ok := get("codes_attendus"); ok {
-		return r, errf("%s : codes_attendus sans verifier_url", where)
+		return r, errf("%s : codes_attendus nécessite verifier_url", where)
 	}
 	return r, nil
 }
@@ -401,17 +405,39 @@ func LoadChoices(path string) (*Choices, error) {
 		if os.IsNotExist(err) {
 			return nil, Absent(path)
 		}
-		return nil, errf("configuration illisible : %s : %v", path, err)
+		return nil, errf("Impossible de lire le fichier de réglages %s\n%v", path, err)
 	}
 	doc, err := tomlmini.Parse(data)
 	if err != nil {
-		return nil, errf("%s : %v", path, err)
+		return nil, invalid(path, err)
 	}
 	c, err := ParseChoices(doc)
 	if err != nil {
-		return nil, err
+		return nil, invalid(path, err)
 	}
 	return c, nil
+}
+
+// invalid : l'erreur, le fichier où elle se trouve, et ce qu'on peut faire.
+func invalid(path string, err error) error {
+	return errf("Fichier de réglages non valide : %s\n%v\nPour le corriger :\n  sudo dockbump edit --fichier", path, err)
+}
+
+// unknownKeys : la clé la plus proche de chaque clé inconnue ; sans ressemblance, toutes les clés possibles.
+func unknownKeys(unknown, allowed []string) string {
+	shown := make([]string, len(unknown))
+	near := ""
+	for i, k := range unknown {
+		shown[i] = "« " + textutil.CleanText(k, 40) + " »"
+		if near == "" {
+			near = textutil.Closest(k, allowed)
+		}
+	}
+	msg := "réglage inconnu : " + strings.Join(shown, ", ")
+	if near != "" {
+		return msg + ".\nVouliez-vous dire « " + near + " » ?"
+	}
+	return msg + ".\nRéglages possibles : " + strings.Join(allowed, ", ") + "."
 }
 
 // String : pour les messages (« pile/service »).

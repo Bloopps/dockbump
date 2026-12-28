@@ -79,7 +79,7 @@ func TestPageTool_AutoSaysWhenItWillBeInstalledThenThatItIsDone(t *testing.T) {
 	}
 	r.clock.days(3.1)
 	r.voit(r.look(false), "dockbump", `
-		auto | 0.2.0 → 0.2.1 | S'installe au prochain passage
+		auto | 0.2.0 → 0.2.1 | S'installe à la prochaine vérification
 		! Installer sans attendre : sudo dockbump update
 		Notes : 0.2.1<Bloopps/dockbump/releases/tag/v0.2.1>`)
 	done := `

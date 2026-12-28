@@ -30,7 +30,7 @@ func (b *env) applyOnce() int {
 	return b.cycle(b.make([]M{svc(nil)}, mk{Settings: M{"default_cooldown": "0"}}), true)
 }
 
-func (b *env) succeeded() bool { return strings.Contains(b.logtext(), "mise à jour réussie") }
+func (b *env) succeeded() bool { return strings.Contains(b.logtext(), "✓ Mise à jour réussie") }
 
 // Démarrage lent (point 6 des notes du 14/11) : le conteneur redémarre d'abord, puis tourne ; seul l'état à la fin
 // compte, la mise à jour est réussie.
@@ -39,8 +39,8 @@ func TestVerify_SlowStartIsNotAFailure(t *testing.T) {
 	b.world.SeqOnUp["traefik"] = []string{"restarting/", "restarting/", "running/"}
 	b.eq(b.applyOnce(), 0)
 	b.ok(b.succeeded(), "réussie")
-	b.in("pas encore prêt (état après démarrage = restarting/-)", b.logtext())
-	b.in("prêt après 2 essai(s) supplémentaire(s)", b.logtext())
+	b.in("démarrage en cours (conteneur en état « restarting »)", b.logtext())
+	b.in("après 10 s", b.logtext())
 }
 
 // Jamais prêt : échec à la fin d'attente_sante (180 s, essais toutes les 5 s), pas avant.
@@ -49,7 +49,7 @@ func TestVerify_NeverReadyFailsAtTheEnd(t *testing.T) {
 	b.world.SeqOnUp["traefik"] = []string{"restarting/"}
 	b.eq(b.applyOnce(), 1)
 	b.ok(!b.succeeded(), "échec")
-	b.in("état après démarrage = restarting/- ; toujours ainsi après 180 s", b.logtext())
+	b.in("conteneur en état « restarting », après 180 s d'attente", b.logtext())
 }
 
 // Sonde de santé de l'image : elle fait foi (« starting » attendu jusqu'à « healthy ») ; aucun port n'est sondé.
@@ -58,7 +58,7 @@ func TestVerify_HealthcheckDecidesAndPortsAreNotProbed(t *testing.T) {
 	c.Health = "healthy"
 	b.world.SeqOnUp["traefik"] = []string{"running/starting", "running/healthy"}
 	b.eq(b.applyOnce(), 0)
-	b.in("vérifié (santé Docker, prêt après 1 essai(s) supplémentaire(s))", b.logtext())
+	b.in("vérifié (santé Docker, après 5 s)", b.logtext())
 	b.eq(len(b.portCalls), 0, "aucune sonde de port")
 }
 
@@ -78,12 +78,12 @@ func TestVerify_PortClosedAfterwardsFailsButATransientCloseDoesNot(t *testing.T)
 	b, _ := verifyBase(t, "8080/tcp")
 	b.ports["172.18.0.5:8080"] = []smoke.PortResult{open200, closed}
 	b.eq(b.applyOnce(), 1)
-	b.in("le port 8080 ne répond plus (il répondait avant la mise à jour) ; toujours ainsi après 180 s", b.logtext())
+	b.in("le port 8080 ne répond plus (il répondait avant la mise à jour), après 180 s d'attente", b.logtext())
 
 	b, _ = verifyBase(t, "8080/tcp")
 	b.ports["172.18.0.5:8080"] = []smoke.PortResult{open200, closed, closed, open200}
 	b.eq(b.applyOnce(), 0)
-	b.in("vérifié (ports 8080, prêt après 2 essai(s) supplémentaire(s))", b.logtext())
+	b.in("vérifié (ports 8080, après 10 s)", b.logtext())
 }
 
 // Erreur serveur : 5xx après un port qui répondait sans erreur est un échec ; un port déjà en 5xx avant ne compte pas.
@@ -145,5 +145,5 @@ func TestVerify_URLIsCheckedInAdditionAndRetried(t *testing.T) {
 		return 200
 	}
 	b.eq(b.cycle(u, true), 0)
-	b.in("vérifié (ports 80, verifier_url, prêt après 2 essai(s) supplémentaire(s))", b.logtext())
+	b.in("vérifié (ports 80, adresse testée, après 10 s)", b.logtext())
 }

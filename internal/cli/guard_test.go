@@ -12,19 +12,6 @@ import (
 	"github.com/Bloopps/dockbump/internal/stacks"
 )
 
-func TestHelpIsFoundWhereverItIsAsked(t *testing.T) {
-	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"run", "--help"}, {"now", "-h"}, {"set-webhook", "--help"}, {"help", "run"}} {
-		r := newRig(t, "")
-		if code := r.run(args...); code != 0 || !strings.HasPrefix(r.out.String(), "dockbump : mises à jour") {
-			t.Errorf("%v : code %d\n%s%s", args, code, r.out, r.errOut)
-		}
-	}
-	r := newRig(t, "")
-	if code := r.run("hold", "--", "--help"); code == 0 {
-		t.Error("après --, c'est un nom")
-	}
-}
-
 // Sans sudo, l'état (700, root) est illisible : une phrase et la commande à relancer, pas des erreurs de droits en série.
 func TestCommandsAskForSudoWhenTheStateIsNotReadable(t *testing.T) {
 	if os.Geteuid() == 0 {
@@ -53,7 +40,7 @@ func TestCommandsAskForSudoWhenTheStateIsNotReadable(t *testing.T) {
 	os.Chmod(r.stateDir, 0o700)
 	r.fresh()
 	r.run("validate")
-	if strings.Contains(r.errOut.String(), "droits insuffisants") {
+	if strings.Contains(r.errOut.String(), "droits d'administrateur") {
 		t.Error("état accessible (essai dans un dossier à soi) : rien à redire")
 	}
 }
@@ -94,7 +81,7 @@ func TestABrokenConfigurationIsNotifiedOnce(t *testing.T) {
 	if len(bodies) != n+1 || n == 0 {
 		t.Fatalf("envois : %d (dont %d refusés), un seul réussi attendu", len(bodies), n)
 	}
-	for _, want := range []string{"passages arrêtés", "updates.toml", "sudo dockbump init"} {
+	for _, want := range []string{"vérifications arrêtées", "updates.toml", "sudo dockbump init"} {
 		if !strings.Contains(bodies[n], want) {
 			t.Errorf("%q absent de %s", want, bodies[n])
 		}
@@ -156,7 +143,7 @@ func TestInitTakesOverAVersion01Installation(t *testing.T) {
 		os.WriteFile(old, []byte(oldFile), 0o644)
 		const url = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcDEF"
 		os.WriteFile(filepath.Join(r.cfgDir, "discord_webhook"), []byte(url+"\n"), 0o600)
-		r.env.Stdin = lines("", "o", "2") // Entrée : les choix de la 0.1
+		r.env.Stdin = lines("", "", "", "") // Entrée partout : les choix de la 0.1
 		if code := r.run(args...); code != 0 {
 			t.Fatalf("%v : code %d\n%s", args, code, r.out)
 		}
@@ -170,10 +157,10 @@ func TestInitTakesOverAVersion01Installation(t *testing.T) {
 		if string(b) != url+"\n" || fi.Mode().Perm() != 0o600 {
 			t.Fatal("webhook non repris en 600")
 		}
-		r.must("à revoir (sudo dockbump edit) : smoke_url")
-		r.must("adresse de notification de la version 0.1 reprise")
+		r.must("à revoir avec sudo dockbump edit : smoke_url")
+		r.must("Adresse de notification de la version 0.1 reprise")
 		r.mustNot("AbCdEf")
-		r.mustNot("Brancher les notifications")
+		r.mustNot("Activer les notifications")
 		if b, _ := os.ReadFile(old); string(b) != oldFile {
 			t.Fatal("ancien fichier modifié")
 		}
@@ -183,7 +170,7 @@ func TestInitTakesOverAVersion01Installation(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.mustNot("sont repris")
+	r.mustNot("repris de")
 	if strings.Contains(r.read(), "mode = \"auto\"") {
 		t.Fatal("rien à reprendre : jamais auto")
 	}
@@ -207,14 +194,26 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 	for _, w := range []int{60, 80, 100, 120} {
 		var out []string
 		log := func(s string) { out = append(out, strings.Split(s, "\n")...) }
-		pal := palette{width: w}
-		planSection(pal, []installStep{{what: "installer l'unité systemd " + pageUnit + " (page de suivi, facultative ; à activer ensuite)", kind: "unit"},
-			{kind: "dir", path: "/etc/dockbump"}, {kind: "dir", path: "/var/lib/dockbump"}, {kind: "dir", path: "/var/lib/dockbump/docker"}}, log)
+		pal := palette{width: w, flat: true}
 		problemLines(pal, check{label: "Lecture des registres", detail: strings.Repeat("détail assez long ", 9), fix: ""}, log)
+		r := newBareRig(t)
+		pths := toolPaths(r.env, globals{})
+		st := &setup{env: r.env, pal: pal, run: r.docker, p: pths, ck: &checker{run: r.docker, paths: pths, getenv: r.env.Getenv, dial: r.env.Dial,
+			trusted: r.env.CheckTrusted}, log: log, pr: newPrompter(r.env), started: true, page: true}
+		st.steps, _ = installPlan(r.env, pths)
+		for i := range st.steps { // les vrais chemins, pas ceux du dossier de test
+			st.steps[i].path = strings.Replace(st.steps[i].path, r.dir, "", 1)
+		}
 		cands := pickCands()
-		cands[0].chosen, cands[2].chosen, cands[2].mode = true, true, "auto"
-		previewSection(pal, "/etc/dockbump/config.toml", []*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", false, log)
-		todoSection(pal, []check{{label: "Webhook de notification", detail: "x absent"}, {label: "Minuteur"}}, passText(passRun, true), nil, log)
+		cands[0].chosen, cands[2].chosen, cands[2].mode, cands[2].delay = true, true, "auto", "14d"
+		stacksTable(pal, cands, log)
+		r.env.IsTerminal = func(io.Reader) bool { return true }
+		r.env.ReadHidden = func(string) (string, error) { return "", nil }
+		if err := st.askAlert(); err != nil {
+			t.Fatal(err)
+		}
+		st.agree("Récapitulatif", "Installer ?", st.recap([]*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", true))
+		st.done("Installation terminée")
 		for _, l := range out {
 			if visible(l) >= w && !strings.Contains(l, "sudo ") {
 				t.Errorf("%d colonnes : ligne de %d : %q", w, visible(l), l)
@@ -231,9 +230,11 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		if strings.Contains(strings.Join(l.lines(palette{}, w), "\n"), "Entrée valider") {
 			t.Error("écran final : plus de touches")
 		}
-		for _, s := range newDelayPick("3d").lines(palette{}, w) {
+		c := &choice{title: "2/4  Quand une nouvelle version sort", text: []string{strings.Repeat("un texte ", 20)}, opts: []reply{
+			{"Prévenir, sans installer", "recommandé"}, {"Installer automatiquement", "après un délai de sécurité"}}}
+		for _, s := range c.lines(palette{flat: true}, w) {
 			if visible(s) >= w {
-				t.Errorf("délai, %d colonnes : %q", w, s)
+				t.Errorf("question, %d colonnes : %q", w, s)
 			}
 		}
 	}

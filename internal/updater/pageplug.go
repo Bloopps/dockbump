@@ -79,7 +79,7 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 		n.pluginVulns(c, p.Vulns)
 	case !p.UpToDate:
 		n.kind = page.KindPart
-		why, do := "releases GitHub illisibles", "réessayé au prochain passage"
+		why, do := "versions GitHub illisibles", "nouvel essai à la prochaine vérification"
 		switch _, ok := textutil.ParseReleaseVersion(p.Version); {
 		case p.Repo == "":
 			why, do = "module hors GitHub", ""
@@ -100,7 +100,7 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 		n.row("Installé", text("le "+dayMonth(w.At)+", surveillé jusqu'au "+dayMonth(w.Until)))
 		if n.kind == page.KindOK {
 			if w.Unread {
-				n.row("Issues", text("illisibles, nouvel essai au prochain passage"))
+				n.row("Issues", text("illisibles, nouvel essai à la prochaine vérification"))
 			} else {
 				n.row("Issues", green("aucune depuis l'installation"))
 			}
@@ -274,7 +274,7 @@ func (c *composer) pluginLate(n *unit) {
 		}
 		if p.auto {
 			n.inst, n.todo, hint = &install{auto: true}, false, nil
-			n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text("reportée au prochain passage"))})
+			n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text("reportée à la prochaine vérification"))})
 			n.row("Problème", text(why))
 		} else {
 			n.row("Attention", amber(why))

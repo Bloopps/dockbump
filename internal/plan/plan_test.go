@@ -62,7 +62,7 @@ func TestBuildFollowsEveryServiceOfAFollowedStackOnly(t *testing.T) {
 	if got := names(res.Services); !reflect.DeepEqual(got, []string{"app/web", "app/worker", "edge/traefik"}) {
 		t.Fatalf("services suivis : %v", got)
 	}
-	want := []Skip{{"app/db", "base de données : écartée d'office"}, {"app/cron", "listé dans « ignorer »"}}
+	want := []Skip{{"app/db", "base de données : écartée d'office"}, {"app/cron", "choisi dans les réglages"}}
 	if !reflect.DeepEqual(res.Skipped, want) {
 		t.Fatalf("écartés : %+v", res.Skipped)
 	}
@@ -110,15 +110,15 @@ func TestBuildProblems(t *testing.T) {
 	for _, p := range res.Problems {
 		got[p.Name] = p.Reason
 	}
-	if !strings.Contains(got["gone"], "pile suivie introuvable") || !strings.Contains(got["edge"], "cycle") ||
-		!strings.Contains(got["app/nope"], "pas de service nope (services : db, web, worker, cron)") || len(got) != 3 {
+	if !strings.Contains(got["gone"], "application introuvable") || !strings.Contains(got["edge"], "cycle") ||
+		!strings.Contains(got["app/nope"], "pas de service nope. Ses services : db, web, worker, cron") || len(got) != 3 {
 		t.Fatalf("problèmes : %+v", res.Problems)
 	}
 	byName := map[string]*config.Service{}
 	for _, s := range res.Services {
 		byName[s.Name] = s
 	}
-	if byName["app/web"].Problem != "fichier compose illisible" || byName["app/cron"].Problem != "emplacement de la pile inconnu" || byName["app/worker"].Problem != "" {
+	if byName["app/web"].Problem != "fichier compose illisible" || byName["app/cron"].Problem != "dossier de l'application inconnu" || byName["app/worker"].Problem != "" {
 		t.Fatalf("problèmes de service : %q %q", byName["app/web"].Problem, byName["app/cron"].Problem)
 	}
 	if byName["edge/traefik"] == nil {
@@ -139,7 +139,7 @@ func TestBuildRefusesAGroupWithDifferentSettings(t *testing.T) {
 	res := Build(choices(t, "[app]\n[app.worker]\nmode = \"manual\"\n"), world(), nil)
 	for _, s := range res.Services {
 		if s.Name == "app/web" || s.Name == "app/worker" {
-			if !strings.Contains(s.Problem, "web, worker partagent la même image") || !strings.Contains(s.Problem, "[app]") {
+			if !strings.Contains(s.Problem, "web, worker utilisent la même image") || !strings.Contains(s.Problem, "[app]") {
 				t.Fatalf("%s : %q", s.Name, s.Problem)
 			}
 		}
@@ -177,6 +177,29 @@ func TestBuildPluginsModeOfAnAutoServiceIsNotify(t *testing.T) {
 	for _, s := range res.Services {
 		if s.PluginsMode != "notify" {
 			t.Errorf("%s : plugins %q, attendu notify (mode %q)", s.Name, s.PluginsMode, s.Mode)
+		}
+	}
+}
+
+// « auto » écrit pour la pile ne vaut pas pour sa base : elle prévient, sauf réglage à son nom.
+func TestADatabaseIsInstalledOnlyWhenAskedForItself(t *testing.T) {
+	db := svc("app", "db", "postgres:17")
+	db.Database = true
+	st := []*stacks.Stack{{Name: "app", Services: []*stacks.Service{db, svc("app", "web", "ghcr.io/acme/app:1")}}}
+	for text, want := range map[string]string{
+		"[app]\nmode = \"auto\"\n":                              "notify",
+		"[app]\nmode = \"auto\"\n[app.db]\ndelai = \"7d\"\n":    "notify",
+		"[app]\nmode = \"auto\"\n[app.db]\nmode = \"auto\"\n":   "auto",
+		"[app]\nmode = \"notify\"\n[app.db]\nmode = \"auto\"\n": "auto",
+		"[app]\nmode = \"manual\"\n":                            "manual",
+		"[app]\n":                                               "notify",
+	} {
+		res := Build(choices(t, text), st, nil)
+		if len(res.Services) != 2 || !res.Services[0].Database || res.Services[1].Database || res.Services[0].Mode != want {
+			t.Errorf("%q : mode %q, attendu %q", text, res.Services[0].Mode, want)
+		}
+		if strings.HasPrefix(text, "[app]\nmode = \"auto\"") && res.Services[1].Mode != "auto" {
+			t.Errorf("%q : l'application reste en auto", text)
 		}
 	}
 }

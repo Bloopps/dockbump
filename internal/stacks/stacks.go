@@ -72,6 +72,7 @@ type Service struct {
 	Image       string      // image cible selon le compose ("" si illisible)
 	DependsOn   []string    // services dont il dépend (compose, à défaut étiquette du conteneur)
 	Group       string      // identifiant du groupe (image + emplacement) partagé avec d'autres services : mis à jour ensemble ("" sinon)
+	Database    bool        // base de données : « auto » ne lui vient que d'un réglage à son nom (plan.go)
 	Excluded    string      // raison d'exclusion d'office ("" : suivi)
 	Problem     string      // détection impossible pour ce service ("" : rien)
 }
@@ -238,7 +239,7 @@ func readCompose(run dockerx.Runner, project string, l Location) locInfo {
 		return locInfo{loc: l, err: "docker compose config : réponse illisible"}
 	}
 	if doc.Name != "" && doc.Name != project {
-		return locInfo{loc: l, err: fmt.Sprintf("compose voit le projet %s, pas %s", textutil.CleanText(doc.Name, 64), textutil.CleanText(project, 64))}
+		return locInfo{loc: l, err: fmt.Sprintf("le fichier compose correspond au projet %s, et non %s", textutil.CleanText(doc.Name, 64), textutil.CleanText(project, 64))}
 	}
 	return locInfo{loc: l, doc: &doc}
 }
@@ -344,14 +345,15 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 			d, ok := li.doc.Services[svcName]
 			switch {
 			case !ok:
-				s.Problem = "service absent du compose (renommé ou retiré ? le conteneur reste d'une ancienne version)"
+				s.Problem = "service absent du fichier compose : renommé ou retiré ? Son conteneur vient d'une ancienne version du fichier"
 				s.DependsOn = label
 			default:
 				s.Image = d.Image
 				s.DependsOn = dependsOn(d.DependsOn)
 				s.Excluded = exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")
+				s.asDatabase(nil)
 				if s.Image == "" && s.Excluded == "" {
-					s.Problem = "aucune image dans le compose"
+					s.Problem = "aucune image indiquée dans le fichier compose"
 				}
 			}
 		}
@@ -360,7 +362,7 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 	for svcName := range noLoc {
 		if svcs[svcName] == nil {
 			svcs[svcName] = &Service{Stack: name, Name: svcName,
-				Problem: "étiquettes Compose incomplètes (dossier ou fichiers inconnus) : conteneur créé hors de docker compose ?"}
+				Problem: "dossier ou fichiers compose inconnus : conteneur créé sans docker compose ?"}
 		}
 	}
 	// Services déclarés dans le compose mais sans aucun conteneur (pile partiellement arrêtée, `down` d'un service).
@@ -376,8 +378,9 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 			}
 			s := &Service{Stack: name, Name: svcName, Image: d.Image, DependsOn: dependsOn(d.DependsOn),
 				Excluded: exclusion(d.Image, len(d.Build) > 0 && string(d.Build) != "null")}
+			s.asDatabase(nil)
 			if s.Excluded == "" {
-				s.Problem = "déclaré dans le compose, aucun conteneur (même arrêté)"
+				s.Problem = "présent dans le fichier compose, mais aucun conteneur n'existe"
 			}
 			svcs[svcName] = s
 		}
@@ -389,18 +392,25 @@ func buildStack(run dockerx.Runner, name string, raws []rawContainer) *Stack {
 		}
 	}
 	st.Services, st.Problem = order(svcs)
-	excludeLocalImages(run, st.Services)
+	inspectImages(run, st.Services)
 	groupByImage(st.Services)
 	return st
 }
 
-// excludeLocalImages : une image qui n'a jamais été tirée d'un registre (aucun RepoDigests : construite ou étiquetée
+// imageFormat : l'identifiant, le nombre d'empreintes de registre et les ports déclarés. « index » : une image sans port n'a pas le champ,
+// et l'écrire .Config.ExposedPorts serait alors une erreur (Docker 29).
+const imageFormat = `{{.Id}} {{len .RepoDigests}} {{json (index .Config "ExposedPorts")}}`
+
+// inspectImages lit les images de la pile : celles qui ne viennent d'aucun registre sont écartées, celles d'une base de données que son
+// nom n'a pas trahie sont reconnues à leurs ports.
+//
+// Une image qui n'a jamais été tirée d'un registre (aucun RepoDigests : construite ou étiquetée
 // sur l'hôte) n'a rien à surveiller. Signal incomplet : avec le stockage d'images containerd, une image construite sur
 // l'hôte porte aussi une empreinte ; c'est alors le registre (image introuvable) qui tranche, à l'évaluation. Jamais
 // d'exclusion à tort : une image tirée d'un registre a toujours au moins une empreinte. Image du conteneur d'abord (une commande pour toute la pile, sortie lue même si
 // une image manque) ; si elle n'existe plus, l'image que désigne le compose. Introuvable ou illisible : pas d'exclusion
 // (l'évaluation dira l'erreur).
-func excludeLocalImages(run dockerx.Runner, svcs []*Service) {
+func inspectImages(run dockerx.Runner, svcs []*Service) {
 	candidate := func(s *Service) bool {
 		return s.Excluded == "" && s.Problem == "" && len(s.Containers) > 0 && s.Containers[0].ImageID != ""
 	}
@@ -415,24 +425,31 @@ func excludeLocalImages(run dockerx.Runner, svcs []*Service) {
 	if len(ids) == 0 {
 		return
 	}
-	digests := map[string]string{} // id -> nombre de RepoDigests
-	r := run.Run(append([]string{"docker", "image", "inspect", "--format", `{{.Id}} {{len .RepoDigests}}`}, ids...), false, dockerx.DefaultRunTimeout)
-	for _, line := range strings.Split(r.Out, "\n") {
-		if f := strings.Fields(line); len(f) == 2 {
-			digests[f[0]] = f[1]
+	type image struct{ digests, ports string }
+	images := map[string]image{}
+	read := func(out string) (last image) {
+		for _, line := range strings.Split(out, "\n") {
+			if f := strings.Fields(line); len(f) == 3 {
+				last = image{f[1], f[2]}
+				images[f[0]] = last
+			}
 		}
+		return last
 	}
+	read(run.Run(append([]string{"docker", "image", "inspect", "--format", imageFormat}, ids...), false, dockerx.DefaultRunTimeout).Out)
 	for _, s := range svcs {
 		if !candidate(s) {
 			continue
 		}
-		n, ok := digests[s.Containers[0].ImageID]
+		img, ok := images[s.Containers[0].ImageID]
 		if !ok && s.Image != "" {
-			r := run.Run([]string{"docker", "image", "inspect", "--format", `{{len .RepoDigests}}`, s.Image}, false, dockerx.DefaultRunTimeout)
-			n, ok = strings.TrimSpace(r.Out), r.RC == 0
+			if r := run.Run([]string{"docker", "image", "inspect", "--format", imageFormat, s.Image}, false, dockerx.DefaultRunTimeout); r.RC == 0 {
+				img = read(r.Out)
+			}
 		}
-		if ok && n == "0" {
-			s.Excluded = "image locale, jamais tirée d'un registre : aucun registre à surveiller"
+		s.asDatabase(declaredPorts(img.ports))
+		if s.Excluded == "" && img.digests == "0" {
+			s.Excluded = "image locale, absente des registres : aucune nouvelle version à rechercher"
 		}
 	}
 }
@@ -453,10 +470,10 @@ func stackLocation(infos map[string]locInfo, svc string) Location {
 // nature de l'image ; aucune connaissance de dépôts.
 func exclusion(image string, built bool) string {
 	if built {
-		return "image construite localement (build dans le compose) : aucun registre à surveiller"
+		return "image construite sur ce serveur : aucune nouvelle version à rechercher"
 	}
 	if strings.Contains(image, "@sha256:") {
-		return "image épinglée par digest dans le compose : gérée à la main"
+		return "image épinglée : sa version est figée dans le fichier compose"
 	}
 	if image == "" {
 		return ""
@@ -494,19 +511,14 @@ func Watchtowers(run dockerx.Runner) []string {
 	return out
 }
 
-// roleExclusion : bases de données, Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
+// roleExclusion : Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
 func roleExclusion(image string) string {
 	last := shortImage(image)
 	switch {
 	case last == "watchtower":
-		return "Watchtower : met à jour les conteneurs lui-même, à ne pas mélanger"
+		return "Watchtower : cet outil met déjà à jour des conteneurs"
 	case strings.Contains(last, "socket-proxy"):
-		return "proxy du socket Docker : on n'y touche pas automatiquement"
-	}
-	for _, db := range []string{"postgres", "postgis", "mysql", "mariadb", "mongo", "redis", "valkey", "keydb", "memcached"} {
-		if last == db || last == db+"ql" {
-			return "base de données : une montée de version peut exiger une migration, à faire à la main, avec sauvegarde"
-		}
+		return "proxy du socket Docker : à mettre à jour à la main"
 	}
 	return ""
 }

@@ -10,15 +10,15 @@ import (
 
 func sampleView() *updater.View {
 	absent := func(svc string) updater.Fact {
-		return updater.Fact{Mark: updater.MarkErr, Who: "boutique/" + svc, Text: "image introuvable sur ghcr.io : privée sans identifiants lisibles, ou construite sur l'hôte", Login: "ghcr.io"}
+		return updater.Fact{Mark: updater.MarkErr, Who: "boutique/" + svc, Text: "image introuvable sur ghcr.io. Si elle est privée, connectez-vous :", Login: "ghcr.io"}
 	}
 	return &updater.View{Services: 6,
-		New:  []updater.Fact{{Mark: updater.MarkWait, Who: "cuisine_kasm/https", Text: "2.11.7 → 2.11.9 · dans 11 h (délai 1 j)"}},
-		Read: []updater.Fact{{Mark: updater.MarkWeak, Who: "immich/server", Text: "4.0.0 cite « security », sans faille nommée"}, {Mark: updater.MarkSec, Who: "traefik/crowdsec", Text: "1.8.3 annonce : « Security Fixes » (en cours : 1.8.1)", More: []string{"https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3"}}},
+		New:  []updater.Fact{{Mark: updater.MarkWait, Who: "cuisine_kasm/https", Text: "2.11.7 → 2.11.9 · installation dans 11 h (délai 1 j)"}},
+		Read: []updater.Fact{{Mark: updater.MarkWeak, Who: "immich/server", Text: "4.0.0 mentionne la sécurité, sans faille identifiée"}, {Mark: updater.MarkSec, Who: "traefik/crowdsec", Text: "1.8.3 annonce : « Security Fixes » (version installée : 1.8.1)", More: []string{"https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3"}}},
 		Check: []updater.Fact{{Mark: updater.MarkInfo, Who: "essaiweb/server", Text: "conteneur arrêté (exited), non touché"},
 			absent("egress"), absent("web"), {Mark: updater.MarkWarn, Who: "goaccess/goaccess", Text: "version introuvable"}},
 		UpToDate: []updater.Fact{{Who: "beszel/beszel", Text: "0.21.2"}, {Who: "traefik/crowdsec", Text: "1.8.1"}, {Who: "goaccess/goaccess"}},
-		Excluded: []updater.Fact{{Who: "immich/database", Text: "base de données"}, {Who: "portabase/db", Text: "base de données"}, {Who: "boutique/db", Text: "image épinglée par digest dans le compose"}},
+		Excluded: []updater.Fact{{Who: "boutique/api", Text: "image construite sur ce serveur"}, {Who: "boutique/web", Text: "image construite sur ce serveur"}, {Who: "boutique/db", Text: "image épinglée"}},
 	}
 }
 
@@ -34,15 +34,15 @@ func renderLines(on bool, width int) []string {
 // fusionnées ; la commande docker login vient avec le registre.
 func TestRenderViewPlain(t *testing.T) {
 	got := strings.Join(renderLines(false, 0), "\n")
-	want := `check : 6 services · 1 nouvelle version · 2 à lire · 3 à vérifier · 3 à jour (observation : rien n'est installé)
-nouvelle version : cuisine_kasm/https 2.11.7 → 2.11.9 · dans 11 h (délai 1 j)
-à lire : traefik/crowdsec 1.8.3 annonce : « Security Fixes » (en cours : 1.8.1) · https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3
-à lire : immich/server 4.0.0 cite « security », sans faille nommée
-à vérifier : boutique (2 services) image introuvable sur ghcr.io : privée sans identifiants lisibles, ou construite sur l'hôte · egress · web · sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte> --password-stdin
+	want := `check : 6 services · 1 nouvelle version · 2 à lire · 3 à vérifier · 3 à jour (rien n'est installé)
+nouvelle version : cuisine_kasm/https 2.11.7 → 2.11.9 · installation dans 11 h (délai 1 j)
+à lire : traefik/crowdsec 1.8.3 annonce : « Security Fixes » (version installée : 1.8.1) · https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3
+à lire : immich/server 4.0.0 mentionne la sécurité, sans faille identifiée
+à vérifier : boutique (2 services) image introuvable sur ghcr.io. Si elle est privée, connectez-vous : · egress · web · sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte> --password-stdin
 à vérifier : goaccess/goaccess version introuvable
 à vérifier : essaiweb/server conteneur arrêté (exited), non touché
 à jour : beszel 0.21.2, traefik/crowdsec 1.8.1, goaccess
-écartés d'office : base de données : immich/database, portabase/db ; image épinglée par digest dans le compose : boutique/db`
+non suivis : image locale : boutique/api, boutique/web ; version figée : boutique/db`
 	if got != want {
 		t.Fatalf("obtenu :\n%s\nattendu :\n%s", got, want)
 	}
@@ -53,13 +53,13 @@ func TestRenderViewTerminal(t *testing.T) {
 	lines := renderLines(true, 80)
 	got := strings.Join(lines, "\n")
 	for _, want := range []string{
-		" dockbump · check   6 services · 19 déc. 10:42\n                    observation : rien n'est installé",
-		" ◆ Nouvelles versions\n │  ⏳ cuisine_kasm/https  2.11.7 → 2.11.9 · dans 11 h (délai 1 j)\n ╰─",
+		" dockbump · check   6 services · 19 déc. 10:42 · rien n'est installé",
+		" ◆ Nouvelles versions\n │  ⏳ cuisine_kasm/https  2.11.7 → 2.11.9 · installation dans 11 h (délai 1 j)\n ╰─",
 		" ◆ À lire\n │  🔒 traefik/crowdsec  1.8.3 annonce",
-		" │  ✗  boutique (2 services)  image introuvable sur ghcr.io : privée sans\n │                            identifiants lisibles, ou construite sur l'hôte\n",
+		" │  ✗  boutique (2 services)  image introuvable sur ghcr.io. Si elle est privée,\n │                            connectez-vous :\n",
 		"\n │                            egress · web\n │                            sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte> --password-stdin\n",
 		" ✓  À jour (3)            beszel 0.21.2 · traefik/crowdsec 1.8.1 · goaccess",
-		" ·  Écartés d'office (3)  base de données : immich/database, portabase/db\n                          image épinglée",
+		" ·  Non suivis (3)        image locale : boutique/api, boutique/web\n                          version figée : boutique/db",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q absent de :\n%s", want, got)

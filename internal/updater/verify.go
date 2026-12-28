@@ -132,7 +132,7 @@ func (u *Updater) checkOnce(e *Eval) (ok, fatal bool, reason, what string) {
 	svc := e.Svc
 	cid, err := u.containerID(svc)
 	if err != nil || cid == "" {
-		return false, false, "aucun conteneur après up", ""
+		return false, false, "aucun conteneur n'a été créé", ""
 	}
 	r := u.sh("docker", "inspect", "--format", "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.Name}}|{{.Image}}", cid)
 	status, rest, _ := strings.Cut(textutil.Strip(r.Out), "|")
@@ -142,12 +142,12 @@ func (u *Updater) checkOnce(e *Eval) (ok, fatal bool, reason, what string) {
 	// Un nom qui change trahit une pile relancée autrement qu'au départ (fichier `-f` oublié, autre nom de projet) :
 	// le conteneur peut tourner et rester injoignable pour le proxy. Ce n'est pas un succès.
 	if now := containerName(name); e.OldName != "" && now != e.OldName {
-		return false, true, fmt.Sprintf("le conteneur s'appelle maintenant %s (avant : %s) ; fichiers compose ou nom de projet différents de ceux du lancement ?",
+		return false, true, fmt.Sprintf("le conteneur s'appelle maintenant %s au lieu de %s : le fichier compose ou le nom du projet a changé",
 			now, e.OldName), ""
 	}
 	status, health = textutil.CleanText(status, 30), textutil.CleanText(health, 30)
 	if !(status == "running" && (health == "" || health == "healthy")) {
-		return false, false, fmt.Sprintf("état après démarrage = %s/%s", orDefault(status, "-"), orDefault(health, "-")), ""
+		return false, false, notReady(status, health), ""
 	}
 	var done []string
 	b := e.Baseline
@@ -178,9 +178,9 @@ func (u *Updater) checkOnce(e *Eval) (ok, fatal bool, reason, what string) {
 	}
 	if svc.SmokeURL != "" {
 		if code := u.http(svc.SmokeURL); !contains(svc.SmokeExpect, code) {
-			return false, false, fmt.Sprintf("verifier_url %s : HTTP %d (attendu %s)", svc.SmokeURL, code, pyIntList(svc.SmokeExpect)), ""
+			return false, false, fmt.Sprintf("l'adresse à tester %s répond HTTP %d au lieu de %s", svc.SmokeURL, code, codesText(svc.SmokeExpect)), ""
 		}
-		done = append(done, "verifier_url")
+		done = append(done, "adresse testée")
 	}
 	e.Container = containerName(name)
 	return true, false, "", strings.Join(done, ", ")
@@ -202,6 +202,15 @@ func httpCode(c int) string {
 	return "HTTP " + strconv.Itoa(c)
 }
 
+// notReady : l'état d'un conteneur qui n'est pas prêt, avec les mots de Docker.
+func notReady(status, health string) string {
+	text := "conteneur en état « " + orDefault(textutil.CleanText(status, 30), "inconnu") + " »"
+	if health != "" {
+		text += ", santé « " + textutil.CleanText(health, 30) + " »"
+	}
+	return text
+}
+
 // verify répète checkOnce toutes les VerifySeconds jusqu'à attente_sante ; seul l'état à la fin compte.
 func (u *Updater) verify(e *Eval) bool {
 	svc := e.Svc
@@ -218,7 +227,7 @@ func (u *Updater) verify(e *Eval) bool {
 		if ok {
 			after := ""
 			if i > 0 {
-				after = fmt.Sprintf(", prêt après %d essai(s) supplémentaire(s)", i)
+				after = fmt.Sprintf(", après %d s", i*every)
 			}
 			u.log(fmt.Sprintf("  %s: vérifié (%s%s)", svc.Name, what, after))
 			u.doing = append(u.doing, fmt.Sprintf("%s : vérifié (%s%s)", svc.Name, what, after))
@@ -227,7 +236,7 @@ func (u *Updater) verify(e *Eval) bool {
 		}
 		if fatal || i >= tries-1 {
 			if i > 0 {
-				reason += fmt.Sprintf(" ; toujours ainsi après %d s", i*every)
+				reason += fmt.Sprintf(", après %d s d'attente", i*every)
 			}
 			u.log(fmt.Sprintf("  %s: %s", svc.Name, reason))
 			u.doing = append(u.doing, fmt.Sprintf("%s : %s", svc.Name, reason))
@@ -235,7 +244,7 @@ func (u *Updater) verify(e *Eval) bool {
 			return false
 		}
 		if i == 0 {
-			u.log(fmt.Sprintf("  %s: pas encore prêt (%s), nouvel essai toutes les %d s pendant %d s", svc.Name, reason, every, svc.HealthTimeout))
+			u.log(fmt.Sprintf("  %s : démarrage en cours (%s), attente de %d s au plus", svc.Name, reason, svc.HealthTimeout))
 		}
 		u.sleep(time.Duration(every) * time.Second)
 	}

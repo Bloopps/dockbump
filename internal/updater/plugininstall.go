@@ -31,7 +31,7 @@ type pluginJob struct {
 func (u *Updater) installPlugins() bool {
 	for _, j := range u.pluginJobs {
 		if why := u.pluginPostponed(j); why != "" {
-			u.log(fmt.Sprintf("%s : plugin %s prêt, installation remise (%s)", j.e.Svc.Name, textutil.CleanText(j.plugin.Name, 64), why))
+			u.log(fmt.Sprintf("%s : plugin %s prêt, installation reportée (%s)", j.e.Svc.Name, textutil.CleanText(j.plugin.Name, 64), why))
 			continue
 		}
 		return u.installPlugin(j)
@@ -44,7 +44,7 @@ func (u *Updater) pluginPostponed(j pluginJob) string {
 	e := j.e
 	switch {
 	case e.Applied:
-		return "l'image de Traefik a été mise à jour à ce passage"
+		return "l'image de Traefik a été mise à jour pendant cette vérification"
 	case e.Status == "pending" && e.Eligible && !e.FailedBefore && e.Svc.Mode == "auto": // celle qu'apply aurait prise
 		return "une mise à jour de l'image de Traefik est prête : elle passe d'abord"
 	case !textutil.InWindow(e.Svc.Window, u.minutes()):
@@ -61,13 +61,13 @@ func (u *Updater) installPlugin(j pluginJob) bool {
 	from, to := textutil.CleanText(j.plugin.Version, 40), textutil.CleanText(j.target, 40)
 	move := fmt.Sprintf("plugin %s %s → %s", name, from, to)
 	if u.run.DryRun() {
-		u.log(fmt.Sprintf("%s : simulation, %s serait installé (rien n'est modifié)", svc.Name, move))
+		u.log(fmt.Sprintf("%s : simulation, %s non installé", svc.Name, move))
 		return true
 	}
 	u.log(fmt.Sprintf("%s : installation du %s", svc.Name, move))
 	before, err := u.traefikState(e)
 	if err != nil {
-		u.log(fmt.Sprintf("%s : %s non installé : API de Traefik illisible (%v), nouvel essai au prochain passage", svc.Name, move, err))
+		u.log(fmt.Sprintf("%s : %s non installé : l'API de Traefik ne répond pas (%v). Nouvel essai à la prochaine vérification", svc.Name, move, err))
 		return true
 	}
 	if why := u.pluginMountProblem(e, svc.TraefikConfig); why != "" {
@@ -79,19 +79,19 @@ func (u *Updater) installPlugin(j pluginJob) bool {
 		u.pluginRefused(j, whyFile, "modification de "+textutil.CleanText(svc.TraefikConfig, 200)+" impossible : "+textutil.CleanText(err.Error(), 300))
 		return true
 	}
-	u.log(fmt.Sprintf("  %s : copie de la configuration d'avant : %s (sha256 %s)", svc.Name, edit.Backup, edit.Hash[:12]))
+	u.log(fmt.Sprintf("  %s : copie de l'ancienne configuration : %s (sha256 %s)", svc.Name, edit.Backup, edit.Hash[:12]))
 	ok, reason, verified := u.restartAndVerify(e, before, j.plugin.Name)
 	now := u.now()
 	if ok {
 		u.state.AddPluginEvent(state.PluginEvent{At: now, Backup: edit.Backup, From: from, Hash: edit.Hash, Name: svc.Name,
 			Plugin: name, Repo: j.repo, Text: textutil.CleanText("vérifié : "+verified, 300), To: to, Type: state.JournalDone}, now)
 		u.log(fmt.Sprintf("%s : %s installé, vérifié (%s)", svc.Name, move, verified))
-		u.report.Add("maj", svc.Name+" : "+move, "Vérifié : "+verified+".\nCopie de la configuration d'avant : "+edit.Backup, "ok")
-		u.done(MarkOK, svc.Name, move, []string{"vérifié : " + verified, "copie de la configuration d'avant : " + edit.Backup})
+		u.report.Add("maj", svc.Name+" : "+move, "Vérifié : "+verified+".\nCopie de l'ancienne configuration : "+edit.Backup, "ok")
+		u.done(MarkOK, svc.Name, move, []string{"vérifié : " + verified, "copie de l'ancienne configuration : " + edit.Backup})
 		u.pluginInstalled(svc.Name, j.plugin.Name, j.target)
 		return true
 	}
-	u.log(fmt.Sprintf("%s : %s : vérification en échec (%s), retour à %s", svc.Name, move, reason, from))
+	u.log(fmt.Sprintf("%s : %s : échec de la vérification (%s), retour à %s", svc.Name, move, reason, from))
 	restored, back := u.pluginRollback(e, edit, before)
 	u.state.AddPluginFail(state.PluginFail{At: now, Name: svc.Name, Plugin: j.plugin.Name, Version: j.target})
 	u.state.AddPluginEvent(state.PluginEvent{At: now, Back: textutil.CleanText(back, 300), Backup: edit.Backup, From: from, Hash: edit.Hash, Name: svc.Name,
@@ -105,16 +105,16 @@ func (u *Updater) installPlugin(j pluginJob) bool {
 	// Discord montre 5 lignes par alerte : les commandes du retour à la main, chacune sur sa ligne, passent avant le reste.
 	text := move + " : échec, "
 	if restored {
-		lines = append(lines, "Retour fait : version "+from+" remise, Traefik vérifié ("+back+").",
-			"Version "+to+" jamais réessayée automatiquement. Copie de la configuration d'avant : "+edit.Backup+".")
-		text += "version d'avant remise"
+		lines = append(lines, "Version "+from+" rétablie, Traefik vérifié ("+back+").",
+			"La version "+to+" ne sera plus installée automatiquement. Copie de l'ancienne configuration : "+edit.Backup+".")
+		text += "version précédente rétablie"
 	} else {
-		title = "URGENT — " + title
-		lines = append(lines, "Retour impossible : "+back+". À faire à la main :",
+		title = "Urgent : " + title
+		lines = append(lines, "Retour impossible : "+back+". Pour rétablir la version précédente :",
 			"`sudo cp "+shownArg(edit.Backup)+" "+shownArg(svc.TraefikConfig)+"`",
 			"`sudo "+shownCmd(with(base(svc), "restart", svc.Service))+"`",
-			"Version "+to+" jamais réessayée automatiquement.")
-		text += "RETOUR IMPOSSIBLE, intervention manuelle"
+			"La version "+to+" ne sera plus installée automatiquement.")
+		text += "retour impossible, intervention manuelle nécessaire"
 	}
 	u.log(svc.Name + " : " + strings.Join(lines, " "))
 	u.report.Add("echec", title, strings.Join(lines, "\n"), "error")
@@ -126,19 +126,19 @@ func (u *Updater) installPlugin(j pluginJob) bool {
 func (u *Updater) pluginRefused(j pluginJob, key, why string) {
 	svc := j.e.Svc
 	name := textutil.CleanText(j.plugin.Name, 64)
-	u.log(fmt.Sprintf("%s : plugin %s non installé, rien n'est modifié : %s", svc.Name, name, why))
+	u.log(fmt.Sprintf("%s : plugin %s non installé, rien n'a été modifié : %s", svc.Name, name, why))
 	title := "Plugin Traefik non installé : " + name
 	if svc.Name != name {
 		title += " (" + svc.Name + ")"
 	}
 	u.alert(false, []string{"traefik-plugin-refus:" + svc.Name + ":" + j.plugin.Name + ":" + j.target + ":" + key}, title,
-		fmt.Sprintf("%s → %s : rien n'est modifié. %s.", textutil.CleanText(j.plugin.Version, 40), textutil.CleanText(j.target, 40), why),
+		fmt.Sprintf("%s → %s : rien n'a été modifié.\nRaison : %s.", textutil.CleanText(j.plugin.Version, 40), textutil.CleanText(j.target, 40), why),
 		"warn", pluginsLabel, "plugins")
 	u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "plugin " + name + " non installé : " + why})
 	u.pluginBlocked(svc.Name, j.plugin.Name, &PluginCheck{State: CheckBlocked, Why: why, key: key})
 }
 
-// pluginBlocked : le plugin n'a pas été installé à ce passage ; la page ne le dit plus prêt.
+// pluginBlocked : le plugin n'a pas été installé pendant cette vérification ; la page ne le dit plus prêt.
 func (u *Updater) pluginBlocked(service, plugin string, c *PluginCheck) {
 	for i := range u.plugins[service] {
 		if info := &u.plugins[service][i]; info.Name == textutil.CleanText(plugin, 64) {
@@ -218,13 +218,13 @@ func (u *Updater) restartAndVerify(e *Eval, before *traefikSnapshot, plugin stri
 		ok, reason, what := u.traefikLikeBefore(e, before, plugin)
 		if ok {
 			if i > 0 {
-				what += fmt.Sprintf(", prêt après %d essai(s) supplémentaire(s)", i)
+				what += fmt.Sprintf(", après %d s", i*every)
 			}
 			return true, "", what
 		}
 		if i >= max(tries, 1)-1 {
 			if i > 0 {
-				reason += fmt.Sprintf(" ; toujours ainsi après %d s", i*every)
+				reason += fmt.Sprintf(", après %d s d'attente", i*every)
 			}
 			return false, reason, ""
 		}
@@ -244,7 +244,7 @@ func (u *Updater) traefikLikeBefore(e *Eval, before *traefikSnapshot, plugin str
 	status, health, _ := strings.Cut(textutil.Strip(r.Out), "|")
 	status, health = textutil.CleanText(status, 30), textutil.CleanText(health, 30)
 	if r.RC != 0 || status != "running" || (health != "" && health != "healthy") {
-		return false, fmt.Sprintf("état de Traefik = %s/%s", orDefault(status, "-"), orDefault(health, "-")), ""
+		return false, fmt.Sprintf("conteneur de Traefik en état %s (santé : %s)", orDefault(status, "-"), orDefault(health, "-")), ""
 	}
 	after, err := u.traefikState(e)
 	if err != nil {
@@ -254,7 +254,7 @@ func (u *Updater) traefikLikeBefore(e *Eval, before *traefikSnapshot, plugin str
 		return false, why, ""
 	}
 	routers, middlewares := enabledCount(before.Routers), enabledCount(before.Middlewares)
-	what := fmt.Sprintf("%d routeur(s) et %d middleware(s) actifs comme avant", routers, middlewares)
+	what := fmt.Sprintf("routeurs actifs : %d, middlewares actifs : %d, comme avant", routers, middlewares)
 	if plugin != "" {
 		if n := pluginMiddlewares(after, plugin); n > 0 {
 			what += fmt.Sprintf(", dont %d du plugin", n)

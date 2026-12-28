@@ -14,7 +14,7 @@ import (
 )
 
 // Ce que fait le passage automatique, réglé dans l'unité systemd : « run » suit les choix du fichier (prévient, installe ce qui
-// est en auto), « check » observe seulement (ni message ni installation). L'unité fournie observe ; `init` pose la question.
+// est en auto), « check » observe seulement (ni message ni installation). L'unité fournie observe ; `init` la fait suivre les choix.
 
 const (
 	passRun   = "run"
@@ -92,75 +92,52 @@ func setSchedule(env *Env, run dockerx.Runner, mode string) error {
 func passText(mode string, auto bool) string {
 	switch {
 	case mode == passCheck:
-		return "observation seulement, ni message ni installation"
+		return "observation seule, sans message ni installation"
 	case mode == passRun && auto:
-		return "il prévient, et installe ce qui est en auto après le délai"
+		return "vous prévient, puis installe après le délai ce que vous avez choisi"
 	case mode == passRun:
-		return "il prévient, n'installe rien : aucune application n'est en auto"
+		return "vous prévient, sans rien installer"
 	}
-	return "commande de l'unité non reconnue"
+	return "commande du service systemd non reconnue"
 }
 
-// scheduleStep règle le passage automatique pendant init. wanted : --passage ("" : non donné). fresh : init vient d'écrire
-// l'unité. Une unité déjà là n'est changée que sur une réponse ou une option explicite.
-func scheduleStep(env *Env, pal palette, pr *prompter, run dockerx.Runner, wanted string, yes, fresh, auto bool, log func(string)) (int, error) {
+// scheduleStep règle ce que lance le passage automatique pendant init. wanted : --passage ("" : non donné). fresh : init vient
+// d'écrire l'unité, elle suit alors les choix. Une unité déjà là n'est changée que sur une réponse (timerStep) ou une option.
+func scheduleStep(env *Env, pal palette, run dockerx.Runner, wanted string, yes, fresh, auto bool, log func(string)) (int, error) {
 	mode, override := schedule(env)
 	if override {
 		if wanted != "" && wanted != mode {
-			log("refusé : une surcharge systemd règle déjà le passage automatique ; la changer avec « sudo systemctl edit dockbump.service »")
+			log(pal.failure("La vérification automatique est déjà réglée par votre surcharge systemd. Rien n'a été modifié.\nPour la changer :\n  sudo systemctl edit " + serviceUnit))
 			return 1, nil
 		}
 		return 0, nil
 	}
 	if mode == "" {
 		if wanted != "" {
-			log("refusé : unité " + filepath.Join(env.UnitDir, serviceUnit) + " absente ou modifiée, rien n'est changé")
+			log(pal.failure("Le service " + serviceUnit + " est absent, ou sa commande a été modifiée. Rien n'a été changé.\nPour consulter son contenu :\n  systemctl cat " + serviceUnit))
 			return 1, nil
 		}
 		return 0, nil
 	}
+	quiet := false
 	switch {
 	case wanted != "":
-	case yes && fresh:
-		wanted = passRun
-	case mode == passRun:
+	case fresh:
+		wanted, quiet = passRun, !yes // au terminal, la question qui suit le dit
+	case mode == passRun || !yes:
 		return 0, nil
-	case yes: // unité déjà là, en observation : on ne la change pas sans le demander
-		log(" " + pal.warn("⚠") + " passage automatique : " + passText(mode, auto) + ". Pour qu'il suive vos choix :")
-		log("     " + pal.cyan(runModeCmd))
+	default: // unité déjà là, en observation : on ne la change pas sans le demander
+		pal.para(pal.warn("⚠")+" ", "Vérification automatique : "+passText(mode, auto)+". Pour appliquer vos choix :", nil, log)
+		log(pal.bar("  " + pal.strong(runModeCmd)))
 		return 0, nil
-	default:
-		log("")
-		log(pal.title("Passage automatique, toutes les heures", ""))
-		log(pal.bar(""))
-		first := "suivre vos choix : prévenir, et installer ce qui est en auto après le délai"
-		if !auto {
-			first = "suivre vos choix : prévenir (aucune application n'est en auto, rien ne s'installe seul)"
-		}
-		pal.para(pal.wrap("1", "1")+"  ", first, nil, log)
-		pal.para(pal.wrap("1", "2")+"  ", "observer seulement : ni message, ni installation", nil, log)
-		log(pal.end(""))
-		for wanted == "" {
-			a, err := pr.ask("Votre choix (Entrée : 1) : ")
-			if err != nil {
-				return 0, nil // pas de réponse : l'unité reste telle quelle
-			}
-			switch a {
-			case "", "1":
-				wanted = passRun
-			case "2":
-				wanted = passCheck
-			default:
-				log("réponse non comprise : 1 ou 2")
-			}
-		}
 	}
 	if err := setSchedule(env, run, wanted); err != nil {
-		return 0, fmt.Errorf("réglage du passage automatique impossible : %w", err)
+		return 0, fmt.Errorf("La vérification automatique n'a pas pu être réglée.\n%w", err)
 	}
-	for i, l := range pal.wrapped("passage automatique : "+passText(wanted, auto), 0) {
-		log(" " + map[bool]string{true: pal.ok("✓"), false: " "}[i == 0] + " " + l)
+	if quiet {
+		return 0, nil
 	}
+	pal.para(pal.ok("✓")+" ", "Vérification automatique : "+passText(wanted, auto), nil, log)
 	return 0, nil
 }
 
@@ -181,12 +158,10 @@ func scheduleHint(env *Env, run dockerx.Runner, pal palette, log func(string)) {
 		if override {
 			fix = "sudo systemctl edit " + serviceUnit
 		}
-		log(pal.warn("⚠") + " le passage automatique observe seulement : ni message, ni installation. Pour qu'il suive vos choix :")
-		log("    " + pal.cyan(fix))
+		log(pal.caution("La vérification automatique observe seulement : ni message, ni installation. Pour appliquer vos choix :\n  " + fix))
 	}
 	if !timerActive(run) {
-		log(pal.warn("⚠") + " le passage automatique n'est pas en marche. Pour le lancer toutes les heures :")
-		log("    " + pal.cyan(timerOnCmd))
+		log(pal.caution("La vérification automatique n'est pas activée. Pour l'activer :\n  " + timerOnCmd))
 	}
 }
 
@@ -201,7 +176,7 @@ func passageFlag(sub subArgs) (string, error) {
 	if last := v[len(v)-1]; slices.Contains(passages, last) {
 		return last, nil
 	}
-	return "", usagef("init : --passage attend run (suivre vos choix) ou check (observer seulement)")
+	return "", usagef("L'option --passage attend run (appliquer les réglages) ou check (observer seulement)")
 }
 
 // anyAuto : au moins une pile ou un service en auto.
@@ -219,12 +194,22 @@ func anyAuto(ch *config.Choices) bool {
 	return false
 }
 
-// withHint : après un fichier vraiment changé, ce qui empêche ses choix d'agir (scheduleHint).
-func withHint(env *Env, g globals, before []byte, path string, log func(string)) func(int, error) (int, error) {
+// savedText : le fichier de réglages vient d'être écrit.
+const savedText = "Réglages enregistrés. Ils s'appliquent dès la prochaine vérification."
+
+// saved : après un fichier vraiment changé, le dire, avec ce qui empêche ses choix d'agir (scheduleHint).
+func saved(env *Env, g globals, before []byte, path string, log func(string)) func(int, error) (int, error) {
 	return func(code int, err error) (int, error) {
 		if now, rerr := os.ReadFile(path); err == nil && code == 0 && !g.dryRun && rerr == nil && string(now) != string(before) {
-			scheduleHint(env, env.NewRunner(false, func(string) {}), newPalette(env), log)
+			pal := newPalette(env)
+			log(pal.success(savedText))
+			scheduleHint(env, env.NewRunner(false, func(string) {}), pal, log)
 		}
 		return code, err
 	}
+}
+
+// timerOn dit si le minuteur tourne, et tournera encore après un redémarrage.
+func timerOn(run dockerx.Runner) bool {
+	return timerActive(run) && run.Run([]string{"systemctl", "is-enabled", timerUnit}, false, 30*time.Second).RC == 0
 }

@@ -75,9 +75,9 @@ func TestPluginPage_AWaitingPluginInAutoHasItsCountdownAndIsOnTheTimeline(t *tes
 func TestPluginPage_AReadyPluginSaysWhenItWillBeInstalled(t *testing.T) {
 	w := newPluginPage(t)
 	w.voit(w.passage(false, "auto"), "traefik", `
-		auto |  | 1 plugin en retard · s'installe au prochain passage
+		auto |  | 1 plugin en retard · s'installe à la prochaine vérification
 		* auto bouncer | 1.8.1 → 1.8.5
-		  Installation : au prochain passage, contrôles passés`+plugNotes+plugRest)
+		  Installation : à la prochaine vérification, contrôles passés`+plugNotes+plugRest)
 	now := time.Unix(w.clock.t, 0)
 	open := time.Date(now.Year(), now.Month(), now.Day(), 22, 0, 0, 0, now.Location())
 	if h := now.Hour(); h == 22 {
@@ -178,9 +178,9 @@ func TestPluginPage_EveryReasonToWaitSaysWhatToDo(t *testing.T) {
 			"Attention : ~version absente du catalogue Traefik~\nÀ faire : rien, attendre sa publication", false, false, page.KindIssue, page.KindIssue, false},
 		"autre plugin absent": {PluginCheck{State: CheckBlocked, key: whyCatalog + ":geo:v1.2.1", other: "geo v1.2.1"}, "Installation : ~bloquée~, geo v1.2.1 est absent du catalogue Traefik\nÀ faire : rien, attendre sa publication",
 			"", false, false, page.KindIssue, "", false},
-		"catalogue muet": {PluginCheck{State: CheckBlocked, key: whyCatalog}, "Installation : reportée au prochain passage\nProblème : catalogue des plugins injoignable",
+		"catalogue muet": {PluginCheck{State: CheckBlocked, key: whyCatalog}, "Installation : reportée à la prochaine vérification\nProblème : catalogue des plugins injoignable",
 			"Attention : ~catalogue des plugins injoignable~\nÀ faire : " + change, false, true, page.KindAuto, page.KindNew, true},
-		"GitHub muet": {PluginCheck{State: CheckBlocked, key: whyNoIssues}, "Installation : reportée au prochain passage\nProblème : issues GitHub illisibles",
+		"GitHub muet": {PluginCheck{State: CheckBlocked, key: whyNoIssues}, "Installation : reportée à la prochaine vérification\nProblème : issues GitHub illisibles",
 			"Attention : ~issues GitHub illisibles~\nÀ faire : " + change, false, true, page.KindAuto, page.KindNew, true},
 		"montage": {PluginCheck{State: CheckBlocked, key: whyMount, Why: "fichier monté seul"}, "Installation : ~bloquée~\nProblème : !fichier monté seul!\nÀ faire : " + change,
 			"", true, true, page.KindIssue, "", false},
@@ -292,7 +292,7 @@ func TestPluginPage_AFailedInstallIsAFailureFor24HoursThenByHand(t *testing.T) {
 	failed := `
 		fail |  | !Échec! : plugin non installé
 		* fail bouncer | 1.8.1 → 1.8.5
-		  Problème : !routeur web@file désactivé (actif avant) ; toujours ainsi après 180 s!
+		  Problème : !routeur web@file désactivé (actif avant), après 180 s d'attente!
 		  En place : 1.8.1 remise, vérifiée` + plugRest
 	day := w.day(w.clock.t)
 	w.voit(s, "traefik", failed) // déjà revenu : aucune commande
@@ -346,7 +346,7 @@ func TestPluginPage_ARevertIsNeverReinstalledAndAFailedOneIsAFailure(t *testing.
 	w.voit(s, "traefik", `
 		fail |  | !Échec! : retour à 1.8.1 impossible
 		* fail bouncer | 1.8.5 → 1.8.1
-		  Problème : !routeur web@file désactivé (actif avant) ; toujours ainsi après 180 s!
+		  Problème : !routeur web@file désactivé (actif avant), après 180 s d'attente!
 		  En place : 1.8.5 remise, vérifiée
 		Historique : bouncer : retour à 1.8.1 impossible ; bouncer : 1.8.1 → 1.8.5`+plugRest)
 	w.eq(verdictText(s), "red | 1 retour en arrière a échoué")
@@ -432,9 +432,9 @@ func TestPage_ThePlannedTimeFollowsTheWindow(t *testing.T) {
 	b.clock.t = at(12, 0, 0)
 	in := c.planned(b.clock.t-60, win, false)
 	b.eq(*in, install{auto: true, now: true, at: at(2, 0, 1), window: "02:00 et 05:00"}, "prête : la nuit prochaine")
-	b.eq(*c.planned(b.clock.t-60, win, true), install{auto: true, now: true}, "critique : au prochain passage")
+	b.eq(*c.planned(b.clock.t-60, win, true), install{auto: true, now: true}, "critique : à la prochaine vérification")
 	b.eq(*c.planned(at(3, 0, 3), win, false), install{auto: true, at: at(3, 0, 3)}, "prête pendant la fenêtre")
 	b.eq(*c.planned(at(6, 0, 3), win, false), install{auto: true, at: at(2, 0, 4)}, "dans plus d'un jour : un décompte")
 	c.next = b.clock.t + 900
-	b.eq(c.planned(b.clock.t-60, textutil.Window{}, false).at, b.clock.t+900, "prête : au prochain passage, dont l'heure est connue")
+	b.eq(c.planned(b.clock.t-60, textutil.Window{}, false).at, b.clock.t+900, "prête : à la prochaine vérification, dont l'heure est connue")
 }

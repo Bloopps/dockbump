@@ -6,14 +6,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Bloopps/dockbump/internal/dockerx"
 	"github.com/Bloopps/dockbump/internal/stacks"
 )
 
 func pickCands() []*candidate {
-	db := stackSvc("app", "db", "postgres:17")
-	db.Excluded = "base de données : écartée d'office"
-	only := stackSvc("dbonly", "db", "postgres:17")
-	only.Excluded = "base de données : écartée d'office"
+	db := stackSvc("app", "db", "postgres")
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	only := stackSvc("dbonly", "db", "postgres")
+	only.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "dbonly", Services: []*stacks.Service{only}},
@@ -93,15 +94,29 @@ func TestPickListScreen(t *testing.T) {
 	keys(l, "\x1b[B", "m")
 	got := strings.Join(l.lines(palette{}, 0), "\n")
 	for _, want := range []string{
-		" ◆ Piles à suivre   ↑↓ bouger · Espace cocher · → services · m mode · d délai",
-		" │    [x] app        1 service    prévenir   3 j    db écarté (base de données)",
-		" │  > [x] edge       1 service    auto       3 j",
-		" │        dbonly     —            rien à suivre (base de données)",
-		" ╰─ 2 piles cochées · délai commun 3 jours · 1 en auto",
+		" │  ↑↓ naviguer · Espace cocher · → services · m mode · d délai",
+		" │    [x] app        1 service    Prévenir    3 j    non suivi : db (base sans version précise)",
+		" │  > [x] edge       1 service    Installer   3 j",
+		" │  Ne peuvent pas être suivies :\n │        dbonly     base sans version précise",
+		" │  2 applications sélectionnées · 1 en installation automatique",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q absent de :\n%s", want, got)
 		}
+	}
+	simple := newPickList(pickCands(), defaultDelay) // d'abord : suivre ou non, rien d'autre
+	simple.simple, simple.title = true, "1/4  Applications à suivre"
+	if keys(simple, "m", "d", "\x1b[C", "\x1b[B", " "); simple.rows[0].mode != "notify" || simple.rows[0].delay != "" || simple.rows[1].chosen {
+		t.Errorf("liste simple : %+v", simple.rows[0])
+	}
+	got = strings.Join(simple.lines(palette{flat: true}, 0), "\n")
+	want := " ◆ 1/4  Applications à suivre\n\n     [x] app        non suivi : db (base sans version précise)\n   > [ ] edge\n\n   Ne peuvent pas être suivies :\n         dbonly     base sans version précise\n\n" +
+		"   1 application sélectionnée\n   ↑↓ naviguer · Espace cocher · a tout cocher · Entrée valider · q quitter"
+	if got != want {
+		t.Errorf("liste simple :\n%s\nattendu :\n%s", got, want)
+	}
+	if simple.cur = -1; strings.Join(simple.lines(palette{flat: true}, 0), "\n") != " ◆ 1/4  Applications à suivre\n   ✓ app" {
+		t.Errorf("écran final :\n%s", strings.Join(simple.lines(palette{flat: true}, 0), "\n"))
 	}
 	for _, line := range l.lines(palette{on: true}, 30) {
 		if visible(line) >= 30 {
@@ -110,37 +125,129 @@ func TestPickListScreen(t *testing.T) {
 	}
 }
 
-// init au terminal : la liste remplace les numéros ; ce qui est coché est écrit, avec le mode choisi.
-func TestInitWithTheChecklist(t *testing.T) {
-	r := newInitRig(t)
+// screens joue init au terminal : simple, puis détaillée pour les listes ; replies : la réponse à chaque question, dans l'ordre.
+func (r *rig) screens(simple, detail func(l *pickList), replies ...int) *[]string {
+	var asked []string
 	r.env.PickStacks = func(p palette, l *pickList) error {
-		if keys(l, "\x1b[B", "\x1b[B", " ", "\x1b[A", "m", "\r") != keyDone { // other décochée, edge en auto
-			t.Fatal("liste non validée")
+		if l.simple {
+			simple(l)
+		} else {
+			detail(l)
 		}
 		return nil
 	}
-	r.env.Stdin = lines("o")
+	r.env.Choose = func(p palette, c *choice) error {
+		asked = append(asked, c.title)
+		if len(replies) == 0 {
+			return errQuit
+		}
+		c.cur, replies = replies[0], replies[1:]
+		return nil
+	}
+	return &asked
+}
+
+// init au terminal : ce qui est coché est écrit, avec le mode choisi pour chaque application.
+func TestInitWithTheChecklist(t *testing.T) {
+	r := newInitRig(t)
+	asked := r.screens(func(l *pickList) { keys(l, "\x1b[B", "\x1b[B", " ") }, // other décochée
+		func(l *pickList) {
+			if len(l.rows) != 2 || len(l.other) != 0 {
+				t.Errorf("la liste détaillée ne montre que les applications choisies : %d", len(l.rows))
+			}
+			keys(l, "\x1b[B", "m") // edge en auto
+		}, 2, 1)
+	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n\n[edge]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	r.mustNot("Piles à suivre (ex.")
-	r.must("(2 piles, dont 1 en auto)")
+	if len(*asked) != 2 { // le délai se règle dans la liste détaillée
+		t.Fatalf("questions : %q", *asked)
+	}
+	r.must("Installer            après 3 jours : edge")
 
 	r = newInitRig(t)
 	r.env.PickStacks = func(p palette, l *pickList) error { return errQuit }
 	if code := r.run("init"); code != 1 {
 		t.Fatalf("q : code %d", code)
 	}
-	r.must("init interrompu : quitté sans rien choisir")
+	r.must("Installation annulée")
 	r = newInitRig(t)
-	r.env.PickStacks = func(p palette, l *pickList) error { keys(l, "a", "\r"); return nil }
+	r.screens(func(l *pickList) { keys(l, "a") }, nil)
 	if code := r.run("init"); code != 1 {
 		t.Fatalf("tout décoché : code %d", code)
 	}
-	r.must("aucune pile retenue")
+	r.must("Aucune application n'est sélectionnée")
+}
+
+func TestChoice(t *testing.T) {
+	c := yesNo("4/4  La page ?", 1, "Texte.")
+	want := " ◆ 4/4  La page ?\n\n   Texte.\n\n     Oui\n   > Non\n\n   ↑↓ choisir · Entrée valider · q quitter"
+	if got := strings.Join(c.lines(palette{flat: true}, 0), "\n"); got != want {
+		t.Errorf("écran :\n%s", got)
+	}
+	noted := (&choice{title: "T", opts: []reply{{"Une réponse longue", "a"}, {"Courte", "b"}, {"Sans remarque", ""}}}).lines(palette{flat: true}, 80)
+	if got := strings.Join(noted[2:5], "\n"); got != "   > Une réponse longue   a\n     Courte               b\n     Sans remarque" {
+		t.Errorf("remarques alignées attendues :\n%s", got)
+	}
+	for _, k := range []string{"\x1b[A", "\x1b[A", "j", "1", "9", "x"} { // Oui, Non, Oui, Oui, inconnu, inconnu
+		if c.key(k) != keyContinue {
+			t.Fatalf("touche %q", k)
+		}
+	}
+	if c.cur != 0 || c.key("q") != keyQuit || c.key("\r") != keyDone {
+		t.Fatalf("réponse %d", c.cur)
+	}
+	if got := strings.Join(c.lines(palette{flat: true}, 0), "\n"); got != " ◆ 4/4  La page ?\n   ✓ Oui" {
+		t.Errorf("écran final :\n%s", got)
+	}
+}
+
+// Dès la première question, → ouvre une application de plusieurs services et Espace en laisse de côté ; le fichier le retient.
+func TestInitLeavesAServiceOutFromTheFirstList(t *testing.T) {
+	r := newInitRig(t)
+	r.env.Detect = func(dockerx.Runner, map[string]bool) ([]*stacks.Stack, error) {
+		return []*stacks.Stack{{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
+			{Name: "boutique", Services: []*stacks.Service{stackSvc("boutique", "migrate", "ghcr.io/x/m:1"), stackSvc("boutique", "web", "ghcr.io/x/t:1")}}}, nil
+	}
+	r.screens(func(l *pickList) {
+		screen := func() string { return strings.Join(l.lines(palette{flat: true}, 0), "\n") }
+		mustHave(t, screen(), "[x] boutique ▸   2 services", "→ services")
+		keys(l, "\x1b[B", "\x1b[C", "\x1b[B", "m", "d", " ") // m et d : seulement dans la liste détaillée
+		mustHave(t, screen(), "[x] boutique ▾   1 service sur 2", "   >     [ ] migrate", "         [x] web", "2 applications sélectionnées")
+		if got := l.answer(); got != "edge, boutique (hors migrate)" {
+			t.Errorf("réponse : %q", got)
+		}
+	}, nil, 0, 1) // tout prévenir, pas de page
+	r.env.Stdin = lines("", "")
+	if code := r.run("init"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	if got := r.read(); !strings.HasSuffix(got, "[boutique]\nmode = \"notify\"\nignorer = [\"migrate\"]\n") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	r.must("Services non suivis  boutique/migrate")
+
+	// le dernier service décoché décoche l'application ; la recocher reprend tous ses services
+	l := newPickList(groupedCands(), defaultDelay)
+	l.simple = true
+	keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", " ")
+	if b := l.rows[1]; b.chosen || b.following() {
+		t.Fatal("plus aucun service : l'application est décochée")
+	}
+	keys(l, "\x1b[D", " ")
+	if b := l.rows[1]; !b.chosen || !b.subs[0].follow || !b.subs[1].follow {
+		t.Fatal("recochée : tous ses services")
+	}
+	if one := newPickList(pickCands(), defaultDelay); true { // rien à ouvrir : pas de touche inutile
+		one.simple = true
+		if strings.Contains(strings.Join(one.lines(palette{}, 0), "\n"), "→ services") {
+			t.Error("→ n'a rien à ouvrir")
+		}
+	}
 }
 
 // boutique : web et admin partagent l'image (groupe), migrate est seul ; db est écartée d'office.
@@ -148,7 +255,7 @@ func groupedCands() []*candidate {
 	web, admin, migrate := stackSvc("boutique", "web", "ghcr.io/x/t:main"), stackSvc("boutique", "admin", "ghcr.io/x/t:main"), stackSvc("boutique", "migrate", "ghcr.io/x/m:1")
 	web.Group, admin.Group = "g1", "g1"
 	db := stackSvc("boutique", "db", "postgres:18")
-	db.Excluded = "base de données : écartée d'office"
+	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
 		{Name: "boutique", Services: []*stacks.Service{db, migrate, web, admin}},
@@ -214,11 +321,8 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 	for _, c := range groupedCands() {
 		r.world = append(r.world, c.st)
 	}
-	r.env.PickStacks = func(p palette, l *pickList) error {
-		keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", "m", "\r")
-		return nil
-	}
-	r.env.Stdin = lines("o")
+	r.screens(func(*pickList) {}, func(l *pickList) { keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", "m") }, 2, 1)
+	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -229,9 +333,9 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 	if _, err := r.env.LoadChoices(r.cfg); err != nil {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
-	r.must("(2 piles, dont 1 en auto)")
-	r.must(" │  ⚡ auto        installe seul les nouvelles versions, et vous le dit : boutique/web\n │                 boutique/admin\n")
-	r.must(" │  ➖ de côté     boutique : migrate\n")
+	r.must("✓ Réglages enregistrés")
+	r.must("Installer            après 3 jours : boutique/web,")
+	r.must("Services non suivis  boutique/migrate\n")
 }
 
 // Plusieurs touches dans une seule lecture (flèche maintenue, frappe rapide) : chacune compte ; une séquence coupée par la
@@ -297,9 +401,6 @@ func TestPickListDelay(t *testing.T) {
 	if tl.subs[0].delay != "" {
 		t.Fatalf("service revenu au délai de la pile : %q", tl.subs[0].delay)
 	}
-	if !strings.Contains(strings.Join(l.lines(palette{}, 0), "\n"), "délai commun 3 jours") {
-		t.Fatal("le délai commun figure dans le total")
-	}
 }
 
 // Le délai commun choisi au départ et ceux réglés par d arrivent dans le fichier : à la racine, dans la pile, dans
@@ -310,22 +411,15 @@ func TestInitWritesDelays(t *testing.T) {
 	for _, c := range groupedCands() {
 		r.world = append(r.world, c.st)
 	}
-	r.env.PickDelay = func(p palette, def string) (string, error) {
-		if def != "3d" {
-			t.Errorf("délai proposé : %q", def)
-		}
-		return "7d", nil
-	}
-	r.env.PickStacks = func(p palette, l *pickList) error {
+	r.env.Stdin = lines("", "")
+	// edge : 14 j ; boutique ouverte : migrate 14 j, web + admin 1 j
+	r.screens(func(*pickList) {}, func(l *pickList) {
 		if l.def != "7d" {
 			t.Errorf("délai commun de la liste : %q", l.def)
 		}
-		// edge : 14 j ; boutique ouverte : migrate 14 j, web + admin 1 j
-		keys(l, "d", "\x1b[B", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d", "\r")
-		return nil
-	}
-	r.env.Stdin = lines("o")
-	if code := r.run("init"); code != 0 {
+		keys(l, "d", "\x1b[B", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d")
+	}, 2, 1)
+	if code := r.run("init", "--delai", "7d"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	got := r.read()
@@ -336,17 +430,21 @@ func TestInitWritesDelays(t *testing.T) {
 	if _, err := r.env.LoadChoices(r.cfg); err != nil {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
-	r.must(" │  ⏳ 7 jours     avant d'installer une nouvelle version, en auto (aucune pile n'y est), sauf :\n")
-	r.must(" │     1 jour      boutique/web · boutique/admin\n")
-	r.must(" │     14 jours    edge · boutique/migrate\n")
+	r.must("   Autre délai          1 jour : boutique/web, boutique/admin\n   Autre délai          14 jours : edge, boutique/migrate\n")
 
+	r = newInitRig(t) // tout en auto : le délai est demandé, et peut être changé
+	asked := r.screens(func(*pickList) {}, nil, 1, 0, 1)
+	r.env.Stdin = lines("", "")
+	r.run("init")
+	if got := r.read(); !strings.Contains(got, "\ndelai = \"1d\"\n") || strings.Count(got, "mode = \"auto\"") != 3 {
+		t.Fatalf("questions %q, fichier :\n%s", *asked, got)
+	}
 	r = newInitRig(t)
-	r.env.PickDelay = func(palette, string) (string, error) { return "", errQuit }
-	r.env.PickStacks = func(palette, *pickList) error { t.Fatal("quitter au délai arrête tout"); return nil }
+	r.screens(func(*pickList) {}, nil, 1) // q au délai
 	if code := r.run("init"); code != 1 {
 		t.Fatalf("q au délai : code %d", code)
 	}
-	r.must("init interrompu")
+	r.must("Installation annulée")
 	if _, err := os.Stat(r.cfg); err == nil {
 		t.Fatal("q au délai : rien n'est écrit")
 	}
@@ -355,8 +453,9 @@ func TestInitWritesDelays(t *testing.T) {
 // --delai remplace la question ; une durée illisible est refusée avant tout.
 func TestInitDelayFlag(t *testing.T) {
 	r := newInitRig(t)
-	r.env.PickDelay = func(palette, string) (string, error) { t.Fatal("--delai donné : pas de question"); return "", nil }
-	if code := r.run("init", "--yes", "--delai", "1d"); code != 0 {
+	asked := r.screens(func(*pickList) {}, nil, 1, 1) // mode, page : pas de question sur le délai
+	r.env.Stdin = lines("", "")
+	if code := r.run("init", "--delai", "1d"); code != 0 || len(*asked) != 2 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	if got := r.read(); !strings.Contains(got, "\ndelai = \"1d\"\n") || strings.Contains(got, "\"3d\"") {
@@ -374,8 +473,8 @@ func TestInitDelayFlag(t *testing.T) {
 	}
 }
 
-// Plus haute que le terminal, la liste défile autour du curseur (sinon le redessin se décale) ; l'écran final, dessiné
-// une seule fois, la montre entière.
+// Plus haute que le terminal, la liste défile autour du curseur (sinon le redessin se décale) ; l'écran final ne
+// garde que la réponse.
 func TestPickListScrollsWhenTallerThanTheTerminal(t *testing.T) {
 	var sts []*stacks.Stack
 	for i := range 20 {
@@ -391,7 +490,7 @@ func TestPickListScrollsWhenTallerThanTheTerminal(t *testing.T) {
 		if len(got) > l.height-1 {
 			t.Errorf("curseur %d : %d lignes pour un terminal de %d", down, len(got), l.height)
 		}
-		if !strings.Contains(text, fmt.Sprintf("> [x] pile%02d", down)) || !strings.Contains(text, "◆ Piles à suivre") || !strings.Contains(text, "20 piles cochées") {
+		if !strings.Contains(text, fmt.Sprintf("> [x] pile%02d", down)) || !strings.Contains(text, "◆ Applications à suivre") || !strings.Contains(text, "20 applications sélectionnées") {
 			t.Errorf("curseur %d : titre, ligne du curseur et total attendus :\n%s", down, text)
 		}
 		if (down > 0) != strings.Contains(text, "│  ↑ ") || (down < 19) != strings.Contains(text, "│  ↓ ") {
@@ -399,8 +498,8 @@ func TestPickListScrollsWhenTallerThanTheTerminal(t *testing.T) {
 		}
 	}
 	l.cur = -1
-	if got := strings.Join(l.lines(palette{}, 0), "\n"); !strings.Contains(got, "pile00") || !strings.Contains(got, "pile19") {
-		t.Fatalf("écran final : la liste entière\n%s", got)
+	if got := strings.Join(l.lines(palette{}, 0), "\n"); got != " ◆ Applications à suivre\n │  ✓ 20 applications, aucune en installation automatique" {
+		t.Fatalf("écran final :\n%s", got)
 	}
 	l.height, l.cur = 0, 10
 	if len(l.lines(palette{}, 0)) < 20 {

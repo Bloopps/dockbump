@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/Bloopps/dockbump/internal/textutil"
@@ -89,6 +88,8 @@ type Service struct {
 	TraefikPlugins []traefik.Plugin
 	// PluginsMode : mode des plugins Traefik (réglage « plugins », à défaut DefaultPluginsMode du mode du service).
 	PluginsMode string
+	// Database : base de données ; la plupart n'ont pas de releases sur GitHub, et ce n'est pas à corriger.
+	Database bool
 
 	// Champs détectés (nouveau format) : pile, projet Compose, fichiers d'environnement.
 	Stack    string
@@ -120,14 +121,6 @@ func DefaultSettings() Settings {
 		GithubAPI: "https://api.github.com", AdvisoryPoll: 3600, AdvisoryLookback: 30 * 86400,
 		VersionLabel: "org.opencontainers.image.version", Cleanup: true,
 	}
-}
-
-func pyList(items []string) string {
-	parts := make([]string, len(items))
-	for i, s := range items {
-		parts[i] = textutil.Repr(s)
-	}
-	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 func isInt(v tomlmini.Value) bool { return v.Kind == tomlmini.Int }
@@ -202,7 +195,7 @@ func CheckTrusted(path string, euid int, ownerUID uint32, perm fs.FileMode) erro
 		return nil
 	}
 	if ownerUID != 0 || perm&0o022 != 0 {
-		return errf("%s doit appartenir à root et ne pas être modifiable par le groupe ou les autres (chown root:root, chmod 644 ou 600)", path)
+		return errf("Le fichier de réglages est modifiable par d'autres comptes que root.\nPour le protéger :\n  sudo chown root:root %s\n  sudo chmod 644 %s", path, path)
 	}
 	return nil
 }
@@ -213,9 +206,9 @@ func OldFile(path string) string { return filepath.Join(filepath.Dir(path), "upd
 // Absent : l'erreur d'un fichier de configuration absent, avec la commande qui le crée.
 func Absent(path string) error {
 	if _, err := os.Stat(OldFile(path)); err == nil {
-		return errf("%s, le fichier de la version 0.1, n'est plus lu : lancez « sudo dockbump init », qui reprend vos choix dans %s", OldFile(path), path)
+		return errf("Les réglages de la version 0.1 (%s) ne sont plus lus.\nPour les reprendre :\n  sudo dockbump init", OldFile(path))
 	}
-	return errf("fichier de configuration absent : %s ; lancez « sudo dockbump init », qui le crée", path)
+	return errf("dockbump n'est pas configuré : %s n'existe pas.\nPour le configurer :\n  sudo dockbump init", path)
 }
 
 // CheckTrustedFile applique CheckTrusted au fichier réel.
@@ -229,11 +222,11 @@ func CheckTrustedFile(path string) error {
 		return Absent(path)
 	}
 	if err != nil {
-		return errf("configuration illisible : %v", err)
+		return errf("Impossible de lire le fichier de réglages\n%v", err)
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return errf("%s : propriétaire illisible", path)
+		return errf("Impossible de lire le propriétaire de %s", path)
 	}
 	return CheckTrusted(path, euid, st.Uid, info.Mode().Perm())
 }

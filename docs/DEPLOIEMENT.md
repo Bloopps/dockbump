@@ -18,22 +18,19 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` pose huit questions. Les réponses conseillées pour commencer :
+`init` comporte quatre étapes. On répond avec les flèches et Entrée ; la réponse recommandée est déjà sélectionnée :
 
-| Question | Réponse |
+| Étape | Réponse |
 | --- | --- |
-| Continuer ? | `o` : il installe ses unités `systemd` et crée ses dossiers |
-| Le délai avant une installation automatique | Entrée : 3 jours |
-| Les applications à suivre | Entrée : toutes, en « prévenir » |
-| Écrire ce fichier ? | `o` : il enregistre vos choix |
-| Ce que fait le passage automatique | Entrée : suivre vos choix |
-| L'adresse des alertes | collez l'adresse du webhook (elle reste invisible) : un message de test arrive. Entrée : plus tard |
-| Vérifier automatiquement toutes les heures ? | Entrée : oui |
-| Activer la page de suivi ? | `o` si vous la voulez : `init` donne son adresse. Entrée : non, car elle n'a pas de mot de passe |
+| Applications à suivre | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services |
+| Traitement des nouvelles versions | Entrée : Prévenir, sans installer |
+| Notifications | l'adresse du webhook (saisie masquée) ; un message de test est envoyé. Entrée : configurer plus tard |
+| Activer la page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |
 
-Il ne met rien à jour et ne touche à aucun conteneur.
+Il affiche ensuite un récapitulatif et demande votre accord. Avant cet accord, rien n'est écrit sur le serveur ; `q` annule. Après, dockbump
+vérifie toutes les heures. L'installation ne met rien à jour et ne modifie aucun conteneur.
 
-Tout peut attendre : relancez `sudo dockbump init`, il repose seulement les questions restées sans réponse.
+Les notifications et la page peuvent être configurées plus tard : relancez `sudo dockbump init`, il ne repose que les questions restées sans réponse.
 
 Si un autre outil met déjà vos conteneurs à jour, arrêtez-le (`init` le signale si c'est Watchtower) : deux outils ne doivent pas gérer les mêmes services.
 
@@ -58,17 +55,17 @@ sudo chmod 600 /var/lib/dockbump/docker/config.json
 
 ## Laisser dockbump installer seul
 
-Par défaut, il prévient et c'est vous qui installez, avec `sudo dockbump now PILE --yes`. Pour une installation automatique après le délai :
+Par défaut, il prévient et c'est vous qui installez, avec `sudo dockbump now APPLICATION --yes`. Pour une installation automatique après le délai :
 
 ```sh
-sudo dockbump edit       # choisissez l'application, puis le mode « auto »
+sudo dockbump edit       # choisissez l'application, puis le mode « Installer automatiquement »
 ```
 
 - Vérifiez d'abord que vos données sont sauvegardées, et que vous savez les restaurer.
 - Commencez par les applications les moins importantes.
-- Laissez en « prévenir » ce qui vous couperait l'accès en cas de problème : proxy inverse, authentification.
+- Laissez en « Prévenir » ce qui vous couperait l'accès en cas de problème : proxy inverse, authentification.
 
-## Page de suivi
+## Page web
 
 `init` la propose. Si vous l'avez laissée pour plus tard, relancez `sudo dockbump init`, ou :
 
@@ -91,7 +88,7 @@ gh attestation verify dockbump -R Bloopps/dockbump                       # facul
 
 **Voir ce que `init` ferait**, sans rien installer de plus : `sudo dockbump --dry-run init --yes`.
 
-### Essayer sur une pile sans importance
+### Essayer sur une application sans importance
 
 Créez `/srv/essai/compose.yml` :
 
@@ -131,7 +128,7 @@ api:
 - Si `ping` ou les métriques passent déjà par l'entrée `traefik` (leur choix par défaut), ils ne répondront plus de l'extérieur.
 - Le **dossier** de la configuration doit être monté dans le conteneur, pas le fichier seul.
 
-Écrivez ensuite `plugins = "auto"` dans la table de la pile (`sudo dockbump edit`), puis `sudo dockbump validate` : il refuse tant que l'API
+Écrivez ensuite `plugins = "auto"` dans la table de l'application (`sudo dockbump edit`), puis `sudo dockbump validate` : il refuse tant que l'API
 ne répond pas.
 
 ## Mettre en pause, désinstaller
@@ -158,13 +155,13 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 | Message | Cause probable | Que faire |
 | --- | --- | --- |
 | « Exec format error », « cannot execute binary file » | machine ARM (Raspberry Pi…) | à l'étape 1, télécharger `dockbump-arm64` à la place de `dockbump` (sans changer le reste) ; `update` choisit ensuite tout seul |
-| « … doit appartenir à root » | fichier modifiable par d'autres | `sudo chown root:root` et `sudo chmod 644` sur le fichier |
+| « Le fichier de réglages est modifiable par d'autres comptes que root » | propriétaire ou droits du fichier | les deux commandes affichées avec le message |
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
-| « pile suivie introuvable » | pile arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete PILE` |
-| « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de la pile |
+| « application introuvable » | application arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete APPLICATION` |
+| « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de l'application |
 | « image introuvable sur son registre » | image construite sur l'hôte, ou privée sans identifiants | identifiants (« Images privées ») ; sinon rien à surveiller |
 | « digest distant introuvable » | limite de Docker Hub atteinte, ou `buildx` absent | attendre, ou installer `buildx` ou `regctl` |
-| « … partagent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[pile]` |
+| « … utilisent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[APPLICATION]` |
 | `verifier_url` « INATTENDU » | code attendu à corriger, ou le serveur n'atteint pas son propre nom | adapter `codes_attendus` ou l'adresse |
 | « plugins = "auto" sans API de Traefik lisible » | entrée locale ou `api.insecure` absente, Traefik pas redémarré | voir « Plugins Traefik en `auto` » ; sinon `plugins = "notify"` |
 | plugin « non installé : fichier monté seul » | la configuration de Traefik est montée comme fichier | monter son dossier |

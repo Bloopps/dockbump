@@ -88,7 +88,7 @@ func TestJournal_APullOrTagFailureChangedNothingAndSaysSo(t *testing.T) {
 	b.eq(len(j), 1)
 	b.eq(j[0].Type, state.JournalFailed)
 	b.eq(j[0].Intact, true, "rien n'a été modifié")
-	b.in("tirage", j[0].Text)
+	b.in("téléchargement impossible", j[0].Text)
 	b.eq(j[0].ToID, "")
 }
 

@@ -26,7 +26,7 @@ func TestEditorIsTheUsersChoiceThenNano(t *testing.T) {
 		err := e.runEditor("/x/config.toml")
 		return strings.TrimSpace(out.String()), err
 	}
-	if _, err := run(); err == nil || !strings.Contains(err.Error(), "aucun éditeur trouvé (nano, editor, vi)") {
+	if _, err := run(); err == nil || !strings.Contains(err.Error(), "aucun éditeur de texte n'est installé") {
 		t.Fatalf("sans éditeur : %v", err)
 	}
 	for _, s := range []struct{ install, visual, editor, want string }{

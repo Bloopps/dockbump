@@ -61,7 +61,7 @@ func (u *Updater) digestVersion(ref, digest string) string {
 		u.state.Versions[key] = &state.Version{At: u.now()}
 	case !errors.Is(err, errNoFinder):
 		u.log(fmt.Sprintf("  %s : version non retrouvée par empreinte (%s)", textutil.CleanText(image, 120), textutil.CleanText(err.Error(), 150)))
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: textutil.CleanText(image, 120), Text: "version non retrouvée sur le registre (" + textutil.CleanText(err.Error(), 150) + ")"})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: textutil.CleanText(image, 120), Text: "version introuvable sur le registre (" + textutil.CleanText(err.Error(), 150) + ")"})
 	}
 	return ""
 }

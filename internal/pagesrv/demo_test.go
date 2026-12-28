@@ -71,8 +71,8 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 	s := &page.Snapshot{Schema: page.Schema, Start: ep(now, -4*time.Minute), End: ep(now, -3*time.Minute), Cmd: "run",
 		Settings: []string{"Installation : automatique après 3 jours, 6 h pour un correctif grave", "Alertes : Discord"},
 		Timer:    &page.Timer{Active: "active", Next: ep(now, 52*time.Minute), Mode: "run"},
-		Off: &page.Off{Sum: "essai et 3 services", Rows: []page.OffRow{{Label: "Arrêtée", Text: "essai"}, {Label: "Bases de données", Text: "cloud/db, cloud/redis"},
-			{Label: "Construites ici", Text: "outils/site"}}}}
+		Off: &page.Off{Sum: "1 application et 3 services", Items: []page.OffItem{{Name: "cloud/db", Why: "Base de données sans version précise"},
+			{Name: "cloud/redis", Why: "Version figée dans le compose"}, {Name: "essai", Why: "Application arrêtée"}, {Name: "outils/site", Why: "Image construite sur ce serveur"}}}}
 	soon := func(name, from, to string, d time.Duration) {
 		a, e := demoAuto(now, name, from, to, d)
 		s.Apps, s.Plan = append(s.Apps, a), append(s.Plan, e)

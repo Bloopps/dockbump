@@ -52,7 +52,7 @@ func (e *Exec) DryRun() bool { return e.Dry }
 // Run lance la commande sans shell.
 func (e *Exec) Run(argv []string, mutating bool, timeout time.Duration) Result {
 	if mutating && e.Dry {
-		e.Log("[simulation] " + JoinArgs(argv))
+		e.Log("Simulation, non exécuté : " + JoinArgs(argv))
 		return Result{}
 	}
 	rc, out, errText := execute(argv, e.Env, timeout)

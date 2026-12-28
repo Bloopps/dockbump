@@ -49,12 +49,12 @@ func (m *menu) title() string {
 // keysHelp : les touches utiles sur la ligne r.
 func (m *menu) keysHelp(r menuRow) string {
 	sc := m.top()
-	keys := []string{"↑↓ bouger"}
+	keys := []string{"↑↓ naviguer"}
 	add := func(s string) { keys = append(keys, s) }
 	switch {
 	case !r.pick:
 	case r.act != nil:
-		add("Entrée le faire")
+		add("Entrée valider")
 	case sc.kind == screenHome && r.stack != nil && r.stack.on:
 		add("Entrée ouvrir")
 		add("m mode")
@@ -86,7 +86,7 @@ func (m *menu) keysHelp(r menuRow) string {
 		}
 	}
 	if r.set != nil && sc.kind != screenHome && sc.kind != screenList && m.cur[r.t.scopes()[0]][r.set.key] != nil {
-		add("r remettre par défaut")
+		add("r valeur par défaut")
 	}
 	add("s enregistrer")
 	if len(m.screens) > 1 {
@@ -98,15 +98,16 @@ func (m *menu) keysHelp(r menuRow) string {
 }
 
 func (m *menu) lines(p palette, width int) []string {
-	inner := 0
-	if width > 0 {
-		inner = max(1, width-5)
-	}
+	p = p.screen(width, wideFrame)
+	inner := p.room(width, 5)
 	aside := ""
 	if n := m.changeCount(); n > 0 {
 		aside = fmt.Sprintf("%d %s", n, plural(n, "changement", "changements"))
 	}
-	out := []string{fit(p.title(m.title(), ""), "   "+p.wrap("33", aside), width), p.bar("")}
+	out := []string{fit(p.title(m.title(), ""), "   "+p.warn(aside), width), p.bar("")}
+	if p.frame {
+		out[0] = p.top(p.badge()+" "+p.wrap("1", m.title()), p.warn(aside))
+	}
 	sc := m.top()
 	rows := m.rows()
 	sc.cur = m.valid(rows, sc.cur, 1)
@@ -114,6 +115,8 @@ func (m *menu) lines(p palette, width int) []string {
 	for _, r := range rows {
 		if r.value != "" || r.note != "" {
 			labelW = max(labelW, utf8.RuneCountInString(r.label))
+		}
+		if r.note != "" { // une valeur longue sans note ne pousse pas les notes des autres hors du cadre
 			valueW = max(valueW, utf8.RuneCountInString(textutil.CleanText(r.value, 200)))
 		}
 	}
@@ -125,16 +128,16 @@ func (m *menu) lines(p palette, width int) []string {
 			out = append(out, p.bar(""))
 			continue
 		}
-		ptr, label := "  ", textutil.CleanText(r.label, 200)
+		here, label := i == sc.cur && r.pick, textutil.CleanText(r.label, 200)
 		value := textutil.CleanText(r.value, 200)
 		changeable := r.set != nil && (len(r.set.opts) > 0 || r.set.kind == kindBool)
 		if r.value != "" || r.note != "" {
 			label = padTo(label, labelW)
 		}
 		shown := "  " + value + "  "
-		if i == sc.cur && r.pick {
+		if here {
 			cur, curLine = r, len(out)
-			ptr, label = p.wrap("1;36", "> "), p.wrap("1;36", label)
+			label = p.picked(label)
 			if changeable && sc.kind != screenHome {
 				shown = "‹ " + value + " ›"
 			}
@@ -142,7 +145,7 @@ func (m *menu) lines(p palette, width int) []string {
 			label = p.dim(label)
 		}
 		if r.value == "" && r.note == "" {
-			out = append(out, p.bar(fit(ptr+label, "", inner)))
+			out = append(out, p.bar(p.row(here, fit(label, "", less(inner, 2)))))
 			continue
 		}
 		pad := strings.Repeat(" ", max(0, valueW+4-visible(shown)))
@@ -155,7 +158,7 @@ func (m *menu) lines(p palette, width int) []string {
 		} else {
 			note = p.dim(note)
 		}
-		out = append(out, p.bar(fit(ptr+label+" "+shown, pad+" "+note, inner)))
+		out = append(out, p.bar(p.row(here, fit(label+" "+shown, pad+" "+note, less(inner, 2)))))
 	}
 
 	foot := []string{p.bar("")}
@@ -165,21 +168,23 @@ func (m *menu) lines(p palette, width int) []string {
 		}
 	}
 	if in := m.input; in != nil {
-		wrap(in.ask+" :", p.cyan)
+		wrap(in.ask+" :", p.accent)
 		foot = append(foot, p.bar(tail(textutil.CleanText(in.buf, 500), inner-3)+p.wrap("7", " ")))
 		if in.err != "" {
 			wrap("✗ "+in.err, p.bad)
 		}
-		foot = append(foot, p.end(fit(p.dim("Entrée valider · Échap annuler"), "", inner)))
-		return scrollWindow(p, m.height, out, curLine, foot)
+		return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, []string{"Entrée valider", "Échap annuler"}, inner))
 	}
 	if h := cur.help; h != "" {
 		if cur.set == nil || sc.kind == screenHome || sc.kind == screenList {
 			wrap(h, p.dim)
 		} else {
-			wrap(h+" ("+cur.set.key+" dans le fichier)", p.dim)
+			if cur.set.adv { // la clé sert à qui modifie aussi le fichier
+				h += " (" + cur.set.key + " dans le fichier de réglages)"
+			}
+			wrap(h, p.dim)
 			if o := cur.set.optionHelp(m.value(m.cur, cur.t.scopes()[0], cur.set)); o != h {
-				wrap("→ "+cur.value+" : "+lowerFirst(o), p.cyan)
+				wrap("→ "+cur.value+" : "+lowerFirst(o), p.accent)
 			}
 			if why := m.blocked(cur.t, cur.set, "auto"); why != "" && m.msg != why {
 				wrap(why, p.dim)
@@ -190,15 +195,26 @@ func (m *menu) lines(p palette, width int) []string {
 		wrap(m.msg, p.warn)
 	}
 	foot = append(foot, p.bar(""))
-	ks := wrapItems(strings.Split(m.keysHelp(cur), " · "), " · ", inner-1)
+	return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, strings.Split(m.keysHelp(cur), " · "), inner))
+}
+
+// keysFoot termine l'écran par les touches utiles.
+func (m *menu) keysFoot(p palette, foot, names []string, inner int) []string {
+	if p.frame && m.input != nil {
+		foot = append(foot, p.bar(""))
+	}
+	ks := p.keys(names, inner-1)
 	for i, l := range ks {
-		if i < len(ks)-1 {
-			foot = append(foot, p.bar(p.dim(l)))
+		if l = fit(l, "", inner); i < len(ks)-1 || p.frame {
+			foot = append(foot, p.bar(l))
 		} else {
-			foot = append(foot, p.end(p.dim(l)))
+			foot = append(foot, p.end(l))
 		}
 	}
-	return scrollWindow(p, m.height, out, curLine, foot)
+	if p.frame {
+		foot = append(foot, p.end(""))
+	}
+	return foot
 }
 
 func lowerFirst(s string) string {
@@ -214,12 +230,23 @@ func tail(s string, width int) string {
 	return s
 }
 
+// paint : un texte dans la couleur de son mode : prévenir en bleu, installer en jaune, ignorer estompé.
+func (p palette) paint(mode, s string) string {
+	switch mode {
+	case "notify":
+		return p.accent(s)
+	case "auto":
+		return p.warn(s)
+	}
+	return p.dim(s)
+}
+
 // valueColor : prévenir en bleu, auto en jaune (il installe), le reste estompé.
 func (p palette) valueColor(s, value string) string {
 	switch value {
-	case "prévenir", "prévenir, sans contrôles":
-		return p.wrap("34", s)
-	case "auto":
+	case "Prévenir", "Prévenir, sans contrôles":
+		return p.accent(s)
+	case "Installer automatiquement":
 		return p.warn(s)
 	}
 	return p.dim(s)
@@ -264,12 +291,11 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		return 0, err
 	}
 	if _, err := checkChoices(orig); err != nil {
-		log("le fichier est invalide : " + err.Error())
-		log("à corriger dans le fichier lui-même : sudo dockbump edit --fichier")
+		log(newPalette(env).failure("Le fichier de réglages n'est pas valide.\n" + err.Error() + "\nPour le corriger :\n  sudo dockbump edit --fichier"))
 		return 1, nil
 	}
 	pal := newPalette(env)
-	log(pal.dim("Détection des applications…"))
+	log(pal.dim(" Détection des applications…"))
 	run := env.NewRunner(g.dryRun, func(string) {})
 	detected, err := env.Detect(run, nil)
 	if err != nil {
@@ -281,7 +307,8 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	}
 	if len(sub.names) > 0 {
 		if !m.openStack(sub.names[0]) {
-			log(fmt.Sprintf("%s n'est pas suivie (sudo dockbump add la suit)", textutil.CleanText(sub.names[0], 64)))
+			name := textutil.CleanText(sub.names[0], 64)
+			log(pal.failure("L'application " + name + " n'est pas suivie.\nPour la suivre :\n  sudo dockbump add " + name))
 			return 1, nil
 		}
 	}
@@ -291,7 +318,7 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			if !errors.Is(err, errQuit) {
 				return 0, err
 			}
-			log("quitté, rien n'est écrit")
+			log(" Rien n'a été modifié.")
 			return 0, nil
 		}
 		text, err := m.apply(string(orig))
@@ -299,7 +326,7 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			_, err = checkChoices([]byte(text))
 		}
 		if err != nil {
-			m.msg = "Rien n'est écrit : " + err.Error()
+			m.msg = "Rien n'a été enregistré : " + err.Error()
 			continue
 		}
 		log("")
@@ -307,19 +334,19 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			log(l)
 		}
 		if !g.dryRun && !sub.flags["--yes"] && !pr.yes("Enregistrer ?") {
-			m.msg = "Rien n'est écrit. Vos changements sont toujours là."
+			m.msg = "Rien n'a été enregistré. Vos changements sont toujours là."
 			continue
 		}
 		locked := false
 		code, err := withConfigLock(p, func(string) {}, func(now []byte) (int, error) {
 			locked = true
 			if string(now) != string(orig) {
-				log("refusé : la configuration a changé pendant l'édition, rien n'est écrit (relancez edit)")
+				log(pal.failure(changedText + "\nPour recommencer :\n  sudo dockbump edit"))
 				return 1, nil
 			}
-			code, err := applyEditShown(env, g, p.Config, pr, true, now, []byte(text), log, func() {}, "")
+			code, err := applyEdit(env, g, p.Config, pr, true, now, []byte(text), log, func() {})
 			if gone := m.removed(); err == nil && code == 0 && !g.dryRun && len(gone) > 0 {
-				err = purgeState(p.State, gone, log)
+				err = purgeState(p.State, gone)
 			}
 			return code, err
 		})
@@ -327,11 +354,11 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			return 0, err
 		}
 		if !locked {
-			m.msg = "Un passage est en cours, rien n'est écrit : réessayez dans un instant (touche s)."
+			m.msg = "Une vérification est en cours. Appuyez de nouveau sur s dans un instant."
 			continue
 		}
 		if code == 0 && !g.dryRun {
-			log(pal.ok("✓ enregistré") + " : pris en compte au prochain passage")
+			log(pal.success(savedText))
 			scheduleHint(env, run, pal, log)
 		}
 		return code, nil

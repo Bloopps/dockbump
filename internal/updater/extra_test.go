@@ -40,7 +40,7 @@ func TestExtra_AnAlertWhoseDeliveryFailedIsSentAgainThenOnlyOnce(t *testing.T) {
 	real := u.notifier.Post
 	u.notifier.Post = func(url string, body []byte, headers map[string]string) error { return errString("réseau coupé") }
 	b.cycle(u, true)
-	b.in("notification non envoyée", b.logtext())
+	b.in("n'a pas pu être envoyé", b.logtext())
 	if len(u.state.Alerts) != 0 {
 		t.Fatalf("une alerte non envoyée ne doit pas être inscrite dans l'état : %v", u.state.Alerts)
 	}

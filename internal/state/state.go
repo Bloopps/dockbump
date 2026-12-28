@@ -304,9 +304,9 @@ func Load(path string) (*State, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
 	}
-	unreadable := &Error{Msg: fmt.Sprintf("état illisible : %s (le déplacer pour repartir de zéro)", path)}
+	unreadable := &Error{Msg: fmt.Sprintf("L'historique de dockbump est illisible : %s\nPour repartir d'un historique vide :\n  sudo mv %s %s.illisible", path, path, path)}
 	if errors.Is(err, fs.ErrPermission) { // le fichier va bien : rien à déplacer
-		return nil, &Error{Msg: fmt.Sprintf("état illisible : %s : droits insuffisants, relancer avec sudo", path)}
+		return nil, &Error{Msg: fmt.Sprintf("L'historique de dockbump n'est lisible que par root : %s\nRelancez la commande avec sudo.", path)}
 	}
 	if err != nil {
 		return nil, unreadable
@@ -315,17 +315,17 @@ func Load(path string) (*State, error) {
 	if err := json.Unmarshal(data, &top); err != nil {
 		var generic any
 		if json.Unmarshal(data, &generic) == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide : %s", path)} // JSON valide, mais pas un objet
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide : %s", path)} // JSON valide, mais pas un objet
 		}
 		return nil, unreadable
 	}
 	version := 0
 	if raw, ok := top["schema"]; ok {
 		if json.Unmarshal(raw, &version) != nil || version < 0 {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (schema) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (schema) : %s", path)}
 		}
 		if version > CurrentSchema {
-			return nil, &Error{Msg: fmt.Sprintf("l'état %s est au format %d, plus récent que celui de cette version de l'outil (%d) : lancer `sudo dockbump update`", path, version, CurrentSchema)}
+			return nil, &Error{Msg: fmt.Sprintf("L'historique a été écrit par une version plus récente de dockbump (format %d, attendu : %d au plus).\nPour mettre dockbump à jour :\n  sudo dockbump update", version, CurrentSchema)}
 		}
 	}
 	for _, f := range []struct {
@@ -338,34 +338,34 @@ func Load(path string) (*State, error) {
 		}
 		// « null » n'est ni un objet ni une liste : refusé comme tout mauvais type (comme en Python).
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, f.dst) != nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (%s) : %s", f.key, path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (%s) : %s", f.key, path)}
 		}
 	}
 	s.init()
 	// Un élément « null » dans une table (images, caches) est un état invalide.
 	for _, v := range s.Images {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (images) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (images) : %s", path)}
 		}
 	}
 	for _, v := range s.Versions {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (versions) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (versions) : %s", path)}
 		}
 	}
 	for _, v := range s.Repos {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (repos) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (repos) : %s", path)}
 		}
 	}
 	for _, v := range s.Stacks {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (stacks) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (stacks) : %s", path)}
 		}
 	}
 	for _, v := range s.Advisories {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (advisories) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (advisories) : %s", path)}
 		}
 		if v.Items == nil {
 			v.Items = []textutil.Advisory{}
@@ -373,7 +373,7 @@ func Load(path string) (*State, error) {
 	}
 	for _, v := range s.GlobalAdvisories {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (global_advisories) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (global_advisories) : %s", path)}
 		}
 		if v.Items == nil {
 			v.Items = []textutil.Advisory{}
@@ -381,7 +381,7 @@ func Load(path string) (*State, error) {
 	}
 	for _, v := range s.Releases {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (releases) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (releases) : %s", path)}
 		}
 		if v.Items == nil {
 			v.Items = []textutil.Release{}
@@ -389,7 +389,7 @@ func Load(path string) (*State, error) {
 	}
 	for _, v := range s.Issues {
 		if v == nil {
-			return nil, &Error{Msg: fmt.Sprintf("état invalide (issues) : %s", path)}
+			return nil, &Error{Msg: fmt.Sprintf("Historique de dockbump non valide (issues) : %s", path)}
 		}
 		if v.Items == nil {
 			v.Items = []textutil.Issue{}
@@ -399,7 +399,7 @@ func Load(path string) (*State, error) {
 	if version < CurrentSchema {
 		for v := version; v < CurrentSchema; v++ {
 			if err := migrations[v](s); err != nil {
-				return nil, &Error{Msg: fmt.Sprintf("migration de l'état %d -> %d impossible : %v", v, v+1, err)}
+				return nil, &Error{Msg: fmt.Sprintf("Conversion de l'historique impossible (format %d vers %d) : %v", v, v+1, err)}
 			}
 		}
 		s.migratedFrom = version
@@ -484,7 +484,7 @@ func (s *State) Save() error {
 	if s.migratedFrom >= 0 {
 		if old, err := os.ReadFile(s.path); err == nil {
 			if err := os.WriteFile(fmt.Sprintf("%s.v%d.bak", s.path, s.migratedFrom), old, 0o600); err != nil {
-				return fmt.Errorf("sauvegarde de l'ancien état impossible, rien n'est écrit : %w", err)
+				return fmt.Errorf("Sauvegarde de l'historique impossible, rien n'est écrit : %w", err)
 			}
 		}
 		s.migratedFrom = -1

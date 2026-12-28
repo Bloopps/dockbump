@@ -119,10 +119,10 @@ func replaceUnit(env *Env, c unitChange) (string, error) {
 		backup = fmt.Sprintf("%s.bak-%s-%d", c.path, env.Now().Format("20060102-150405"), i)
 	}
 	if err := writeFileAtomic(backup, []byte(c.old), info.Mode().Perm()); err != nil {
-		return "", fmt.Errorf("sauvegarde impossible, rien n'est écrit : %w", err)
+		return "", fmt.Errorf("Copie de l'ancien fichier impossible, rien n'a été modifié : %w", err)
 	}
 	if err := writeFileAtomic(c.path, []byte(c.new), info.Mode().Perm()); err != nil {
-		return "", fmt.Errorf("écriture impossible (l'ancienne unité est intacte) : %w", err)
+		return "", fmt.Errorf("Écriture impossible, l'ancienne unité est conservée : %w", err)
 	}
 	return backup, nil
 }
@@ -130,20 +130,20 @@ func replaceUnit(env *Env, c unitChange) (string, error) {
 // offerPageUnit propose de poser la page de suivi (absente) : aperçu, confirmation, dossier page/ puis unité. Elle n'est ni
 // activée ni démarrée : c'est au propriétaire de le décider. Renvoie vrai si l'unité a été écrite.
 func offerPageUnit(env *Env, g globals, p *prompter, yes bool, c unitChange, log func(string)) (bool, error) {
-	log(fmt.Sprintf("unité systemd %s : absente (page de suivi des mises à jour, facultative)", c.path))
+	log("Page web (facultative) : l'unité systemd " + c.path + " n'est pas installée. Contenu proposé :")
 	fmt.Fprint(env.Stdout, unifiedDiff(c.path, "", c.new))
 	if g.dryRun {
-		log("[simulation] rien n'est écrit")
+		log("Simulation : rien n'a été modifié.")
 		return false, nil
 	}
-	if !yes && !p.yes("Installer cette unité (elle ne sera ni activée ni démarrée) ?") {
-		log("page de suivi non installée : " + c.path)
+	if !yes && !p.yes("Installer cette unité sans l'activer ?") {
+		log("La page web n'a pas été installée.")
 		return false, nil
 	}
 	if err := installPageUnit(env, g, c); err != nil {
 		return false, err
 	}
-	log("✓ " + c.path + " installée ; pour l'activer : sudo systemctl enable --now " + pageUnit)
+	log("✓ Unité installée : " + c.path + "\nPour activer la page web :\n  sudo systemctl enable --now " + pageUnit)
 	return true, nil
 }
 
@@ -170,6 +170,7 @@ func ensurePageDir(p paths.Paths) error {
 // migrateUnits propose, unité par unité, de remplacer l'unité installée par la version fournie : aperçu des différences,
 // confirmation, sauvegarde de l'ancienne, écriture atomique, puis `systemctl daemon-reload`. Renvoie le code de sortie.
 func migrateUnits(env *Env, g globals, p *prompter, yes bool, changes []unitChange, log func(string)) (int, error) {
+	log = newPalette(env).styled(log)
 	changed := false
 	for _, c := range changes {
 		if c.create {
@@ -180,30 +181,30 @@ func migrateUnits(env *Env, g globals, p *prompter, yes bool, changes []unitChan
 			changed = changed || ok
 			continue
 		}
-		log(fmt.Sprintf("unité systemd %s : version plus ancienne que celle de cet outil (%d)", c.path, deploy.UnitVersion))
+		log("L'unité systemd " + c.path + " vient d'une version précédente de dockbump. Changements proposés :")
 		fmt.Fprint(env.Stdout, unifiedDiff(c.path, c.old, c.new))
 		if g.dryRun {
-			log("[simulation] rien n'est écrit")
+			log("Simulation : rien n'a été modifié.")
 			continue
 		}
-		if !yes && !p.yes("Remplacer cette unité (vos adaptations seraient perdues ; une sauvegarde est faite) ?") {
-			log("unité laissée telle quelle : " + c.path)
+		if !yes && !p.yes("Remplacer cette unité ? Vos adaptations seront perdues, l'ancien fichier sera copié.") {
+			log("L'unité n'a pas été modifiée : " + c.path)
 			continue
 		}
 		backup, err := replaceUnit(env, c)
 		if err != nil {
 			return 0, err
 		}
-		log(fmt.Sprintf("✓ %s remplacée (sauvegarde : %s)", c.path, backup))
+		log(fmt.Sprintf("✓ Unité remplacée : %s\nCopie de l'ancien fichier : %s", c.path, backup))
 		changed = true
 	}
 	if changed {
 		run := env.NewRunner(false, log)
 		if r := run.Run([]string{"systemctl", "daemon-reload"}, true, 60*time.Second); r.RC != 0 {
-			log("systemctl daemon-reload a échoué (" + shortErr(r) + ") : lancer `sudo systemctl daemon-reload`")
+			log("✗ systemd n'a pas pu être rechargé (" + shortErr(r) + ").\nPour le recharger :\n  sudo systemctl daemon-reload")
 			return 1, nil
 		}
-		log("✓ systemctl daemon-reload (le minuteur garde son état ; rien d'autre n'est redémarré)")
+		log("✓ systemd est rechargé. Aucun service n'a été redémarré.")
 	}
 	return 0, nil
 }

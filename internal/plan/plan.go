@@ -19,7 +19,7 @@ type Skip struct {
 }
 
 // Result : services suivis (dans l'ordre : piles du fichier, puis ordre de mise à jour de chaque pile), services
-// écartés, et problèmes de pile (pile suivie introuvable, table d'un service absent).
+// écartés, et problèmes de pile (application introuvable, table d'un service absent).
 type Result struct {
 	Services []*config.Service
 	Skipped  []Skip
@@ -48,7 +48,7 @@ func Build(ch *config.Choices, detected []*stacks.Stack, traefikOf TraefikFunc) 
 		st := byName[sc.Name]
 		if st == nil {
 			res.Problems = append(res.Problems, Skip{sc.Name,
-				"pile suivie introuvable : aucun conteneur de ce projet Compose sur l'hôte (arrêtée par « down », supprimée, ou renommée ?)"})
+				"application introuvable : aucun conteneur ne lui correspond. Elle a peut-être été arrêtée, supprimée ou renommée"})
 			continue
 		}
 		if st.Problem != "" {
@@ -61,7 +61,7 @@ func Build(ch *config.Choices, detected []*stacks.Stack, traefikOf TraefikFunc) 
 		for _, name := range sc.SvcOrder {
 			if !known[name] {
 				res.Problems = append(res.Problems, Skip{config.FullName(sc.Name, name),
-					fmt.Sprintf("table [%s.%s] : la pile n'a pas de service %s (services : %s)", sc.Name, name, name, strings.Join(serviceNames(st), ", "))})
+					fmt.Sprintf("table [%s.%s] : l'application n'a pas de service %s. Ses services : %s", sc.Name, name, name, strings.Join(serviceNames(st), ", "))})
 			}
 		}
 		seen := StackSeen{}
@@ -70,13 +70,17 @@ func Build(ch *config.Choices, detected []*stacks.Stack, traefikOf TraefikFunc) 
 			full := config.FullName(sc.Name, d.Name)
 			switch {
 			case slices.Contains(sc.Ignorer, d.Name):
-				res.Skipped = append(res.Skipped, Skip{full, "listé dans « ignorer »"})
+				res.Skipped = append(res.Skipped, Skip{full, "choisi dans les réglages"})
 				continue
 			case d.Excluded != "":
 				res.Skipped = append(res.Skipped, Skip{full, d.Excluded})
 				continue
 			}
-			svc := service(ch.Resolve(sc.Name, d.Name), st, d, groups[d.Group])
+			rules := ch.Resolve(sc.Name, d.Name)
+			if d.Database && rules.Mode == "auto" && !ch.OwnMode(sc.Name, d.Name) { // une base ne s'installe seule que si on l'a demandé pour elle
+				rules.Mode = "notify"
+			}
+			svc := service(rules, st, d, groups[d.Group])
 			if d.Problem == "" && stacks.IsTraefik(d.Image) && len(d.Containers) > 0 && traefikOf != nil {
 				ti := traefikOf(d.Containers[0].ID)
 				svc.TraefikConfig, svc.TraefikPlugins = ti.ConfigFile, ti.ArgPlugins
@@ -119,8 +123,8 @@ func checkGroups(services []*config.Service) {
 		}
 		for _, s := range list {
 			if s.Problem == "" {
-				s.Problem = fmt.Sprintf("%s partagent la même image et sont mis à jour ensemble : mode, delai, fenetre, depot, "+
-					"garder_ancienne_image et réglages de sécurité doivent être les mêmes (écrivez-les dans [%s] plutôt que par service)",
+				s.Problem = fmt.Sprintf("%s utilisent la même image et sont mis à jour ensemble : leurs réglages doivent être identiques. "+
+					"Écrivez-les pour l'application [%s] plutôt que par service",
 					strings.ReplaceAll(strings.TrimPrefix(g, s.Stack+"/"), "+", ", "), s.Stack)
 			}
 		}
@@ -157,7 +161,7 @@ func service(e config.Effective, st *stacks.Stack, d *stacks.Service, group stri
 		Mode: e.Mode, Cooldown: e.Delai, Group: group, HealthTimeout: e.AttenteSante, Window: e.Fenetre,
 		SmokeURL: e.VerifierURL, SmokeExpect: e.Codes, Advisories: e.Depot, MinSeverity: e.SeveriteMin,
 		SecurityCooldown: e.DelaiSecurite, SecurityPolicy: e.Securite, Cleanup: !e.Garder,
-		ReleaseNotes: e.Notes, ReleaseNotesIgnore: e.NotesIgnorer, Problem: d.Problem, PluginsMode: e.Plugins,
+		ReleaseNotes: e.Notes, ReleaseNotesIgnore: e.NotesIgnorer, Problem: d.Problem, PluginsMode: e.Plugins, Database: d.Database,
 	}
 	if svc.PluginsMode == "" {
 		svc.PluginsMode = config.DefaultPluginsMode(e.Mode)
@@ -168,7 +172,7 @@ func service(e config.Effective, st *stacks.Stack, d *stacks.Service, group stri
 		}
 	}
 	if svc.Problem == "" && d.Location.WorkDir == "" {
-		svc.Problem = "emplacement de la pile inconnu"
+		svc.Problem = "dossier de l'application inconnu"
 	}
 	return svc
 }

@@ -49,8 +49,9 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` asks you a few questions: which applications to follow, where to send the alerts, and whether you want the status page. It updates
-nothing. A question can wait: run `sudo dockbump init` again later.
+`init` asks you four questions: the applications to follow, how to handle new versions, the notification address, and whether to enable
+the status page. It shows a summary before installing, and updates nothing. Notifications and the page can be set up later: run
+`sudo dockbump init` again.
 
 > [!IMPORTANT]
 > If another tool already updates your containers, stop it: two tools must not manage the same applications.
@@ -67,15 +68,15 @@ Every question is explained in the [installation guide](docs/DEPLOIEMENT.md) (in
 | pause, then resume | `sudo dockbump hold blog`, `sudo dockbump unhold blog` |
 | change the settings, in a menu | `sudo dockbump edit` |
 
-## Tell me, or install alone
+## Notify me or install automatically
 
-At first, every application is in "tell me" mode. With `sudo dockbump edit`, you choose for each one:
+At first, every application is in "Prévenir" (notify me) mode. With `sudo dockbump edit`, you choose for each one:
 
 | Mode | New version | Fix for a serious vulnerability |
 | --- | --- | --- |
-| **prévenir** (tell me) | a message, you install | a message, you install |
-| **auto** | installed after 3 days | installed after 6 hours |
-| **ne rien faire** (do nothing) | nothing | nothing |
+| **Prévenir** (notify me) | a message, you install | a message, you install |
+| **Installer automatiquement** (install automatically) | installed after 3 days | installed after 6 hours |
+| **Ignorer** (ignore) | nothing | nothing |
 
 The 3 days can be changed, and you can limit installations to certain hours, at night for example.
 
@@ -83,8 +84,10 @@ The 3 days can be changed, and you can limit installations to certain hours, at 
 
 - **Back up your data.** dockbump updates applications, it does not back anything up. If the new version converted its database, the old one
   may refuse to start.
-- **A failed update is not undone by itself.** You get an alert, and `revert` puts the old version back.
-- **Databases are never updated**, nor are images built on your server or pinned by digest (`@sha256:…`).
+- **A failed update is not undone by itself.** You get a notification, and `revert` puts the old version back.
+- **A database never moves to another major version**: dockbump follows it only if its version is written in the compose file
+  (`postgres:17`, not `postgres:latest`). It notifies you, and installs on its own only if you choose so for that database.
+- **Not followed**: images built on your server and images pinned by digest (`@sha256:…`).
 - **The status page has no password.** It is optional and cannot change anything, but your whole local network can see it.
 - Podman and the old `docker-compose` command are not supported.
 

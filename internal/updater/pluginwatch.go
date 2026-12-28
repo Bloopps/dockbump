@@ -50,15 +50,15 @@ func (u *Updater) watchInstalled(e *Eval, p traefik.Plugin, repo string) *Plugin
 		u.issuesFrom[repo] = since
 	}
 	back := revertPluginCmd(svc.Name, p.Name)
-	head := fmt.Sprintf("plugin %s %s installé le %s : surveillance des issues jusqu'au %s", name, ev.To, dayMonth(ev.At), dayMonth(ev.At+pluginWatchPeriod))
+	head := fmt.Sprintf("plugin %s %s installé le %s, surveillé jusqu'au %s", name, ev.To, dayMonth(ev.At), dayMonth(ev.At+pluginWatchPeriod))
 	issues, ok, more := u.pluginIssues(repo, u.issuesPeriod(repo, since))
 	switch {
 	case !ok: // passager (limite de débit de GitHub)
 		w.Unread = true
-		u.add(secRead, Fact{Mark: MarkInfo, Who: svc.Name, Text: head + ", issues illisibles (nouvel essai au prochain passage)"})
+		u.add(secRead, Fact{Mark: MarkInfo, Who: svc.Name, Text: head + ". Problèmes signalés illisibles, nouvel essai à la prochaine vérification"})
 		return w
 	case more:
-		w.Undecided = fmt.Sprintf("plus de %d issues : impossible de conclure", maxIssuesPage)
+		w.Undecided = fmt.Sprintf("plus de %d problèmes signalés : à vérifier à la main", maxIssuesPage)
 		w.List = page.IssuesURL(repo)
 		u.add(secRead, Fact{Mark: MarkWarn, Who: svc.Name, Text: head + ", " + w.Undecided, More: []string{back}})
 		return w
@@ -67,12 +67,12 @@ func (u *Updater) watchInstalled(e *Eval, p traefik.Plugin, repo string) *Plugin
 	w.Issues = u.blockingIssues(repo, issues, since, pub, ev.To)
 	for _, wi := range w.Issues {
 		found = append(found, wi.Why)
-		title := "Plugin Traefik installé : " + wi.Why + " (" + name
+		title := "Plugin Traefik à surveiller : " + wi.Why + " (" + name
 		if svc.Name != name {
 			title += ", " + svc.Name
 		}
 		title += ")"
-		lines := []string{fmt.Sprintf("%s %s, installé par l'outil le %s : %s depuis.", name, ev.To, dayMonth(ev.At), wi.Why),
+		lines := []string{fmt.Sprintf("%s %s, installé par dockbump le %s : %s depuis.", name, ev.To, dayMonth(ev.At), wi.Why),
 			"« " + wi.Title + " »"}
 		if wi.URL != "" {
 			lines = append(lines, "Lien : "+wi.URL)

@@ -123,6 +123,6 @@ func (u *Updater) writePage(apply bool, start int64, exit int, evals []*Eval) {
 	}
 	if err := page.Write(u.pageDir, u.pageSnapshot(cmd, start, exit, evals)); err != nil {
 		u.log(fmt.Sprintf("  page : instantané non écrit (%v)", err))
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: "page", Text: "instantané de la page non écrit : " + fmt.Sprint(err)})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: "page", Text: "la page web n'a pas pu être mise à jour : " + fmt.Sprint(err)})
 	}
 }

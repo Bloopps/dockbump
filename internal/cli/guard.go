@@ -68,7 +68,7 @@ func brokenConfig(env *Env, g globals, cmd string, ce *config.Error, log func(st
 		return
 	}
 	n := notify.New(url, format, log, false)
-	if !n.Send("dockbump : passages arrêtés", msg+"\nAucune version n'est vérifiée ni installée en attendant.", "error") {
+	if !n.Send("dockbump : vérifications arrêtées", msg+"\nAucune version n'est vérifiée ni installée tant que le problème n'est pas corrigé.", "error") {
 		_ = os.Remove(mark) // pas parti : le prochain passage réessaie
 	}
 }

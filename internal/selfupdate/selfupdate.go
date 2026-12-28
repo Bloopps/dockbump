@@ -122,7 +122,7 @@ func SameLine(tag, current string) bool {
 func Latest(d Deps) (string, error) {
 	raw, err := d.Fetch(fmt.Sprintf("%s/repos/%s/releases/latest", d.APIBase, d.Repo), maxSmall)
 	if err != nil {
-		return "", fmt.Errorf("lecture de la dernière release : %w", err)
+		return "", fmt.Errorf("dernière version illisible sur GitHub : %w", err)
 	}
 	var rel struct {
 		Tag string `json:"tag_name"`
@@ -131,7 +131,7 @@ func Latest(d Deps) (string, error) {
 		return "", errors.New("réponse GitHub illisible")
 	}
 	if _, ok := ParseTag(rel.Tag); !ok {
-		return "", errors.New("étiquette de release inattendue (attendu : vX.Y.Z)")
+		return "", errors.New("numéro de version inattendu (vX.Y.Z attendu)")
 	}
 	return rel.Tag, nil
 }
@@ -140,7 +140,7 @@ func Latest(d Deps) (string, error) {
 func Run(d Deps, check bool, log func(string)) (Result, error) {
 	res := Result{Current: d.Current}
 	if d.GOOS != "linux" || (d.GOARCH != "amd64" && d.GOARCH != "arm64") {
-		return res, fmt.Errorf("plateforme non prise en charge : %s/%s (releases : linux amd64 et arm64)", d.GOOS, d.GOARCH)
+		return res, fmt.Errorf("plateforme non prise en charge, %s/%s (linux amd64 et arm64 seulement)", d.GOOS, d.GOARCH)
 	}
 	tag, err := Latest(d)
 	if err != nil {
@@ -151,12 +151,12 @@ func Run(d Deps, check bool, log func(string)) (Result, error) {
 	want, _ := ParseTag(tag)
 	if curOK && !newer(want, cur) {
 		res.UpToDate = true
-		log(fmt.Sprintf("déjà à jour : %s (dernière release : %s)", d.Current, tag))
+		log("✓ dockbump est à jour. Version installée : " + d.Current)
 		return res, nil
 	}
-	log(fmt.Sprintf("version en cours : %s ; dernière release : %s", d.Current, tag))
+	log("Version installée : " + d.Current + "\nVersion disponible : " + tag)
 	if check {
-		log("mise à jour disponible (relancer sans --check pour l'installer)")
+		log("Pour l'installer :\n  sudo dockbump update")
 		return res, nil
 	}
 
@@ -164,19 +164,19 @@ func Run(d Deps, check bool, log func(string)) (Result, error) {
 		return res, err
 	}
 	res.Updated = true
-	log(fmt.Sprintf("mis à jour : %s -> %s (%s)", d.Current, tag, d.Target))
-	log("la configuration et les conteneurs n'ont pas été touchés ; le prochain passage utilisera la nouvelle version")
-	log("conseil : `sudo dockbump validate` dit si quelque chose est à refaire (configuration, unités systemd)")
+	log(fmt.Sprintf("✓ dockbump est mis à jour : %s → %s", d.Current, tag))
+	log("Vos réglages et vos conteneurs n'ont pas été modifiés.")
+	log("Pour contrôler l'installation :\n  sudo dockbump validate")
 	return res, nil
 }
 
 // Install remplace le binaire par celui de la release tag, après tous les contrôles. En cas d'erreur, l'ancien reste en place.
 func Install(d Deps, tag string) error {
 	if _, ok := ParseTag(tag); !ok {
-		return errors.New("étiquette de release inattendue (attendu : vX.Y.Z)")
+		return errors.New("numéro de version inattendu (vX.Y.Z attendu)")
 	}
 	if _, ok := ParseTag(d.Current); ok && !Newer(tag, d.Current) {
-		return fmt.Errorf("%s n'est pas plus récente que %s : refusée", tag, d.Current)
+		return fmt.Errorf("%s n'est pas plus récente que %s", tag, d.Current)
 	}
 	asset := Asset(d.GOARCH)
 	base := fmt.Sprintf("%s/%s/releases/download/%s/", d.DownloadBase, d.Repo, tag)
@@ -194,7 +194,7 @@ func Install(d Deps, tag string) error {
 	}
 	got := sha256.Sum256(bin)
 	if hex.EncodeToString(got[:]) != want256 {
-		return errors.New("somme SHA256 différente de SHA256SUMS : binaire refusé, rien n'est remplacé")
+		return errors.New("somme SHA256 du fichier téléchargé différente de celle publiée")
 	}
 	if err := checkELF(bin, d.GOARCH); err != nil {
 		return err
@@ -229,11 +229,11 @@ func findSum(sums []byte, name string) (string, error) {
 // checkELF refuse un fichier qui n'est pas un exécutable ELF 64 bits de l'architecture attendue.
 func checkELF(b []byte, arch string) error {
 	if len(b) < 20 || string(b[:4]) != "\x7fELF" || b[4] != 2 || b[5] != 1 {
-		return errors.New("le fichier téléchargé n'est pas un exécutable ELF 64 bits : refusé")
+		return errors.New("le fichier téléchargé n'est pas un exécutable ELF 64 bits")
 	}
 	machine := uint16(b[18]) | uint16(b[19])<<8
 	if (arch == "amd64" && machine != 0x3e) || (arch == "arm64" && machine != 0xb7) {
-		return errors.New("l'exécutable téléchargé n'a pas la bonne architecture : refusé")
+		return errors.New("l'exécutable téléchargé n'a pas la bonne architecture")
 	}
 	return nil
 }
@@ -288,9 +288,9 @@ func replace(target string, bin []byte, check func(path string) error) error {
 // automatique ferme ce dossier au passage.
 func writeError(target string, err error) error {
 	if errors.Is(err, syscall.EROFS) {
-		return fmt.Errorf("%s est en lecture seule pour ce passage : lancer « sudo dockbump migrate », qui met l'unité systemd à jour", filepath.Dir(target))
+		return fmt.Errorf("%s est en lecture seule pour l'unité systemd, à mettre à jour avec « sudo dockbump migrate »", filepath.Dir(target))
 	}
-	return fmt.Errorf("écriture à côté de %s impossible (droits ? relancer en root) : %w", target, err)
+	return fmt.Errorf("écriture impossible à côté de %s, à relancer avec sudo si les droits manquent : %w", target, err)
 }
 
 var client = &http.Client{
@@ -320,7 +320,7 @@ func HTTPFetch(url string, limit int64) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, errors.New("introuvable (HTTP 404 : pas encore de release ?)")
+		return nil, errors.New("aucune version publiée (HTTP 404)")
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("réponse HTTP %d", resp.StatusCode)

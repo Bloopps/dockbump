@@ -177,7 +177,7 @@ func TestSecurity_CandidateStillVulnerableKeepsNormalDelay(t *testing.T) {
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
-	b.in("pas de correctif dans la nouvelle image", b.posted())
+	b.in("non corrigée par la nouvelle version", b.posted())
 	b.clock.days(3)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 1, "le délai normal reste appliqué")
@@ -205,7 +205,7 @@ func TestSecurity_ARangeThatContradictsItsFixStopsAtTheFixOnlyWithCachedReleases
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0, "aucune release lisible : pas d'accélération")
-	b.in("pas de correctif dans la nouvelle image", b.posted())
+	b.in("non corrigée par la nouvelle version", b.posted())
 }
 
 func TestSecurity_CandidateVersionUnreadableIsAlertOnly(t *testing.T) {
@@ -216,7 +216,7 @@ func TestSecurity_CandidateVersionUnreadableIsAlertOnly(t *testing.T) {
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
-	b.in("pas lisible", b.posted())
+	b.in("sa version est inconnue", b.posted())
 	b.in("dockbump now traefik --yes", b.posted())
 }
 
@@ -286,7 +286,7 @@ func TestSecurity_UpToDateButVulnerableAlertsOnce(t *testing.T) {
 	b.cycle(u, true)
 	b.clock.days(1)
 	b.cycle(u, true)
-	b.eq(strings.Count(b.posted(), "VULNÉRABLE"), 1)
+	b.eq(strings.Count(b.posted(), "Faille de sécurité sans correctif"), 1)
 	b.in("3.6.2", b.posted())
 	b.eq(len(b.world.Ups), 0)
 }
@@ -297,7 +297,7 @@ func TestSecurity_UnknownCurrentVersionAlertsOnce(t *testing.T) {
 	u := b.mkSec(nil)
 	b.cycle(u, true)
 	b.cycle(u, true)
-	b.eq(strings.Count(b.posted(), "version en cours"), 1)
+	b.eq(strings.Count(b.posted(), "La version installée est inconnue"), 1)
 	b.eq(len(b.world.Ups), 0)
 }
 
@@ -306,7 +306,7 @@ func TestSecurity_UnreadableRangeIsAlertOnly(t *testing.T) {
 	b.gh["traefik/traefik"] = ghReply{200, b.advs(advRange("autour de la 3.6")), "e"}
 	u := b.mkSec(nil)
 	b.cycle(u, true)
-	b.in("plage de versions illisible", b.posted())
+	b.in("Les versions concernées sont illisibles", b.posted())
 	b.eq(len(b.cmds("docker", "pull")), 0)
 }
 
@@ -316,7 +316,7 @@ func TestSecurity_CheckNeverPullsOrNotifies(t *testing.T) {
 	b.cycle(u, false)
 	b.eq(len(b.cmds("docker", "pull")), 0)
 	b.eq(len(b.posts), 0)
-	b.in("prochain passage", b.logtext())
+	b.in("prochaine vérification", b.logtext())
 	b.eq(len(u.state.Alerts), 0)
 }
 
@@ -328,8 +328,8 @@ func TestSecurity_DryRunNeitherPullsNorPersists(t *testing.T) {
 	b.eq(len(b.world.Ups), 0)
 	_, err := os.Stat(b.statePath)
 	b.ok(os.IsNotExist(err))
-	b.in("simulation", b.logtext())
-	b.notIn("pas lisible", b.posted(), "pas de fausse alerte en simulation")
+	b.in("Simulation", b.logtext())
+	b.notIn("sa version est inconnue", b.posted(), "pas de fausse alerte en simulation")
 }
 
 func TestSecurity_FailedFastTrackIsNotRetried(t *testing.T) {
@@ -471,7 +471,7 @@ func TestSecurity_UnreadableSecondRangeBlocksAcceleration(t *testing.T) {
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0, "on ne conclut jamais « corrigé » sur une plage qu'on ne sait pas lire")
-	b.in("pas de correctif dans la nouvelle image", b.posted())
+	b.in("non corrigée par la nouvelle version", b.posted())
 }
 
 func TestSecurity_CheckReportsDetectedVersionOrItsAbsence(t *testing.T) {
@@ -501,9 +501,9 @@ func TestSecurity_NotifyModeServiceGetsAnAlertNotAnAcceleration(t *testing.T) {
 	b.clock.days(7.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.world.Ups), 0)
-	b.in("mode non automatique", b.posted())
+	b.in("mode Prévenir", b.posted())
 	b.in("dockbump now traefik --yes", b.posted())
-	b.notIn("Mise à jour accélérée", b.posted())
+	b.notIn("Installation accélérée", b.posted())
 }
 
 func TestSecurity_GroupGetsOneAcceleratedUpdate(t *testing.T) {

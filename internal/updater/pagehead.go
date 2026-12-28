@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Bloopps/dockbump/internal/page"
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Instantané de la page, l'ensemble : la réponse en tête, les installations prévues, ce qui n'est pas suivi, les réglages.
@@ -181,91 +182,64 @@ func plan(apps []*pageApp) []page.Event {
 	return out
 }
 
-// offLabels : une raison d'écart (son début), et ce que la page en dit.
-var offLabels = []struct{ prefix, label string }{
-	{"base de données", "Bases de données"},
-	{"image construite", "Construites ici"},
-	{"image locale", "Construites ici"},
-	{"image épinglée", "Version figée"},
-	{"listé dans", "Dans « ignorer »"},
-	{"Watchtower", "Watchtower"},
-	{"proxy du socket", "Proxy Docker"},
+// offWhys : une raison d'écart (son début), et ce que la page en dit.
+var offWhys = []struct{ prefix, why string }{
+	{"image construite", "Image construite sur ce serveur"},
+	{"image locale", "Image locale, absente des registres"},
+	{"image épinglée", "Version figée dans le compose"},
+	{"choisi dans", "Choisi dans les réglages"},
+	{"Watchtower", "Autre outil de mise à jour"},
+	{"proxy du socket", "Accès à Docker, à mettre à jour à la main"},
 }
 
-func offLabel(reason string) string {
-	for _, l := range offLabels {
-		if strings.HasPrefix(reason, l.prefix) {
-			return l.label
+func offWhy(reason string) string {
+	for _, w := range offWhys {
+		if strings.HasPrefix(reason, w.prefix) {
+			return w.why
 		}
 	}
-	return external(shortReason(reason), 60)
+	return textutil.UpperFirst(external(shortReason(reason), 60))
 }
 
-// off : ce que l'outil ne suit pas, volontairement : conteneurs arrêtés, puis les services écartés d'office.
+// off : ce que l'outil ne suit pas, volontairement : conteneurs arrêtés et services écartés d'office, par nom.
 func (u *Updater) off(apps []*pageApp, evals []*Eval) *page.Off {
-	var whole, services []string // applications entières, services
-	byLabel := map[string][]string{}
-	var labels []string
-	add := func(label, name string) {
-		if len(byLabel[label]) == 0 {
-			labels = append(labels, label)
-		}
-		if !slices.Contains(byLabel[label], name) {
-			byLabel[label] = append(byLabel[label], name)
+	out, whole, seen := &page.Off{}, 0, map[string]bool{}
+	add := func(name, why string) {
+		if !seen[name] {
+			seen[name] = true
+			out.Items = append(out.Items, page.OffItem{Name: name, Why: why})
 		}
 	}
-	const stopped = "Arrêtées"
 	gone := map[string]bool{}
 	for _, a := range apps {
 		if len(a.svcs) == 0 && a.stopped > 0 {
 			gone[a.name] = true
-			whole = append(whole, a.name)
-			add(stopped, a.name)
+			whole++
+			add(a.name, "Application arrêtée")
 		}
 	}
 	for _, e := range evals {
-		name := e.Svc.Name
 		if e.Status == "skipped" && (e.Kind == "pinned" || e.Kind == "local") {
-			services = append(services, name)
-			add(offLabel(e.Detail), name)
-		} else if s := (&pageSvc{e: e, last: u.lastEvent(name)}); s.stopped() && !gone[appName(e)] {
-			services = append(services, name)
-			add(stopped, name)
+			add(e.Svc.Name, offWhy(e.Detail))
+		} else if s := (&pageSvc{e: e, last: u.lastEvent(e.Svc.Name)}); s.stopped() && !gone[appName(e)] {
+			add(e.Svc.Name, "Service arrêté")
 		}
 	}
 	for _, sk := range u.skipped {
 		if sk.Reason != "" {
-			services = append(services, sk.Name)
-			add(offLabel(sk.Reason), sk.Name)
+			add(sk.Name, offWhy(sk.Reason))
 		}
 	}
-	if len(labels) == 0 {
+	if len(out.Items) == 0 {
 		return nil
 	}
-	sort.SliceStable(labels, func(i, j int) bool {
-		if (labels[i] == stopped) != (labels[j] == stopped) {
-			return labels[i] == stopped
-		}
-		return labels[i] < labels[j]
-	})
-	out := &page.Off{}
-	for _, l := range labels {
-		names := byLabel[l]
-		sort.Strings(names)
-		if l == stopped && len(names) == 1 {
-			l = "Arrêtée"
-		}
-		out.Rows = append(out.Rows, page.OffRow{Label: l, Text: strings.Join(names, ", ")})
-	}
+	sort.SliceStable(out.Items, func(i, j int) bool { return out.Items[i].Name < out.Items[j].Name })
 	var sum []string
-	switch sort.Strings(whole); {
-	case len(whole) > 2:
-		sum = append(sum, some(len(whole), "application", "applications"))
-	default:
-		sum = whole
+	if whole > 0 {
+		sum = append(sum, some(whole, "application", "applications"))
 	}
-	if n := len(services); n > 0 {
-		sum = append(slices.Clone(sum), some(n, "service", "services"))
+	if n := len(out.Items) - whole; n > 0 {
+		sum = append(sum, some(n, "service", "services"))
 	}
 	out.Sum = joinAnd(sum)
 	return out

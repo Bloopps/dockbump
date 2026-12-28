@@ -2,7 +2,6 @@ package updater
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/Bloopps/dockbump/internal/selfupdate"
@@ -53,7 +52,7 @@ func (u *Updater) toolUpdate(apply bool) bool {
 	case !t.installs() || (!apply && u.passage == "check"): // minuteur en observation : rien ne s'installera seul
 		return announce("")
 	case !selfupdate.SameLine(rel.Tag, t.Current):
-		return announce(" (à installer à la main : lisez d'abord ses notes)")
+		return announce(" (version majeure : lisez ses notes avant de l'installer)")
 	}
 	wait := func(text string) bool {
 		u.log("  dockbump " + move + " : " + text)
@@ -61,28 +60,28 @@ func (u *Updater) toolUpdate(apply bool) bool {
 		return true
 	}
 	if left := rel.Ready + t.Cooldown - u.now(); left > 0 {
-		return wait("installée dans " + textutil.FmtDuration(left))
+		return wait("installation dans " + textutil.FmtDuration(left))
 	}
 	if !textutil.InWindow(t.Window, u.minutes()) {
-		return wait("prête, installée dans la plage horaire")
+		return wait("prête, sera installée dans la plage horaire")
 	}
 	if !apply || u.run.DryRun() {
-		return wait("prête, installée au prochain passage automatique")
+		return wait("prête, sera installée à la prochaine vérification automatique")
 	}
 	// relue juste avant : une release retirée ou dont les fichiers ont changé depuis n'est pas installée
 	if now := u.toolRelease(true); now == nil || now.Tag != rel.Tag || now.Ready != rel.Ready {
-		return wait("la version publiée a changé ou n'a pas pu être relue, reprise au prochain passage")
+		return wait("la version publiée a changé ou n'a pas pu être relue. Nouvel essai à la prochaine vérification")
 	}
 	err := t.Install(rel.Tag)
 	var dl *selfupdate.DownloadError
 	switch {
 	case errors.As(err, &dl): // réseau : rien n'est remplacé, on réessaie sans déranger
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: "dockbump", Text: move + " : " + textutil.CleanText(err.Error(), 200) + " ; réessai au prochain passage"})
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: "dockbump", Text: move + " : " + textutil.CleanText(err.Error(), 200) + ". Nouvel essai à la prochaine vérification"})
 		return true
 	case err != nil:
 		text := textutil.CleanText(err.Error(), 300)
 		u.toolError = text
-		u.done(MarkFail, "dockbump", move+" : non installée, l'ancienne version reste en place ("+text+")", nil)
+		u.done(MarkFail, "dockbump", move+" : installation échouée, l'ancienne version reste en place ("+text+")", nil)
 		u.alert(false, []string{"dockbump-echec:" + rel.Tag + ":" + text}, "dockbump "+move+" : non installée",
 			"L'ancienne version reste en place.\n"+text+"\n"+link, "error", "dockbump", "echec")
 		return false
@@ -123,7 +122,7 @@ func (u *Updater) toolRelease(fresh bool) *state.ToolRelease {
 		u.state.Tool = &state.ToolRelease{Etag: etag, Fetched: now, Ready: ready, Tag: tag}
 		return u.state.Tool
 	}
-	u.add(secCheck, Fact{Mark: MarkWarn, Who: "dockbump", Text: fmt.Sprintf("nouvelle version non vérifiée : GitHub injoignable (HTTP %d), réessai au prochain passage", code)})
+	u.add(secCheck, Fact{Mark: MarkWarn, Who: "dockbump", Text: githubDown(code) + ". Nouvel essai à la prochaine vérification"})
 	return nil
 }
 
