@@ -22,7 +22,7 @@ import (
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
-const Schema = 2
+const Schema = 3
 
 // Dir est le sous-dossier du dossier d'état qui contient l'instantané : le serveur de la page n'y voit que lui.
 const Dir = "page"

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -356,5 +357,16 @@ func TestListen_RefusesInvalidPortsBeforeAnythingElse(t *testing.T) {
 			ln.Close()
 			t.Errorf("port %d accepté", p)
 		}
+	}
+}
+
+// Un écart ferait recharger la page sans fin ; un numéro oublié laisserait un onglet ouvert dessiner un format qu'il ne connaît pas.
+func TestThePageScriptExpectsTheSnapshotFormat(t *testing.T) {
+	js, err := assets.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("const SCHEMA = %d,", page.Schema); !strings.Contains(string(js), want) {
+		t.Errorf("app.js n'attend pas le format %d", page.Schema)
 	}
 }

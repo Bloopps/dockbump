@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 2, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 3, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -199,9 +199,9 @@ function fold(list, alone, down) {
 function header(v, sub) {
   return el("header", "verdict t-" + v.tone, el("span", "v-ic", icon(v.icon)), el("div", "", el("h1", "", tidy(v.title)), v.parts ? el("p", "v-p", parts(v.parts)) : null, sub ? el("p", "v-t", sub) : null));
 }
-// ce que l'outil ne suit pas : une section comme les autres, sans rien à faire. Un instantané d'avant n'a pas « items ».
+// ce que l'outil ne suit pas : une section comme les autres, sans rien à faire.
 function unwatched(off) {
-  if (!off || !off.items) return null;
+  if (!off) return null;
   const badge = () => el("span", "badge", icon("minus")), n = off.items.length;
   const list = off.items.map(i => el("div", "app row k-off", badge(), el("span", "head", el("span", "name", i.name)), el("span", "say", i.why)));
   let body = list;
