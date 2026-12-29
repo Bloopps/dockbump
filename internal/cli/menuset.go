@@ -60,6 +60,9 @@ var modeOptions = []option{
 	{"auto", "Installer automatiquement", "la nouvelle version s'installe après le délai, puis dockbump vérifie que le service redémarre"},
 }
 
+// nightHours : la plage proposée pour installer la nuit, dans init et dans edit.
+const nightHours = "02:00-05:00"
+
 var settingsList = []*setting{
 	{key: keyMode, label: "Mode", kind: kindEnum, def: "notify", stack: true, service: true, opts: modeOptions,
 		help: "Que faire quand une nouvelle version sort ?"},
@@ -68,7 +71,7 @@ var settingsList = []*setting{
 		ask:  "Durée (exemples : 12h, 2d, 1w)",
 		help: "Temps d'attente avant une installation automatique. Si la version change entre-temps, l'attente recommence."},
 	{key: keyHours, label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
-		opts: []option{{"", "À toute heure", ""}, {val: "02:00-05:00"}},
+		opts: []option{{"", "À toute heure", ""}, {val: nightHours}},
 		ask:  "Plage horaire (exemple : 02:00-05:00)",
 		help: "Les installations automatiques ont lieu pendant cette plage seulement, à l'heure du serveur."},
 	{key: keyPlugins, label: "Plugins Traefik", kind: kindEnum, stack: true, service: true,

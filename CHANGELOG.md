@@ -34,6 +34,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+- `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.
 - `init` rappelle qu'un correctif de sécurité confirmé attend seulement 6 heures avant de s'installer, et non le délai choisi.
 - `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.
 - Nouvel habillage dans le terminal pour `init`, `check`, `run`, `edit` et `uninstall` : des cadres, l'avancement des questions, la ligne choisie

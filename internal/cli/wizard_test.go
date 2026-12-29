@@ -310,7 +310,7 @@ func TestInitStartsTheFirstPassOnlyWithoutHistory(t *testing.T) {
 		if history {
 			os.WriteFile(filepath.Join(r.stateDir, "state.json"), []byte("{}"), 0o600)
 		}
-		r.env.Stdin = lines("", "2", "", "", "", "")
+		r.env.Stdin = lines("", "2", "", "", "", "", "")
 		r.run("init")
 		if got := slices.Contains(r.docker.mutated, start); got == history || got != strings.Contains(r.out.String(), "Première vérification en cours") {
 			t.Errorf("%s : premier passage lancé = %v\n%s", name, got, r.out)
@@ -339,7 +339,7 @@ func TestInitNotifyLeavesNoServiceInAuto(t *testing.T) {
 		b.preset, b.chosen, b.mode, b.subs[1].mode = true, true, "notify", "auto"
 		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}}
 		r.env.Choose = func(p palette, c *choice) error {
-			c.cur = reply
+			c.cur = min(reply, len(c.opts)-1)
 			return nil
 		}
 		if _, err := s.askMode(cands, "3d", true); err != nil {
@@ -348,5 +348,56 @@ func TestInitNotifyLeavesNoServiceInAuto(t *testing.T) {
 		if got := effective(b, b.subs[1]); got != want {
 			t.Errorf("service en %q, attendu %q", got, want)
 		}
+	}
+}
+
+// Les heures d'installation : demandées après le délai, dès qu'une application s'installe automatiquement. Une plage reprise de la
+// version 0.1 est proposée d'avance ; quitter n'écrit rien.
+func TestInitAsksWhenToInstall(t *testing.T) {
+	for _, c := range []struct {
+		name, old string // plage déjà réglée
+		pick      int    // -1 : Entrée ; -2 : q
+		want      string
+		opts      int
+	}{
+		{"à toute heure", "", -1, "", 2}, {"la nuit", "", 1, "02:00-05:00", 2}, {"nuit déjà réglée", "02:00-05:00", -1, "02:00-05:00", 2},
+		{"autre plage gardée", "22:30-01:00", -1, "22:30-01:00", 3}, {"autre plage abandonnée", "22:30-01:00", 0, "", 3}, {"q", "", -2, "", 2},
+	} {
+		r := newInitRig(t)
+		cands := groupedCands()
+		for _, x := range cands {
+			x.chosen = true
+		}
+		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}, window: c.old}
+		var seen *choice
+		r.env.Choose = func(_ palette, q *choice) error {
+			if q.title != "À quel moment installer ?" {
+				q.cur = 1 // tout automatique, puis 3 jours
+				return nil
+			}
+			seen = q
+			switch c.pick {
+			case -1:
+			case -2:
+				return errQuit
+			default:
+				q.cur = c.pick
+			}
+			return nil
+		}
+		delay, err := s.askMode(cands, "3d", false)
+		if (err != nil) != (c.pick == -2) || delay != "3d" || seen == nil || s.window != c.want || len(seen.opts) != c.opts {
+			t.Errorf("%s : délai %q, plage %q, question %+v, erreur %v", c.name, delay, s.window, seen, err)
+		}
+	}
+	// application par application, mais tout reste en « Prévenir » : ni délai, ni heures
+	r := newInitRig(t)
+	asked := r.screens(func(*pickList) {}, func(*pickList) {}, 2, 1)
+	r.env.Stdin = lines("", "")
+	if code := r.run("init"); code != 0 || len(*asked) != 2 || strings.Contains(r.read(), "fenetre") {
+		t.Errorf("code %d, questions %q", code, *asked)
+	}
+	if got := between("22:30-01:00"); got != "entre 22:30 et 01:00" {
+		t.Errorf("plage : %q", got)
 	}
 }

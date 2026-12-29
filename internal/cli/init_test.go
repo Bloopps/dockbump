@@ -260,12 +260,12 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 
 func TestInitInteractiveSession(t *testing.T) {
 	r := newInitRig(t)
-	// numéros (une réponse incomprise d'abord), application par application (idem ; 2 n'est pas choisie), délai, alertes, page, accord
-	r.env.Stdin = lines("9", "3, 1", "7", "3", "rapide", "2=auto", "3=auto", "3", "", "", "peut-être", "")
+	// numéros (une réponse incomprise d'abord), application par application (idem ; 2 n'est pas choisie), délai, heures, alertes, page, accord
+	r.env.Stdin = lines("9", "3, 1", "7", "3", "rapide", "2=auto", "3=auto", "3", "2", "", "", "peut-être", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	if got := r.read(); !strings.HasSuffix(got, strings.Replace(initMid, "3d", "7d", 1)+"[app]\nmode = \"notify\"\n\n[other]\nmode = \"auto\"\n") {
+	if got := r.read(); !strings.HasSuffix(got, strings.Replace(initMid, "delai = \"3d\"\n", "delai = \"7d\"\n\n# Plage horaire des installations automatiques.\nfenetre = \"02:00-05:00\"\n", 1)+"[app]\nmode = \"notify\"\n\n[other]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
 	for _, want := range []string{
@@ -276,7 +276,8 @@ func TestInitInteractiveSession(t *testing.T) {
 		"◆ 3/4  Notifications", "◆ 4/4  Activer la page web ?",
 		"   Applications         app, other\n",
 		"   Prévenir             app\n",
-		"   Installer            après 7 jours : other\n   Sécurité             correctifs confirmés installés après 6 heures\n",
+		"   Installer            après 7 jours : other\n   Sécurité             correctifs confirmés installés après 6 heures\n   Plage horaire        installations automatiques entre 02:00 et 05:00\n",
+		"◆ À quel moment installer ?", "1. À toute heure\n", "2. La nuit (entre 02:00 et 05:00)", "celles du serveur, où il est 15:04.",
 		"   Vérification         toutes les heures\n   Notifications        à configurer plus tard\n   Page web             non activée\n",
 		"Réponse non valide : répondez par o ou n.", "✓ Réglages enregistrés", " ✓ Installation terminée\n",
 	} {
@@ -286,7 +287,7 @@ func TestInitInteractiveSession(t *testing.T) {
 	for mode, want := range map[string]string{"": "[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n",
 		"2": "[app]\nmode = \"auto\"\n\n[edge]\nmode = \"auto\"\n\n[other]\nmode = \"auto\"\n"} {
 		r = newInitRig(t)
-		r.env.Stdin = lines("", mode, "", "", "", "")
+		r.env.Stdin = lines("", mode, "", "", "", "", "")
 		if code := r.run("init"); code != 0 {
 			t.Fatalf("code %d\n%s", code, r.out)
 		}
@@ -298,6 +299,9 @@ func TestInitInteractiveSession(t *testing.T) {
 		}
 		if told := strings.Contains(r.out.String(), "correctifs confirmés installés"); told != (mode == "2") { // rien ne s'installe tout seul en « Prévenir »
 			t.Fatalf("mode %q : correctifs annoncés = %v", mode, told)
+		}
+		if asked := strings.Contains(r.out.String(), "À quel moment installer ?"); asked != (mode == "2") {
+			t.Fatalf("mode %q : heures demandées = %v", mode, asked)
 		}
 	}
 }
