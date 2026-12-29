@@ -121,7 +121,7 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 func (c *composer) pluginBack(n *unit) {
 	p, svc := n.plug, n.plug.svc.e.Svc
 	if done, why := c.u.pluginToRevert(svc, traefik.Plugin{Name: p.Name, Version: p.Version}); why == "" {
-		n.act("Revenir à "+stripV(done.From), revertPluginCmd(svc.Name, p.Name))
+		n.row("Revenir", backParts(stripV(done.From), revertPluginCmd(svc.Name, p.Name))...)
 	}
 }
 
@@ -144,8 +144,8 @@ func (c *composer) pluginFailure(n *unit) {
 	n.say = append(n.say, frag(text("configuration à remettre")))
 	n.row("Retour", red(textutil.CleanText("impossible, "+ev.Back, 200)))
 	if ev.Backup != "" && p.svc.e.Svc.TraefikConfig != "" {
-		n.act("Remettre la configuration d'avant", "sudo cp "+shownArg(ev.Backup)+" "+shownArg(svc.TraefikConfig),
-			"sudo "+shownCmd(with(base(svc), "restart", svc.Service)))
+		n.row("Remettre", cmd("sudo cp "+shownArg(ev.Backup)+" "+shownArg(svc.TraefikConfig)), text(" puis "),
+			cmd("sudo "+shownCmd(with(base(svc), "restart", svc.Service))))
 	}
 }
 
@@ -167,7 +167,7 @@ func (c *composer) pluginWatched(n *unit) {
 	n.issueRow(w.Issues)
 	n.pluginVulns(c, p.Vulns)
 	c.pluginBack(n)
-	n.ignoreActs(p.Repo, w.Issues)
+	n.ignoreRow(p.Repo, w.Issues)
 	if p.Latest != "" && p.Latest != w.To {
 		n.row("Disponible", text(stripV(p.Latest)))
 	}
@@ -185,14 +185,16 @@ func (n *unit) issueRow(list []WatchIssue) {
 	n.rows = append(n.rows, row)
 }
 
-func (n *unit) ignoreActs(repo string, list []WatchIssue) {
-	for _, is := range list {
-		label := "Ignorer cette issue"
-		if len(list) > 1 {
-			label = fmt.Sprintf("Ignorer #%d", is.N)
+// ignoreRow : de quoi ignorer ces issues, une commande chacune.
+func (n *unit) ignoreRow(repo string, list []WatchIssue) {
+	var parts []page.Part
+	for i, is := range list {
+		if i > 0 {
+			parts = append(parts, page.Part{K: page.PartBreak})
 		}
-		n.act(label, ignoreCmd(repo, is.N))
+		parts = append(parts, cmd(ignoreCmd(repo, is.N)))
 	}
+	n.row("Ignorer", parts...)
 }
 
 func (n *unit) pluginVulns(c *composer, list []Vuln) {
@@ -213,16 +215,6 @@ func (c *composer) pluginLate(n *unit) {
 	n.flaws = fixedUpTo(p.Vulns, p.Latest)
 	n.inst = &install{byHand: "version à changer"}
 	n.todo = true
-	change := func(verb string) { // la version à écrire, telle que la release la nomme
-		svc := p.svc.e.Svc
-		n.swap = &page.Swap{Label: verb + " la version dans " + p.file, From: p.Version, To: p.Latest}
-		if svc.TraefikConfig != "" { // lue au démarrage ; dans le compose, il faut recréer le conteneur
-			n.swap.Cmd = shownCompose(svc, "restart", svc.Service)
-		} else {
-			n.swap.Cmd = shownCompose(svc, "up", "-d", svc.Service)
-		}
-	}
-	change("Changer")
 	var hint []page.Part // ce qu'il y a à faire d'autre
 	state := CheckReady
 	if k != nil {
@@ -236,14 +228,14 @@ func (c *composer) pluginLate(n *unit) {
 			n.row("Attention", amber(strings.TrimPrefix(why, ", ")))
 		}
 	}
-	wait := func(parts ...page.Part) { hint, n.todo, n.swap = parts, false, nil }
+	wait := func(parts ...page.Part) { hint, n.todo = parts, false }
 	switch {
 	case k == nil:
 	case state == CheckReady || state == CheckWait:
 		if !p.auto {
 			break
 		}
-		n.inst, n.todo, n.swap = c.planned(k.Ready, p.svc.e.Svc.Window, false), false, nil
+		n.inst, n.todo = c.planned(k.Ready, p.svc.e.Svc.Window, false), false
 		after := ", contrôles passés"
 		if state == CheckWait {
 			after = ", sauf issue bloquante"
@@ -257,7 +249,7 @@ func (c *composer) pluginLate(n *unit) {
 		}
 	case k.reason() == whyBreaking:
 		blocked(", rupture annoncée")
-		change("Lire les notes, puis changer")
+		hint = frag(text("lire les notes avant de changer la version"))
 	case k.reason() == whyVuln:
 		blocked(", la " + to + " a " + some(len(k.vulns), "faille connue", "failles connues"))
 		wait(text("rien, attendre la version suivante"))
@@ -267,11 +259,11 @@ func (c *composer) pluginLate(n *unit) {
 		blocked(", date de publication inconnue")
 	case k.reason() == whyManyIssue:
 		blocked(fmt.Sprintf(", plus de %d issues", maxIssuesPage))
-		change("Lire les issues, puis changer")
+		hint = frag(text("lire les issues avant de changer la version"))
 	case k.reason() == whyIssue:
 		if p.auto {
 			blocked(" par " + some(len(k.issues), "issue", "issues"))
-			n.swap, n.todo = nil, false
+			n.todo = false
 		} else {
 			n.block = true
 			wait(amber("attendre"), text(", "+plural(len(k.issues), "une issue est ouverte", fmt.Sprintf("%d issues à lire", len(k.issues)))))
@@ -285,7 +277,7 @@ func (c *composer) pluginLate(n *unit) {
 			why = "catalogue des plugins injoignable"
 		}
 		if p.auto {
-			n.inst, n.todo, n.swap = &install{auto: true}, false, nil
+			n.inst, n.todo = &install{auto: true}, false
 			n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text("reportée à la prochaine vérification"))})
 			n.row("Problème", text(why))
 		} else {
@@ -301,7 +293,7 @@ func (c *composer) pluginLate(n *unit) {
 		blocked(", " + orDefault(k.other, "module") + " illisible pour le catalogue Traefik")
 	case k.reason() == whyAPI:
 		blocked(", API de Traefik injoignable")
-		hint, n.swap = frag(text("ajouter l'entrée locale "), tagPart("127.0.0.1:8080"), text(" dans "+p.file)), nil
+		hint = frag(text("ajouter l'entrée locale "), tagPart("127.0.0.1:8080"), text(" dans "+p.file))
 	default: // configuration montée seule, ou impossible à modifier
 		blocked("")
 		n.row("Problème", red(textutil.CleanText(k.Why, 200)))
@@ -320,7 +312,7 @@ func (c *composer) pluginLate(n *unit) {
 	case k == nil:
 	case len(k.issues) > 0:
 		n.issueRow(k.issues)
-		n.ignoreActs(p.Repo, k.issues)
+		n.ignoreRow(p.Repo, k.issues)
 	case k.reason() == whyManyIssue:
 		n.row("Issues", linkPart("ouvrir la liste", page.IssuesURL(p.Repo))...)
 	case p.auto:

@@ -22,7 +22,7 @@ import (
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
-const Schema = 4
+const Schema = 5
 
 // Dir est le sous-dossier du dossier d'état qui contient l'instantané : le serveur de la page n'y voit que lui.
 const Dir = "page"
@@ -52,6 +52,7 @@ var Rank = map[string]int{KindFail: 0, KindIssue: 1, KindGrave: 2, KindSec: 3, K
 const (
 	PartText  = "text"  // texte
 	PartTag   = "tag"   // tag Docker, adresse : chasse fixe
+	PartCmd   = "cmd"   // commande à taper : chasse fixe
 	PartLink  = "link"  // lien (T : texte, URL)
 	PartRed   = "red"   // texte rouge
 	PartAmber = "amber" // texte orange
@@ -157,16 +158,13 @@ type App struct {
 	Sheet *Sheet `json:"sheet,omitempty"`
 }
 
-// Sheet : la fiche d'une application : ce qu'il y a à faire, puis « libellé → réponse », puis le reste. Items : les
-// services et plugins qui ont quelque chose à dire, quand il y en a plusieurs. Rest : ceux qui n'ont rien à dire ; Plain :
+// Sheet : la fiche d'une application : « libellé → réponse », puis le reste. Items : les services et plugins qui ont quelque chose à dire, quand il y en a plusieurs. Rest : ceux qui n'ont rien à dire ; Plain :
 // toute l'application est à jour (la liste s'appelle alors « Services »).
 type Sheet struct {
-	Swap  *Swap     `json:"swap,omitempty"`
-	Acts  []Command `json:"acts,omitempty"`
-	Items []Item    `json:"items,omitempty"`
-	Rows  []Row     `json:"rows,omitempty"`
-	Rest  []Svc     `json:"rest,omitempty"`
-	Plain bool      `json:"plain,omitempty"`
+	Items []Item `json:"items,omitempty"`
+	Rows  []Row  `json:"rows,omitempty"`
+	Rest  []Svc  `json:"rest,omitempty"`
+	Plain bool   `json:"plain,omitempty"`
 }
 
 // Item : un service ou un plugin dans la fiche d'une application qui en a plusieurs.
@@ -174,20 +172,9 @@ type Item struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Ver
-	Say  [][]Part  `json:"say,omitempty"`
-	Halt [][]Part  `json:"halt,omitempty"`
-	Swap *Swap     `json:"swap,omitempty"`
-	Rows []Row     `json:"rows,omitempty"`
-	Acts []Command `json:"acts,omitempty"`
-}
-
-// Swap : un tag, ou la version d'un plugin, à changer à la main : quoi et où (Label), l'ancienne valeur, la nouvelle, et la
-// commande qui suit. From et To sont ce qui est écrit, et à écrire, dans le fichier : jamais une version remise en forme.
-type Swap struct {
-	Label string `json:"label"`
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Cmd   string `json:"cmd,omitempty"`
+	Say  [][]Part `json:"say,omitempty"`
+	Halt [][]Part `json:"halt,omitempty"`
+	Rows []Row    `json:"rows,omitempty"`
 }
 
 // Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (pastilles qui s'ouvrent), des issues,
@@ -256,14 +243,6 @@ type Svc struct {
 	Name string `json:"name"`
 	Ver  string `json:"ver,omitempty"`
 	Tag  string `json:"tag,omitempty"`
-}
-
-// Command : une action : son nom, une ou deux commandes à copier dans l'ordre, et le chemin à suivre ensuite dans le menu
-// (« homepage › Réglages avancés › Dépôt GitHub »).
-type Command struct {
-	Label string   `json:"label"`
-	Cmds  []string `json:"cmds"`
-	Then  []string `json:"then,omitempty"`
 }
 
 // Event : une installation prévue. Name : ce que la frise écrit ; App : la ligne à ouvrir.

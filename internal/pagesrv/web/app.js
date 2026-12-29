@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 4, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 5, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -19,7 +19,7 @@ const ICONS = {
   up: ["M12 19V5", "M6 11l6-6 6 6"], check: ["M5 12.500l4.500 4.500L19 7.500"], x: ["M6.500 6.500l11 11", "M17.500 6.500l-11 11"], pause: ["M9 6.500v11", "M15 6.500v11"], minus: ["M6.500 12h11"],
   warn: ["M12 4.500l8.500 14.500H3.500z", "M12 10.500v3.500", "M12 16.500v.01"], clock: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 8v4.300l2.800 1.700"],
   eye: ["M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6z", "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z", "M4.500 4.500l15 15"],
-  power: ["M12 4v8", "M7.200 7.200a6.800 6.800 0 1 0 9.600 0"], copy: ["M9 9h11v11H9z", "M5 15V5h10"], out: ["M9 6h9v9", "M18 6L6.500 17.500"], chev: ["M6 9.500l6 6 6-6"],
+  power: ["M12 4v8", "M7.200 7.200a6.800 6.800 0 1 0 9.600 0"], out: ["M9 6h9v9", "M18 6L6.500 17.500"], chev: ["M6 9.500l6 6 6-6"],
 };
 function svg(tag, attrs) { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
 function icon(name, cls) {
@@ -78,6 +78,7 @@ function parts(list) {
   return list.map(p => {
     switch (p.k) {
       case "tag": return el("span", "tag", p.t);
+      case "cmd": return el("code", "tag cmd", p.t);
       case "link": return anchor(p.t, p.url);
       case "red": case "amber": case "green": return el("span", "c-" + p.k, tidy(p.t));
       case "br": return el("br");
@@ -113,34 +114,6 @@ const GROUPS = ["Problèmes", "Sécurité", "Nouvelles versions", "Suivi incompl
 const SEV = { critical: ["critique", "critiques"], high: ["grave", "graves"], medium: ["moyenne", "moyennes"], low: ["faible", "faibles"], unknown: ["non publiée", "non publiées"] };
 const sev = s => SEV[s] ? s : "unknown";
 
-function copyBtn(t, what) {
-  const b = btn("", icon("copy", "i-copy"), icon("check", "i-ok")); b.id = nextId(); b.dataset.copy = t; b.setAttribute("aria-label", "Copier " + what); return b;
-}
-// un tag ou une version à changer : l'ancien, le nouveau (c'est lui qui se copie), puis la commande
-function swap(w) {
-  const old = el("span", "old", el("span", "sr", "de "), w.from), to = el("b", "", el("span", "sr", " à "), w.to), arrow = el("span", "arr", "→"); arrow.setAttribute("aria-hidden", "true");
-  return el("div", "", el("div", "do", tidy(w.label)), el("div", "cmd", el("code", "chg", old, arrow, to), copyBtn(w.to, w.to)), w.cmd ? [el("div", "next", "puis"), copyBox(w.cmd)] : null);
-}
-function copyBox(c) {
-  const b = copyBtn(c, "la commande");
-  return el("div", "cmd", el("code", "", c.split(/( )/).map(w => w !== " " && w.length < 25 ? el("span", "nw", w) : w)), b);
-}
-function actBody(a) {
-  const out = a.cmds.map(copyBox);
-  if (a.then) out.push(el("div", "then", "puis ", a.then.flatMap((p, i) => i ? [el("i", "", "›"), " ", el("b", "nw", p), " "] : [el("b", "nw", p), " "])));
-  return out;
-}
-function actions(list) {
-  if (list.length === 1) return el("div", "", el("div", "do", tidy(list[0].label)), actBody(list[0]));
-  const id = nextId(), tabs = el("div", "tabs"), box = el("div", "", tabs); tabs.setAttribute("role", "tablist");
-  list.forEach((a, i) => {
-    const t = btn("", tidy(a.label)), p = el("div", "", actBody(a));
-    t.id = `${id}-${i}`; t.setAttribute("role", "tab"); t.setAttribute("aria-selected", String(!i)); t.setAttribute("aria-controls", `${id}-p${i}`); t.tabIndex = i ? -1 : 0;
-    p.id = `${id}-p${i}`; p.setAttribute("role", "tabpanel"); p.setAttribute("aria-labelledby", t.id); p.hidden = i > 0;
-    tabs.append(t); box.append(p);
-  });
-  return box;
-}
 function vulnPanel(v) {
   const box = el("div", "panel");
   for (const g of v.groups) {
@@ -184,17 +157,15 @@ function rest(list, plain) {
 }
 // un service ou un plugin parmi plusieurs : une ligne, et le détail au toucher ; seul, son détail est déjà ouvert
 function item(i, alone, down, dl) {
-  const say = down && i.halt || i.say, more = [i.swap ? swap(i.swap) : null, i.acts ? actions(i.acts) : null, dl(i.rows)].filter(Boolean), fold = !alone && more.length;
+  const say = down && i.halt || i.say, more = dl(i.rows), fold = !alone && more;
   const line = [icon(KIND[i.kind][1]), el("span", "head", el("span", "it-n", i.name), version(i)), say ? sayLine(say) : null, fold ? icon("chev", "chev") : null];
-  const body = more.length ? el("div", "it-d", more) : null, li = (...kids) => el("li", "k-" + i.kind, kids);
+  const body = more ? el("div", "it-d", more) : null, li = (...kids) => el("li", "k-" + i.kind, kids);
   if (!fold) return li(el("div", "it", line), body);
   const s = el("summary", "it", line), d = el("details", "", s, body); d.id = `${scope}-i-${i.name}`; s.id = d.id + "-s"; return li(d);
 }
 function sheet(d, down) {
   const keep = rows => (rows || []).filter(r => !(down && r.plan)), dl = rows => { const l = keep(rows); return l.length ? facts(l) : null; };
-  const top = [d.swap ? swap(d.swap) : null, d.acts ? actions(d.acts) : null].filter(Boolean);
-  return el("div", d.items ? "detail multi" : "detail", d.items && top.length ? el("div", "top", top) : top,
-    d.items ? el("ul", "items", d.items.map(i => item(i, d.items.length === 1, down, dl))) : null, dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
+  return el("div", d.items ? "detail multi" : "detail", d.items ? el("ul", "items", d.items.map(i => item(i, d.items.length === 1, down, dl))) : null, dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
 }
 function row(a, down) {
   const [, ic, word] = KIND[a.kind], badge = el("span", "badge", icon(ic)), say = down && a.halt || a.say;
@@ -293,14 +264,16 @@ function plan(events, onCount) {
 }
 
 // ── page ───────────────────────────────────────────────────────────────────
-const app = document.getElementById("app"), says = document.getElementById("live"), fav = document.querySelector("link[rel=icon]");
+const app = document.getElementById("app"), fav = document.querySelector("link[rel=icon]");
 let data = null, raw = "", drawPlan = null, planCard = null, offline = 0, isNew = new Set(), opened = (Q.get("ouvert") || Q.get("open") || "").split(",").filter(Boolean);
 const FAV = { red: "#bd3028", sec: "#bd3028", amber: "#a86a0c", blue: "#1a55bf", green: "#1a7a43", grey: "#535d69" };
 function tab(title, tone, ic) {
   document.title = title;
   fav.setAttribute("href", "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="${SVG}" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${FAV[tone] || FAV.grey}"/><g transform="translate(4 4)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${(ICONS[ic] || []).map(d => `<path d="${d}"/>`).join("")}</g></svg>`));
 }
-const screen = (s, act) => { tab(s.title, s.tone, s.icon); scope = "ecran"; uid = 0; return [header({ ...s, parts: s.text ? [{ k: "text", t: s.text }] : null }), act ? el("div", "urgent", actions([act])) : null]; };
+// la commande utile quand il n'y a rien d'autre à faire : relancer, redémarrer, comprendre
+const order = c => el("p", "order", tidy(c.label + " :"), " ", parts([{ k: "cmd", t: c.cmd }]));
+const screen = (s, act) => { tab(s.title, s.tone, s.icon); scope = "ecran"; uid = 0; return [header({ ...s, parts: s.text ? [{ k: "text", t: s.text }] : null }), act ? order(act) : null]; };
 
 function draw() {
   drawPlan = planCard = null;
@@ -313,7 +286,7 @@ function draw() {
   const v = down ? { count: 1, tone: "red", icon: "power", title: "dockbump ne tourne plus" } : s.verdict;
   tab((v.count ? `(${v.count}) ` : "") + "Mises à jour", v.tone, v.icon);
   const h = header(v, down ? null : live("fresh", s.end));
-  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucune vérification depuis ", live("stale", s.end))); out.push(h, el("div", "urgent", actions([down])), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
+  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucune vérification depuis ", live("stale", s.end))); out.push(h, order(down), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
   for (const g of GROUPS) {
     if (g === "Sécurité" && s.plan && !down) {
       const n = el("span", "n"), sec = el("section", "", el("h2", "", "Installations prévues", n));
@@ -328,16 +301,15 @@ function draw() {
   return out;
 }
 
-// Redessine sans rien fermer : lignes ouvertes, onglets, failles dépliées, focus et position de lecture sont gardés.
+// Redessine sans rien fermer : lignes ouvertes, failles dépliées, focus et position de lecture sont gardés.
 function render() {
   const open = [...document.querySelectorAll("details[open][id]")].map(d => d.id), shown = [...document.querySelectorAll("[data-open][aria-expanded=true]")].map(b => b.id);
-  const tabs = [...document.querySelectorAll("[role=tab][aria-selected=true]")].map(t => [t.id, t.textContent]), focus = document.activeElement && document.activeElement.id;
+  const focus = document.activeElement && document.activeElement.id;
   const mark = scrollY > 0 && [...document.querySelectorAll(".app[id], .fold[id]")].find(e => e.offsetParent && e.getBoundingClientRect().bottom > 0), top = mark && mark.getBoundingClientRect().top;
   app.replaceChildren(...draw().filter(Boolean));
   const get = id => document.getElementById(id);
   for (const id of open) { const d = get(id); if (d && d.tagName === "DETAILS") d.open = true; }
   for (const id of shown) { const b = get(id); if (b && b.dataset.open) toggle(b, true); }
-  for (const [id, text] of tabs) { const t = get(id); if (t && t.textContent === text) select(t); }
   if (opened.length) {
     const all = opened.includes("tout");
     document.querySelectorAll(all ? "details" : "details.app").forEach(d => { if (all || opened.includes(d.dataset.app)) { d.open = true; const f = d.closest(".fold"); if (f) f.open = true; } });
@@ -385,18 +357,7 @@ async function load() {
 }
 
 // ── gestes ─────────────────────────────────────────────────────────────────
-function copy(b) {
-  const done = () => { b.classList.add("ok"); says.textContent = "Copié"; clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("ok"); says.textContent = ""; }, 1800); };
-  // en http sur le réseau local, la page n'est pas un « contexte sécurisé » : l'API moderne manque, l'ancienne suffit
-  const old = () => {
-    const t = document.createElement("textarea"); t.value = b.dataset.copy; t.style.position = "fixed"; t.style.opacity = "0"; document.body.append(t); t.select();
-    try { if (document.execCommand("copy")) done(); } catch (e) { /* rien copié : pas de coche */ }
-    t.remove(); b.focus({ preventScroll: true });
-  };
-  if (navigator.clipboard && isSecureContext) navigator.clipboard.writeText(b.dataset.copy).then(done, old); else old();
-}
 function toggle(b, on) { b.setAttribute("aria-expanded", String(on)); document.getElementById(b.dataset.open).hidden = !on; }
-function select(t) { for (const b of t.parentElement.children) { const on = b === t; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; document.getElementById(b.getAttribute("aria-controls")).hidden = !on; } }
 const motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 function go(name) {                                          // de la frise à la ligne de l'application
   const d = document.getElementById("app-" + name); closePick(); if (!d) return;
@@ -405,8 +366,6 @@ function go(name) {                                          // de la frise à l
 }
 document.addEventListener("click", e => {
   const q = s => e.target.closest(s); let b;
-  if (b = q("[data-copy]")) return copy(b);
-  if (b = q("[role=tab]")) return select(b);
   if (b = q("[data-open]")) return toggle(b, b.getAttribute("aria-expanded") !== "true");
   if (b = q("[data-go]")) return go(b.dataset.go);
   if (b = q(".app[open] > summary")) { const d = b.parentElement; if (d.getBoundingClientRect().top < 0) requestAnimationFrame(() => d.scrollIntoView({ block: "start" })); return; }   // fermée d'en bas : on reste sur elle
@@ -415,9 +374,7 @@ document.addEventListener("click", e => {
 app.addEventListener("click", () => {});                     // Safari sur iPhone : un toucher hors d'un bouton n'arrive à document que si un parent écoute
 function closePick() { document.querySelectorAll(".pick").forEach(p => { p.hidden = true; }); document.querySelectorAll(".slot").forEach(s => s.setAttribute("aria-expanded", "false")); }
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") return closePick();
-  const t = e.target.closest && e.target.closest("[role=tab]"), step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-  if (t && step) { const l = [...t.parentElement.children], n = l[(l.indexOf(t) + step + l.length) % l.length]; select(n); n.focus(); e.preventDefault(); }
+  if (e.key === "Escape") closePick();
 });
 let rz, minute = 0;
 addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => drawPlan && drawPlan(), 80); });

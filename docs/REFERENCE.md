@@ -271,7 +271,7 @@ En `auto`, une version est installée seulement si :
 - l'heure est dans la `fenetre` de la racine ;
 - la vérification est lancée par le programme installé (`/usr/local/sbin/dockbump`), en `run` et non en `check`.
 
-La page web montre la nouvelle version sur une ligne « dockbump », avec la commande et le lien des notes : disponible, prévue (et
+La page web montre la nouvelle version sur une ligne « dockbump », avec le lien des notes : disponible, prévue (et
 placée dans « Installations prévues »), ou refusée. Une installation automatique y est dite pendant 24 h.
 
 Les contrôles sont ceux de `update`. Une panne de réseau est réessayée sans message. Un refus (somme différente, programme qui ne démarre
@@ -700,7 +700,7 @@ que la page web montrera : la réponse en tête de page, une ligne par applicati
 installations prévues, ce qui n'est pas suivi. Le fichier est remplacé de façon atomique. Tout y est déjà composé en
 français ; les heures sont des secondes epoch UTC ; les liens sont construits par dockbump à partir d'identifiants validés
 (`github.com/<dépôt>/releases/tag/<tag>`, avis et issues GitHub, `cve.org`), jamais recopiés d'un texte extérieur. Le champ
-`schema` donne le numéro du format (4) ; il est défini dans `internal/page/page.go`.
+`schema` donne le numéro du format (5) ; il est défini dans `internal/page/page.go`.
 
 - **Natures** (`kind`), de la plus pressante à la moins pressante : `fail` (échec d'une mise à jour ou d'un retour), `issue` (issue
   signalée depuis une installation), `grave` (faille grave ou critique), `sec` (autre faille), `new` (version à installer soi-même),
@@ -708,8 +708,10 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
   pressante de celles de ses services et de ses plugins Traefik ; elle donne son groupe dans la page.
 - **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), fenêtre horaire comprise. En `notify` ou `manual`,
   la ligne dit « disponible depuis … ». Si le minuteur ne fait que vérifier (`check`), rien n'est annoncé comme installé.
-- **Commandes** : elles n'apparaissent que quand dockbump les accepterait. `now` nomme l'application, le groupe ou les services, sans
-  jamais entraîner une image déjà tentée sans succès ailleurs dans l'application ; un groupe est toujours nommé en entier.
+- **Commandes** : la page ne donne que celles qui réparent, débloquent ou complètent le suivi : revenir à la version d'avant, réessayer, lire le
+  journal ou recréer le conteneur après un échec, ignorer une issue, ajouter un accès à un registre, indiquer un dépôt. Elles n'apparaissent
+  que quand dockbump les accepterait, et un groupe est toujours nommé en entier. Pour installer, `sudo dockbump check` donne la commande ;
+  mettre en pause et reprendre sont dans `dockbump help`.
 - **Mise à jour faite** : dite pendant 24 h sur la ligne (« 8 failles corrigées » si elle en corrigeait), puis dans l'historique.
 - **dockbump lui-même** : une ligne comme celle d'une application, seulement s'il y a une nouvelle version, un échec, ou une mise à
   jour automatique de moins de 24 h. Rien avec `maj_dockbump = "manual"`. Si GitHub ne répond pas, la version déjà vue reste affichée.
@@ -717,27 +719,22 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
   une issue trouvée par la surveillance est un problème, avec la commande pour revenir.
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités
   par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige.
-- **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau, où il s'écrit, et la commande à
-  lancer ensuite. Il n'y a rien à régler.
-  - Le nouveau tag a la même forme que l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un
-    tag de branche comme `9`, dockbump vérifie aussi quelle version il donne ; trop ancienne ou illisible, il n'est pas proposé.
-  - L'endroit est lu dans les fichiers compose de l'application (`docker compose config --no-interpolate`). Si le tag vient d'une variable
-    qui existe déjà, la fiche nomme cette variable et son fichier (« Changer APP_VERSION dans .env ») et la commande relance tous les
-    services suivis qui l'utilisent. Si l'endroit n'est pas certain, il n'est pas nommé.
-  - Pour un plugin Traefik, c'est la version écrite dans la configuration de Traefik.
-- **« Revenir à »** n'est proposé que si `revert` accepte aujourd'hui de le faire (mêmes contrôles, rien n'est modifié).
+- **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau. Le nouveau a la même forme que
+  l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un tag de branche comme `9`, dockbump
+  vérifie aussi quelle version il donne ; trop ancienne ou illisible, il n'est pas proposé.
+- **« Revenir »** n'est proposé que si `revert` accepte aujourd'hui de le faire (mêmes contrôles, rien n'est modifié).
 - **Peu de réseau en plus** : la page lit les releases déjà lues par la vérification. S'y ajoutent les failles citées par les notes
   sans avis du dépôt (base globale, au plus 40 par vérification, mémorisées) et, pour un tag à changer, quelques questions au
   registre, sans télécharger d'image.
 - **Minuteur** : l'état du minuteur et l'heure de sa prochaine vérification, lus par dockbump à la fin de la vérification (voir « Page web »).
 - **Jamais dedans** : URL de notification, jeton GitHub, environnement des conteneurs, sortie de `docker compose config`,
-  contenu de la configuration, contenu des fichiers `.env` (seule la ligne de la variable du tag y est cherchée).
+  contenu de la configuration.
 
 ## Page web (`dockbump page`)
 
 Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Puis les applications par
 groupe : **Problèmes**, **Sécurité**, **Nouvelles versions**, **Suivi incomplet**, **À jour**. Une ligne dit quoi et quand ; un toucher ouvre
-la fiche (commandes à copier, tag à changer, failles, issues, notes, services, historique). « Installations prévues » place sur un axe ce que
+la fiche (failles, issues, notes, tag, services, historique). « Installations prévues » place sur un axe ce que
 dockbump installera seul. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne
 calcule que ce qui dépend de l'heure (décomptes, « il y a … », fuseau). `?theme=dark` ou `light` force le thème, `?ouvert=nom` ouvre une fiche.
 
@@ -757,7 +754,7 @@ l'interface pour trouver l'adresse d'écoute.
 rebinding DNS) ; la page n'est donc pas joignable par un nom de domaine.
 
 **HTTPS.** Sur le réseau, la page ne répond qu'en `https://` (TLS 1.3) : un appareil du réseau ne peut ni lire ni modifier ce qui passe, donc
-pas changer une commande à copier. Aucune autorité publique ne signe de certificat pour une adresse privée : la page fabrique le sien,
+pas changer une commande affichée. Aucune autorité publique ne signe de certificat pour une adresse privée : la page fabrique le sien,
 valable 820 jours pour cette seule adresse, gardé dans `/var/cache/dockbump-page` (lisible par elle seule) et refait 30 jours avant
 son échéance, ou si l'adresse change. Il ne peut pas en signer d'autres. À la première visite, chaque navigateur avertit et demande de
 l'accepter ; les deux empreintes possibles sont dans le journal (`journalctl -u dockbump-page`). **Un nouvel avertissement plus tard, sans échéance
@@ -783,7 +780,7 @@ prévue** (champ `timer`, absent si systemd ne répond pas : la page n'invente r
 C'est un choix de l'essai sur le serveur : l'utilisateur éphémère de l'unité ne peut pas interroger systemd par D-Bus sur ce
 serveur (le bus coupe la connexion de tout utilisateur absent de `/etc/passwd`, cause non élucidée).
 
-**« dockbump ne tourne plus »** remplace la réponse en tête de page, avec une commande à copier (`systemctl status
+**« dockbump ne tourne plus »** remplace la réponse en tête de page, avec une commande (`systemctl status
 dockbump.timer dockbump.service`), quand l'heure de la prochaine vérification prévue est dépassée de plus de 30 minutes sans nouvel
 instantané. La page ne distingue pas la cause (minuteur arrêté, service en échec avant d'écrire l'instantané, machine éteinte) : la
 commande la montre. Sans heure prévue (minuteur arrêté ou illisible à la fin de la dernière vérification), c'est l'âge de l'instantané qui

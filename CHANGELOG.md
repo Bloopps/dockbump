@@ -12,9 +12,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   vous le choisissez pour elles : `auto` sur l'application ne suffit pas. Avec `latest` ou sans tag, elles restent écartées.
 - Beaucoup plus de bases sont reconnues (InfluxDB, Elasticsearch, ClickHouse, Neo4j, SQL Server…), et celles au nom inconnu le sont par le
   port que déclare leur image.
-- Page web : quand une nouvelle version demande de changer le tag, la fiche montre l'ancien et le nouveau, le fichier où l'écrire et la
-  commande à lancer ensuite. Si le tag vient d'une variable (`.env`), c'est elle qui est nommée. dockbump trouve tout seul, et ne propose
-  un tag que si le registre le connaît.
+- Page web : quand une nouvelle version demande de changer le tag, la fiche montre l'ancien et le nouveau (`v1.8.1` → `v1.8.3`). Le
+  nouveau n'est proposé que si le registre le connaît.
 
 ### Changé
 
@@ -47,6 +46,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   restent seuls en bas de page.
 - Page web : les services d'une application tiennent en une ligne chacun, le détail s'ouvre au toucher. Le tag d'une application à jour se lit à
   côté de sa version, sans ouvrir de fiche.
+- Page web : les commandes pour installer, mettre en pause et reprendre n'y sont plus (`sudo dockbump check` donne celle pour installer). Celles qui
+  réparent, débloquent ou complètent le suivi restent, en une simple ligne au lieu d'un grand cadre. Il n'y a plus de bouton « copier » : un clic
+  sélectionne toute la commande.
 - « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 

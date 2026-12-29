@@ -38,7 +38,6 @@ func TestPageTool_ANewVersionIsALineWithItsCommandAndItsNotes(t *testing.T) {
 	for _, apply := range []bool{false, true} {
 		r.voit(r.look(apply), "dockbump", `
 			new | 0.2.0 → 0.2.1 | Disponible depuis {depuis 7200}
-			! Installer : sudo dockbump update
 			Notes : 0.2.1<Bloopps/dockbump/releases/tag/v0.2.1>`)
 	}
 	r.toolRel = ghReply{code: 500} // GitHub en panne : la version déjà vue reste affichée
@@ -72,7 +71,6 @@ func TestPageTool_AutoSaysWhenItWillBeInstalledThenThatItIsDone(t *testing.T) {
 	s := r.look(true)
 	r.voit(s, "dockbump", `
 		auto | 0.2.0 → 0.2.1 | S'installe {dans 259200} · {heure 259200}
-		! Installer sans attendre : sudo dockbump update
 		Notes : 0.2.1<Bloopps/dockbump/releases/tag/v0.2.1>`)
 	if got := planText(s); got != "dockbump 0.2.0 → 0.2.1 dans 259200" {
 		t.Errorf("frise : %s", got)
@@ -80,7 +78,6 @@ func TestPageTool_AutoSaysWhenItWillBeInstalledThenThatItIsDone(t *testing.T) {
 	r.clock.days(3.1)
 	r.voit(r.look(false), "dockbump", `
 		auto | 0.2.0 → 0.2.1 | S'installe à la prochaine vérification
-		! Installer sans attendre : sudo dockbump update
 		Notes : 0.2.1<Bloopps/dockbump/releases/tag/v0.2.1>`)
 	done := `
 		ok | 0.2.0 → 0.2.1 | +Mise à jour faite+ {heure 0}
@@ -101,7 +98,7 @@ func TestPageTool_AutoSaysWhenItWillBeInstalledThenThatItIsDone(t *testing.T) {
 func TestPageTool_NeverPromisesAnInstallThatWillNotCome(t *testing.T) {
 	byHand := func(name string, s *page.Snapshot) {
 		t.Helper()
-		if a := appNamed(t, s, "dockbump"); a.Kind != page.KindNew || len(s.Plan) != 0 || a.Sheet.Acts[0].Label != "Installer" {
+		if a := appNamed(t, s, "dockbump"); a.Kind != page.KindNew || len(s.Plan) != 0 {
 			t.Errorf("%s : %s", name, dump(a))
 		}
 	}
@@ -114,7 +111,6 @@ func TestPageTool_NeverPromisesAnInstallThatWillNotCome(t *testing.T) {
 	byHand("autre lignée", s)
 	r.voit(s, "dockbump", `
 		new | 0.2.0 → 0.3.0 | Disponible depuis {depuis 0}
-		! Installer : sudo dockbump update
 		Notes : 0.3.0<Bloopps/dockbump/releases/tag/v0.3.0>, à lire avant d'installer`)
 	r = newTool(t, "auto", "v0.2.1")
 	open := (time.Unix(r.clock.t, 0).Hour() + 2) % 24 // la plage s'ouvre dans deux heures environ, l'heure de fin du délai est dehors
@@ -137,8 +133,8 @@ func TestPageTool_ARefusedInstallIsAProblem(t *testing.T) {
 	}
 	r.voit(b(true), "dockbump", `
 		fail | 0.2.0 → 0.2.1 | !Échec! : 0.2.1 non installée
-		! Réessayer : sudo dockbump update
 		Problème : !somme SHA256 différente!
+		Réessayer : $sudo dockbump update$
 		Notes : 0.2.1<Bloopps/dockbump/releases/tag/v0.2.1>`)
 	if a := appNamed(t, b(false), "dockbump"); a.Kind != page.KindAuto {
 		t.Errorf("l'échec est celui du passage qui l'a subi : %s", a.Kind)

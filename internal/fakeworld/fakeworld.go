@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -111,7 +110,6 @@ type World struct {
 	Tags           map[string]string   // référence -> id
 	Containers     map[Key]*Container
 	Compose        map[string]map[string]string // dossier -> service -> référence
-	Raw            map[string]map[string]string // dossier -> service -> ligne « image » avec ses variables (absent : comme Compose)
 	Calls          [][]string
 	Ups            []Up
 	FailUp         map[string]bool
@@ -282,9 +280,6 @@ func (w *World) Run(argv []string, mutating bool, timeout time.Duration) dockerx
 		case "config":
 			svcs := map[string]any{}
 			for s, r := range w.Compose[dir] {
-				if raw := w.Raw[dir][s]; raw != "" && slices.Contains(argv, "--no-interpolate") {
-					r = raw
-				}
 				svcs[s] = map[string]any{"image": r, "environment": map[string]any{"TOKEN": w.SecretInConfig}}
 			}
 			b, _ := json.Marshal(map[string]any{"services": svcs})

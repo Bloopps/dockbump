@@ -89,7 +89,7 @@ func merge(units []*unit) []*unit {
 			out = append(out, n)
 			continue
 		}
-		data, _ := json.Marshal([]any{n.kind, n.ver, n.say, n.rows, n.acts, n.stamp, n.moveKey()})
+		data, _ := json.Marshal([]any{n.kind, n.ver, n.say, n.rows, n.stamp})
 		if first := byKey[string(data)]; first != nil {
 			first.svcs = append(first.svcs, n.svcs...)
 			first.name += ", " + n.name
@@ -123,12 +123,6 @@ func (a *pageApp) main() *unit {
 func (c *composer) compose(a *pageApp) {
 	var loud, shown, quiet []*unit // qui parle sur la ligne ; qui a sa place dans la fiche ; qui n'a rien à dire
 	for _, n := range a.units {
-		if n.move != nil {
-			n.swap = c.swapOf(n)
-		}
-		if n.image != nil {
-			n.acts = append(c.installActs(n.svcs, n.image), n.acts...)
-		}
 		switch {
 		case n.loud():
 			loud, shown = append(loud, n), append(shown, n)
@@ -162,7 +156,7 @@ func (c *composer) compose(a *pageApp) {
 // onlyTag : le tag d'une application à jour dont la fiche ne dirait rien de plus ("" : elle en dit plus).
 func onlyTag(a *page.App) string {
 	sh := a.Sheet
-	if a.Kind != page.KindOK || len(a.Say) > 0 || sh == nil || len(sh.Rows) != 1 || len(sh.Items)+len(sh.Rest)+len(sh.Acts) > 0 {
+	if a.Kind != page.KindOK || len(a.Say) > 0 || sh == nil || len(sh.Rows) != 1 || len(sh.Items)+len(sh.Rest) > 0 {
 		return ""
 	}
 	if r := sh.Rows[0]; r.Label == tagLabel && len(r.Parts) == 1 {
@@ -171,16 +165,9 @@ func onlyTag(a *page.App) string {
 	return ""
 }
 
-func (n *unit) moveKey() string {
-	if n.move == nil {
-		return ""
-	}
-	return n.move.from + " " + n.move.to
-}
-
 // detailed : sans rien dire sur la ligne, l'unité a une fiche qui dit plus que son étiquette.
 func detailed(n *unit) bool {
-	return len(n.acts) > 0 || slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label != tagLabel && r.Label != "Mode" })
+	return slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label != tagLabel && r.Label != "Mode" })
 }
 
 func same(x, y [][]page.Part) bool {
@@ -497,7 +484,7 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 		alone, quiet = quiet[0], nil
 	}
 	if alone != nil {
-		sh.Rows, sh.Acts, sh.Swap = alone.rows, alone.acts, alone.swap
+		sh.Rows = alone.rows
 		if len(alone.svcs) > 1 {
 			if a.out.Kind == page.KindOK {
 				quiet = append(quiet, alone)
@@ -535,36 +522,16 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 	if h := c.history(a, shown); len(h) > 0 {
 		sh.Rows = append(sh.Rows, page.Row{Label: "Historique", Hist: h})
 	}
-	if sh.Swap == nil && len(sh.Acts)+len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
+	if len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
 		return nil
 	}
 	return sh
 }
 
-// items : une entrée par service ou plugin qui a quelque chose à dire. Quand plusieurs services attendent une image, les
-// installer (ou pas) se dit une fois, pour toute l'application.
+// items : une entrée par service ou plugin qui a quelque chose à dire.
 func (c *composer) items(a *pageApp, sh *page.Sheet, shown []*unit, shared string) {
-	var waiting []*unit
 	for _, n := range shown {
-		if n.image != nil && n.kind != page.KindFail {
-			waiting = append(waiting, n)
-		}
-	}
-	together := len(waiting) > 1
-	if together {
-		var svcs []*pageSvc
-		all := install{auto: true}
-		for _, n := range waiting {
-			svcs = append(svcs, n.svcs...)
-			all.auto = all.auto && n.image.auto && !n.image.now // « sans attendre » : aucun n'est prêt
-		}
-		sh.Acts = c.installActs(svcs, &all)
-	}
-	for _, n := range shown {
-		it := page.Item{Name: n.name, Kind: n.kind, Ver: n.ver, Acts: n.acts, Swap: n.swap}
-		if together && slices.Contains(waiting, n) {
-			it.Acts = n.acts[2:]
-		}
+		it := page.Item{Name: n.name, Kind: n.kind, Ver: n.ver}
 		for _, r := range n.rows {
 			if r.Label == tagLabel && shared != "" && len(r.Parts) == 1 && len(a.svcs) > 1 {
 				continue // dite une fois pour l'application
@@ -575,9 +542,6 @@ func (c *composer) items(a *pageApp, sh *page.Sheet, shown []*unit, shared strin
 			it.Say, it.Halt = n.say, n.halt
 			if len(it.Say) == 0 {
 				it.Say, it.Halt = n.line, n.idle
-			}
-			if len(it.Acts) == 0 {
-				it.Acts = nil
 			}
 		}
 		sh.Items = append(sh.Items, it)

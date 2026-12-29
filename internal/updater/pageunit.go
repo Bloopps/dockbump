@@ -19,10 +19,9 @@ import (
 // composer : ce qui est commun à toutes les phrases d'un instantané.
 type composer struct {
 	u      *Updater
-	common modeKey                      // réglage le plus courant : seul un réglage différent est dit dans une fiche
-	runs   bool                         // le passage automatique installe (faux : il ne fait que vérifier, aucune installation n'est annoncée)
-	next   int64                        // prochain passage prévu (0 : inconnu)
-	raws   map[string]map[string]string // lignes « image » des compose, telles qu'écrites
+	common modeKey // réglage le plus courant : seul un réglage différent est dit dans une fiche
+	runs   bool    // le passage automatique installe (faux : il ne fait que vérifier, aucune installation n'est annoncée)
+	next   int64   // prochain passage prévu (0 : inconnu)
 }
 
 // unit : un service (ou plusieurs qui disent exactement la même chose), ou un plugin.
@@ -37,10 +36,7 @@ type unit struct {
 	halt  [][]page.Part // la même phrase quand l'outil ne tourne plus (nil : inchangée)
 	line  [][]page.Part // plugin : sa phrase dans la fiche, quand say n'en dit rien ; idle : la même quand l'outil ne tourne plus
 	idle  [][]page.Part
-	move  *tagMove // tag à changer dans le compose (nil : aucun, ou le nouveau n'est pas sûr)
-	swap  *page.Swap
 	rows  []page.Row
-	acts  []page.Command
 	inst  *install // nouvelle version (nil : aucune)
 	image *install // nouvelle image à installer avec `now` (nil : aucune), même quand la phrase dit autre chose
 	flaws []Vuln   // failles que la nouvelle version corrige, ou celles qui attendent un correctif (open)
@@ -73,7 +69,6 @@ type install struct {
 	auto   bool
 	at     int64  // heure de l'installation automatique, ou début de la fenêtre horaire (0 : au prochain passage)
 	window string // « 02:00 et 05:00 » : installée dans la fenêtre horaire
-	now    bool   // le délai est écoulé
 	byHand string // étiquette ou version à changer à la main : ce que la ligne en dit
 }
 
@@ -154,7 +149,7 @@ func (c *composer) installs(svc *config.Service) bool { return scheduled(svc) &&
 // planned : quand l'outil installera une version prête à l'heure ready. urgent : la fenêtre horaire est ignorée.
 func (c *composer) planned(ready int64, w textutil.Window, urgent bool) *install {
 	now := c.u.now()
-	in := &install{auto: true, now: ready <= now, at: max(ready, c.next)}
+	in := &install{auto: true, at: max(ready, c.next)}
 	if in.at <= now {
 		in.at = 0
 	}
@@ -256,9 +251,9 @@ func (n *unit) row(label string, parts ...page.Part) {
 	}
 }
 
-func (n *unit) act(label string, cmds ...string) {
-	n.acts = append(n.acts, page.Command{Label: label, Cmds: cmds})
-}
+// cmd : une commande à taper. La page ne montre que celles qui réparent, débloquent ou complètent le suivi : installer, mettre en
+// pause et reprendre sont dans le terminal (`check` donne la commande d'installation, `help` les autres).
+func cmd(line string) page.Part { return page.Part{K: page.PartCmd, T: line} }
 
 func (n *unit) mark(parts ...string) { n.stamp = append(n.stamp, parts...) }
 
@@ -274,15 +269,13 @@ func (c *composer) service(s *pageSvc) *unit {
 		n.mark("erreur")
 		if s.e.Kind == kindGone {
 			n.say = append(n.say, frag(text("conteneur absent")))
-			n.act("Le recréer", "sudo "+shownCmd(with(base(s.e.Svc), "up", "-d", s.short)))
-			n.act("Ne plus vérifier", "sudo dockbump hold "+s.full)
+			n.row("Recréer", cmd("sudo "+shownCmd(with(base(s.e.Svc), "up", "-d", s.short))))
 			break
 		}
 		n.row("Problème", red(textutil.CleanText(s.e.Detail, 200)))
 	case s.e.Kind == "hold":
 		n.kind = page.KindHold
 		n.say = say(frag(text("En pause")))
-		n.act("Reprendre", "sudo dockbump unhold "+c.u.holdKey(s))
 	case s.e.Kind == "absent":
 		n.kind = page.KindPart
 		n.say = say(frag(text("Aucun suivi : jeton d'accès à ajouter")))
@@ -290,13 +283,12 @@ func (c *composer) service(s *pageSvc) *unit {
 		host := registryHost(s.e.Ref)
 		n.row("Image", text("privée sur "+host))
 		if c.u.dockerConfig != "" {
-			n.act("Ajouter un jeton en lecture seule",
-				"sudo env DOCKER_CONFIG="+c.u.dockerConfig+" docker login "+host+" -u <compte> --password-stdin")
+			n.row("Accès", text("jeton en lecture seule : "), cmd("sudo env DOCKER_CONFIG="+c.u.dockerConfig+" docker login "+host+" -u <compte> --password-stdin"))
 		}
 	default:
 		c.active(n, s)
 	}
-	if s.tag != "" && !slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label == tagLabel || namesTag(r, s.tag) }) && n.move == nil {
+	if s.tag != "" && !slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label == tagLabel }) {
 		n.row(tagLabel, tagPart(s.tag))
 	}
 	if k := modeKeyOf(s.e.Svc); k != c.common && c.runs && n.kind != page.KindHold {
@@ -311,16 +303,11 @@ const tagLabel = "Tag"
 // moveTag : le tag à changer dans le compose. Le nouveau est dit quand le registre le connaît ("" : seulement l'actuel).
 func (n *unit) moveTag(from, to string) {
 	if to == "" {
-		n.row("À faire", text("changer le tag "), tagPart(from), text(" dans le compose"))
+		n.row(tagLabel, tagPart(from))
 		return
 	}
-	n.move = &tagMove{from, to}
+	n.row(tagLabel, tagPart(from), text(" → "), tagPart(to))
 	n.mark(to)
-}
-
-// namesTag : la ligne « À faire » dit déjà le tag à changer.
-func namesTag(r page.Row, tag string) bool {
-	return slices.ContainsFunc(r.Parts, func(p page.Part) bool { return p.K == page.PartTag && p.T == tag })
 }
 
 // failure : la dernière mise à jour, ou le dernier retour, a échoué.
@@ -330,13 +317,20 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 	n.kind = page.KindFail
 	n.mark("echec", fmt.Sprint(en.At))
 	what := orDefault(to, "nouvelle image")
+	held := s.e.Kind == "hold" // l'outil n'y touche plus : aucune commande
+	var fix []page.Row
+	add := func(label string, parts ...page.Part) {
+		if len(parts) > 0 && !held {
+			fix = append(fix, page.Row{Label: label, Parts: parts})
+		}
+	}
 	switch {
 	case en.Type == state.JournalBack:
 		n.back = true
 		n.ver = page.Ver{Cur: from}
 		n.say = say(frag(red("Échec"), text(" : retour à "+orDefault(to, "la version d'avant")+" impossible")))
 		if c.u.serviceOf(s.full) != nil {
-			n.act("Réessayer", "sudo dockbump revert "+strings.Join(c.u.unitNames(s.full), " "))
+			add("Réessayer", cmd("sudo dockbump revert "+strings.Join(c.u.unitNames(s.full), " ")))
 		}
 	case en.Intact:
 		n.ver = page.Ver{From: from, To: to, Img: to == ""}
@@ -344,14 +338,13 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 	default:
 		n.ver = page.Ver{From: from, To: to, Img: to == ""}
 		n.say = say(frag(red("Échec"), text(" : "+what+" ne repart pas")))
-		n.acts = append(n.acts, c.goBack(s)...)
+		add("Revenir", c.goBack(s)...)
 		if name := orDefault(en.Container, s.e.OldName); name != "" && textutil.CleanText(name, 80) == name {
-			n.act("Voir le journal", "sudo docker logs --tail 50 "+shownArg(name))
+			add("Journal", cmd("sudo docker logs --tail 50 "+shownArg(name)))
 		}
 	}
-	if s.e.Kind == "hold" {
+	if held {
 		n.say = append(n.say, frag(text("en pause")))
-		n.acts = []page.Command{{Label: "Reprendre", Cmds: []string{"sudo dockbump unhold " + c.u.holdKey(s)}}}
 	}
 	if en.Text != "" {
 		n.row("Problème", red(textutil.CleanText(en.Text, 200)))
@@ -359,29 +352,28 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 	if en.Intact && from != "" {
 		n.row("En place", text(from+", inchangée"))
 	}
+	n.rows = append(n.rows, fix...)
 	if !s.waiting {
 		return
 	}
 	again := s.e.Remote == en.ToDigest && en.Type != state.JournalBack // la même image, que l'échec n'a pas installée
-	label := "Installer"
-	switch {
-	case again:
-		label = "Réessayer"
-	case s.to != "":
+	if !again && s.to != "" {
 		n.row("Disponible", text(s.to))
 	}
 	if c.installs(s.e.Svc) {
 		in := c.planned(c.u.readyTime(s.e), s.e.Svc.Window, s.e.Urgent)
 		n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text(map[bool]string{true: "nouvel essai ", false: ""}[again]), in.when())})
 	}
-	n.act(label, "sudo dockbump now "+c.target([]*pageSvc{s})+" --yes")
+	if again {
+		n.row("Réessayer", cmd("sudo dockbump now "+orDefault(s.e.Svc.Group, s.full)+" --yes"))
+	}
 	if len(s.vulns) > 0 {
 		n.vulnRows(c, s, s.fixed, vulnsWithout(s.vulns, s.fixed))
 	}
 }
 
 // goBack : le retour à la version d'avant, seulement quand `revert` accepte de le faire (rien n'est modifié ici).
-func (c *composer) goBack(s *pageSvc) []page.Command {
+func (c *composer) goBack(s *pageSvc) []page.Part {
 	svc := c.u.serviceOf(s.full)
 	if svc == nil {
 		return nil
@@ -390,8 +382,15 @@ func (c *composer) goBack(s *pageSvc) []page.Command {
 	if err != nil || item == nil {
 		return nil
 	}
-	return []page.Command{{Label: "Revenir à " + stripV(orDefault(versionIn(item.back, item.entry.FromDigest), "la version d'avant")),
-		Cmds: []string{"sudo dockbump revert " + strings.Join(c.u.unitNames(s.full), " ")}}}
+	return backParts(stripV(versionIn(item.back, item.entry.FromDigest)), "sudo dockbump revert "+strings.Join(c.u.unitNames(s.full), " "))
+}
+
+// backParts : « à la 1.8.1 : commande ».
+func backParts(to, line string) []page.Part {
+	if to == "" {
+		return frag(text("à la version d'avant : "), cmd(line))
+	}
+	return frag(text("à la "+to+" : "), cmd(line))
 }
 
 // active : service en marche et vérifié pendant cette vérification.
@@ -499,7 +498,7 @@ func (c *composer) justDone(n *unit, s *pageSvc) {
 	}
 	n.say = doneSay(en.At, en.Fixed)
 	n.mark("faite", fmt.Sprint(en.At))
-	n.acts = append(n.acts, c.goBack(s)...)
+	n.row("Revenir", c.goBack(s)...)
 }
 
 // doneSay : « Mise à jour faite à 09:04 », « 8 failles corrigées à 09:04 ».
@@ -591,7 +590,7 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 		n.row("Non retenue", text(orDefault(stripV(textutil.CleanText(c.u.remoteVersion(e, false), 40)), "la nouvelle image")+", dockbump attend la suivante"))
 	}
 	if n.done == 0 && c.u.doneRecently(s.last) {
-		n.acts = append(n.acts, c.goBack(s)...)
+		n.row("Revenir", c.goBack(s)...)
 	}
 }
 
@@ -600,7 +599,7 @@ func (c *composer) gapRows(n *unit, s *pageSvc) {
 	n.mark(s.gap)
 	main := n.kind == page.KindPart // c'est ce que dit la ligne : la fiche ne le répète pas
 	edit := func(label string) {
-		n.acts = append(n.acts, page.Command{Label: label, Cmds: []string{"sudo dockbump edit"}, Then: c.editPath(s)})
+		n.row(label, cmd("sudo dockbump edit"), text(" puis "+strings.Join(c.editPath(s), " › ")))
 	}
 	switch s.gap {
 	case gapVersion:
@@ -619,23 +618,23 @@ func (c *composer) gapRows(n *unit, s *pageSvc) {
 		if !main {
 			n.row("Failles", text("non suivies, dépôt à indiquer"))
 		}
-		edit("Indiquer le dépôt")
+		edit("Dépôt")
 	case gapGuessed:
 		n.row("Deviné", text(s.repo))
-		edit("Confirmer le dépôt")
+		edit("Confirmer")
 	case gapAmbiguous:
 		parts := frag(text(s.repo))
 		for _, o := range s.others {
 			parts = append(parts, page.Part{K: page.PartBreak}, text(o))
 		}
 		n.row("Possibles", parts...)
-		edit("Choisir le bon dépôt")
+		edit("Choisir")
 	}
 }
 
-// editPath : où aller dans le menu de `dockbump edit` pour donner le dépôt d'un service.
+// editPath : où aller dans le menu de `dockbump edit`, une fois l'application choisie, pour donner le dépôt d'un service.
 func (c *composer) editPath(s *pageSvc) []string {
-	path := []string{appName(s.e)}
+	var path []string
 	followed := 0
 	for _, o := range c.u.cfg.Services {
 		if o.Stack == s.e.Svc.Stack {
@@ -643,7 +642,7 @@ func (c *composer) editPath(s *pageSvc) []string {
 		}
 	}
 	if followed > 1 {
-		path = append(path, "Services", s.short)
+		path = []string{"Services", s.short}
 	}
 	return append(path, "Réglages avancés", "Dépôt GitHub")
 }
@@ -741,59 +740,6 @@ func delayWords(sec int64) string {
 		return fmt.Sprintf("%d h", sec/3600)
 	}
 	return fmt.Sprintf("%d min", (sec+59)/60)
-}
-
-// target : ce que `now` doit nommer pour installer ces services et rien d'autre. `now` installe tout ce qui attend dans ce
-// qu'on lui nomme, y compris une image déjà tentée sans succès : la pile entière n'est nommée que si tout ce qui y attend
-// fait partie de ces services.
-func (c *composer) target(svcs []*pageSvc) string {
-	if len(svcs) == 1 {
-		return orDefault(svcs[0].e.Svc.Group, svcs[0].full)
-	}
-	in := map[string]bool{}
-	var names []string
-	group := svcs[0].e.Svc.Group
-	for _, s := range svcs {
-		in[s.full] = true
-		names = append(names, s.full)
-		if s.e.Svc.Group != group {
-			group = ""
-		}
-	}
-	if group != "" {
-		return group
-	}
-	stack := svcs[0].e.Svc.Stack
-	for _, e := range c.u.lastEvals {
-		if e.Svc.Stack == stack && e.Status == "pending" && !in[e.Svc.Name] && !(e.Applied && c.u.doneRecently(c.u.lastEvent(e.Svc.Name))) {
-			stack = ""
-			break
-		}
-	}
-	if stack != "" {
-		return stack
-	}
-	return strings.Join(names, " ")
-}
-
-// installActs : installer, ou ne pas installer.
-func (c *composer) installActs(svcs []*pageSvc, in *install) []page.Command {
-	label := "Installer"
-	if in.auto && !in.now {
-		label = "Installer sans attendre"
-	}
-	return []page.Command{{Label: label, Cmds: []string{"sudo dockbump now " + c.target(svcs) + " --yes"}},
-		{Label: "Mettre en pause", Cmds: []string{"sudo dockbump hold " + appName(svcs[0].e)}}}
-}
-
-// holdKey : le nom à donner à `unhold` : ce qui est vraiment en pause (la pile, le service ou son groupe).
-func (u *Updater) holdKey(s *pageSvc) string {
-	for _, k := range []string{appName(s.e), s.full, s.e.Svc.Group} {
-		if k != "" && slices.Contains(u.state.Holds, k) {
-			return k
-		}
-	}
-	return s.full
 }
 
 // unitNames : les services de la même unité de mise à jour (le groupe, ou le service seul).

@@ -50,22 +50,19 @@ func (c *composer) toolNew(n *unit, cur, tag string, ready int64) {
 	n.ver = page.Ver{From: stripV(cur), To: stripV(tag)}
 	n.mark(tag)
 	notes := linkPart(n.ver.To, page.ReleaseURL(selfupdate.Repo, tag))
-	const cmd = "sudo dockbump update"
 	if c.u.toolError != "" {
 		n.kind = page.KindFail
 		n.say = say(frag(red("Échec"), text(" : "+n.ver.To+" non installée")))
-		n.act("Réessayer", cmd)
 		n.row("Problème", red(c.u.toolError))
+		n.row("Réessayer", cmd("sudo dockbump update"))
 		n.row("Notes", notes...)
 		return
 	}
 	same := selfupdate.SameLine(tag, cur)
 	if c.runs && t.installs() && same {
 		n.inst = c.planned(ready+t.Cooldown, t.Window, false)
-		n.act("Installer sans attendre", cmd)
 	} else {
 		n.inst, n.seen = &install{}, ready
-		n.act("Installer", cmd)
 	}
 	n.announce()
 	if !same && len(notes) > 0 {

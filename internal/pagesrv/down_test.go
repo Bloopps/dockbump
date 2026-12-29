@@ -38,7 +38,7 @@ func TestDownFor(t *testing.T) {
 		if (got != nil) != c.want {
 			t.Errorf("%s : %+v, attendu %v", c.name, got, c.want)
 		}
-		if got != nil && (len(got.Cmds) != 1 || got.Cmds[0] != cmdStatus || got.Label == "") {
+		if got != nil && (got.Cmd != cmdStatus || got.Label == "") {
 			t.Errorf("%s : commande %+v", c.name, got)
 		}
 	}
