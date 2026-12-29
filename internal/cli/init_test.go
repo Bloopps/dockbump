@@ -272,10 +272,11 @@ func TestInitInteractiveSession(t *testing.T) {
 		"◆ 1/4  Applications à suivre", "Réponse non valide : des numéros entre 1 et 3.", "✓ app, other\n",
 		"◆ 2/4  Quand une nouvelle version sort", "1. Me prévenir (recommandé)", "Réponse non valide : un numéro entre 1 et 3.",
 		"Réponse non valide. Exemple : 2=auto, 5=manual", "◆ Délai avant l'installation automatique", "2. 3 jours (recommandé)",
+		"Un correctif de sécurité confirmé attend seulement 6 heures.",
 		"◆ 3/4  Notifications", "◆ 4/4  Activer la page web ?",
 		"   Applications         app, other\n",
 		"   Prévenir             app\n",
-		"   Installer            après 7 jours : other\n",
+		"   Installer            après 7 jours : other\n   Sécurité             correctifs confirmés installés après 6 heures\n",
 		"   Vérification         toutes les heures\n   Notifications        à configurer plus tard\n   Page web             non activée\n",
 		"Réponse non valide : répondez par o ou n.", "✓ Réglages enregistrés", " ✓ Installation terminée\n",
 	} {
@@ -294,6 +295,9 @@ func TestInitInteractiveSession(t *testing.T) {
 		}
 		if asked := strings.Contains(r.out.String(), "Délai avant l'installation automatique"); asked != (mode == "2") {
 			t.Fatalf("mode %q : délai demandé = %v", mode, asked)
+		}
+		if told := strings.Contains(r.out.String(), "correctifs confirmés installés"); told != (mode == "2") { // rien ne s'installe tout seul en « Prévenir »
+			t.Fatalf("mode %q : correctifs annoncés = %v", mode, told)
 		}
 	}
 }

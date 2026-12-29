@@ -312,13 +312,17 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 	return s.askDelay(delay)
 }
 
+// fixDelay : le délai d'un correctif de sécurité confirmé, quand init n'en règle pas d'autre.
+var fixDelay = fmt.Sprintf("%d heures", config.DefaultDelaiSecurite/3600)
+
 func (s *setup) askDelay(delay string) (string, error) {
 	values := slices.Clone(delayChoices)
 	if !slices.Contains(values, delay) { // repris d'une version 0.1
 		values = append([]string{delay}, values...)
 	}
 	c := &choice{title: "Délai avant l'installation automatique", label: "Délai", cur: slices.Index(values, delay),
-		text: []string{"Si la version est retirée ou remplacée pendant ce délai, elle n'est pas installée."}}
+		text: []string{"Si la version est retirée ou remplacée pendant ce délai, elle n'est pas installée.",
+			"Un correctif de sécurité confirmé attend seulement " + fixDelay + "."}}
 	if s.pal.tty {
 		c.step = s.step() // la suite de la même question
 	}
@@ -435,6 +439,9 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	}
 	for _, d := range delayChoicesAnd(byDelay) {
 		row("Autre délai", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
+	}
+	if n, err := textutil.ParseDuration(def); err == nil && n > config.DefaultDelaiSecurite && len(byMode["auto"]) > 0 {
+		row("Sécurité", "correctifs confirmés installés après "+fixDelay)
 	}
 	if window != "" && len(byMode["auto"]) > 0 {
 		row("Plage horaire", "installations automatiques entre "+strings.Replace(window, "-", " et ", 1))
