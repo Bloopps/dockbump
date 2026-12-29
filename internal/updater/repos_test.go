@@ -71,6 +71,23 @@ func TestRepoDetection_DockerHubDescriptionCandidates(t *testing.T) {
 	b.in("Correctif de sécurité détecté", b.posted())
 }
 
+// Un agent et son serveur ont publié le même numéro : le dépôt de l'agent est retenu, et les failles du serveur ne sont pas les siennes.
+func TestRepoDetection_TheAgentIsNotItsServer(t *testing.T) {
+	b := newBase(t)
+	b.world.Add("agent", "/stack/agent", "agent", "acme/agent:latest", 1, fakeworld.WithVersion("1.4.0"))
+	b.world.Registry["acme/agent:latest"] = manifest(1)
+	b.hubDesc = map[string]string{"acme/agent:latest": "Pour https://github.com/acme/server (github.com/acme/server). Code : https://github.com/acme/agent"}
+	for _, r := range []string{"acme/server", "acme/agent"} {
+		b.releasesOf(r, "e1", release(b.clock, "v1.4.0", ""))
+	}
+	b.gh["acme/server"] = ghReply{200, b.advs(advRange("< 1.9.0")), "e"}
+	u := b.make([]M{svcN("agent", "/stack/agent", "agent", M{"mode": "notify"})})
+	b.cycle(u, true)
+	b.in("dépôt GitHub de agent : acme/agent (certain, d'après description Docker Hub)", b.logtext())
+	b.notIn(ghsaDefault(), b.posted())
+	b.notIn("dépôt", facts(u.View().Check))
+}
+
 // Aucune source : rien n'est demandé à GitHub, aucune veille, et le journal le dit.
 func TestRepoDetection_NoSourceNoGitHubCall(t *testing.T) {
 	b := newDetect(t, "")

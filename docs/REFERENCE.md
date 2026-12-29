@@ -445,7 +445,9 @@ d'abord, 3 au plus). GitHub tranche :
 - **certain** : une release porte la version en cours (`v1.2.3` ou `1.2.3`), ou `depot` écrit à la main ; avis, notes et
   raccourci du délai ;
 - **probable** : version illisible ou absente des releases (premier candidat qui publie des releases), ou plusieurs dépôts
-  confirmés à la fois (ambigu : le premier est gardé, les autres cités) ; **alertes seulement, jamais d'accélération** ;
+  confirmés à la fois (ambigu : le premier est gardé, les autres cités) ; **alertes seulement, jamais d'accélération**. Si l'un d'eux
+  porte le nom de l'image (`acme/agent` pour l'image `acme/agent`), il est retenu et **certain** : seulement entre dépôts d'un même
+  propriétaire, et si l'image n'en désigne pas un autre dans ses étiquettes ;
 - **aucun** : rien n'est lu ; `list` le dit.
 
 Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image (refait à chaque nouvelle

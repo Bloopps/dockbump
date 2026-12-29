@@ -89,7 +89,7 @@ func (u *Updater) resolveRepo(e *Eval) (sources.Result, error) {
 	if len(cands) == 0 {
 		return sources.Result{Level: sources.None}, nil
 	}
-	return sources.Resolve(u.ghPath, cands, u.currentVersion(e, false))
+	return sources.Resolve(u.ghPath, e.Ref, cands, u.currentVersion(e, false))
 }
 
 // ghPath lit l'API GitHub (même adresse et même jeton que les avis).

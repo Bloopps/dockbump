@@ -75,6 +75,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   Avant, ils disaient qu'aucune image corrigée n'était disponible.
 - `check` et notifications : quand le dépôt GitHub d'une application n'est pas confirmé, ses failles sont annoncées « à vérifier », et non plus
   comme certaines.
+- Dépôt GitHub : quand deux dépôts d'un même propriétaire ont publié la version installée (un agent et son serveur, par exemple), celui qui
+  porte le nom de l'image est choisi. Avant, dockbump vous demandait de choisir et montrait les failles de l'autre.
 
 ## 0.2.1 (23/12/2026)
 
