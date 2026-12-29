@@ -169,7 +169,7 @@ func (e *Env) fill() {
 					flushInput(in)
 					_, _ = e.reader().Discard(e.reader().Buffered())
 					c.spill(p, termWidth(out), termHeight(out), func(s string) { fmt.Fprintln(out, s) })
-					return runScreen(in, out, func(w int) []string { return c.lines(p, w) }, c.key)
+					return runScreen(in, out, func(w int) []string { return p.linked(c.lines(p, w)) }, c.key)
 				}
 			}
 			if e.AskSecret == nil {
@@ -177,7 +177,7 @@ func (e *Env) fill() {
 					flushInput(in)
 					_, _ = e.reader().Discard(e.reader().Buffered())
 					s.low = termHeight(out) > 0 && termHeight(out) < lowScreen
-					return runScreen(in, out, func(w int) []string { return s.lines(p, w) }, s.key)
+					return runScreen(in, out, func(w int) []string { return p.linked(s.lines(p, w)) }, s.key)
 				}
 			}
 		}
@@ -310,7 +310,8 @@ func testEndpoint(v string) string {
 // Main exécute une commande et renvoie le code de sortie.
 func Main(args []string, env *Env) int {
 	env.fill()
-	log := newPalette(env).aligned(func(msg string) { fmt.Fprintln(env.Stdout, msg) })
+	pal := newPalette(env)
+	log := pal.aligned(func(msg string) { fmt.Fprintln(env.Stdout, pal.clickable(msg)) })
 
 	g, cmd, rest, err := parseGlobals(args)
 	if err == nil && (cmd == "help" || g.help || wantsHelp(rest)) {

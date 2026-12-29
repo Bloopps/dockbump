@@ -24,6 +24,7 @@ type palette struct {
 	task  string // à côté de l'étiquette, en haut d'une question (« installation » par défaut)
 	flat  bool   // sans barre à gauche : init, et tout ce qui est hors d'un cadre
 	tty   bool   // terminal capable de cadres (frame.go)
+	links bool   // les adresses deviennent des liens (clickable)
 	light bool   // fond clair annoncé par le terminal
 	frame bool   // dans un cadre, de cols colonnes
 	cols  int
@@ -37,7 +38,7 @@ func newPalette(env *Env) palette {
 	if env.Getenv("TERM") == "dumb" {
 		return palette{width: termWidth(f)}
 	}
-	return palette{on: env.Getenv("NO_COLOR") == "", width: termWidth(f), flat: true, tty: true, light: lightBackground(env.Getenv("COLORFGBG"))}
+	return palette{on: env.Getenv("NO_COLOR") == "", width: termWidth(f), flat: true, tty: true, links: env.Getenv("TERM") != "linux", light: lightBackground(env.Getenv("COLORFGBG"))}
 }
 
 // lightBackground lit COLORFGBG (« texte;fond »), que certains terminaux remplissent : 7 et 9 à 15 sont des fonds clairs. Absent, le
