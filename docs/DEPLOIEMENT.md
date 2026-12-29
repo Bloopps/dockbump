@@ -163,7 +163,7 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
 | « application introuvable » | application arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete APPLICATION` |
 | « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de l'application |
-| « image introuvable sur ghcr.io » | image privée, jeton expiré, ou image construite sur l'hôte | `sudo dockbump login ghcr.io` (« Images privées ») ; sinon rien à surveiller |
+| « image introuvable sur ghcr.io » | image privée, jeton expiré, ou image construite sur l'hôte (avant Docker 29) | `sudo dockbump login ghcr.io` (« Images privées ») ; sinon rien à surveiller |
 | « digest distant introuvable » | limite de Docker Hub atteinte, ou `buildx` absent | attendre, ou installer `buildx` ou `regctl` |
 | « … utilisent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[APPLICATION]` |
 | `verifier_url` « INATTENDU » | code attendu à corriger, ou le serveur n'atteint pas son propre nom | adapter `codes_attendus` ou l'adresse |

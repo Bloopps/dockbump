@@ -2,7 +2,6 @@ package cli
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -140,12 +139,8 @@ func readableNow(env *Env, p paths.Paths, run dockerx.Runner, images []string) (
 // builtHere : l'image a été construite sur ce serveur (Docker 29 et plus le dit ; avant, la détection des applications a déjà écarté celles
 // qui n'ont aucune empreinte de registre). De même pour une image absente du serveur dont le nom ne cite aucun registre.
 func builtHere(run dockerx.Runner, image string) bool {
-	r := run.Run([]string{"docker", "image", "inspect", "--format", "{{json .Identity}}", image}, false, 30*time.Second)
-	if r.RC != 0 {
-		return hostOf(image) == "docker.io" && strings.Contains(strings.ToLower(r.Err), "no such image")
-	}
-	var id struct{ Build, Pull []json.RawMessage }
-	return json.Unmarshal([]byte(r.Out), &id) == nil && len(id.Build) > 0 && len(id.Pull) == 0
+	built, missing := dockerx.Origin(run, image)
+	return built || missing && hostOf(image) == "docker.io"
 }
 
 func without(images, local []string) []string {

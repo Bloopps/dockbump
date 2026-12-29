@@ -74,6 +74,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 ### Corrigé
 
+- Avec Docker 29, une image construite sur le serveur pouvait être prise pour une image privée : `check` et la page web conseillaient de se connecter
+  à Docker Hub. Elle est maintenant rangée dans « Non suivis ».
 - Page web : pendant la toute première vérification, elle dit « Vérification en cours » et se remplit toute seule en quelques secondes. Avant, elle
   disait « Aucun passage enregistré » et proposait d'en lancer un.
 - Page web : quand la nouvelle version d'un plugin Traefik ne corrigeait pas une de ses failles, la ligne de Traefik ne disait rien. Elle le dit
