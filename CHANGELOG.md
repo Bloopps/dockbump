@@ -44,7 +44,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
 - Page web : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
   restent seuls en bas de page.
-- Page web : les services d'une application tiennent en une ligne chacun, le détail s'ouvre au toucher. Le tag d'une application à jour se lit à
+- Page web : les services d'une application tiennent en une ligne chacun, décalée sous son nom, et le détail s'ouvre au toucher. Le tag d'une application à jour se lit à
   côté de sa version, sans ouvrir de fiche.
 - Page web : les commandes pour installer, mettre en pause et reprendre n'y sont plus (`sudo dockbump check` donne celle pour installer). Celles qui
   réparent, débloquent ou complètent le suivi restent, en une simple ligne au lieu d'un grand cadre. Il n'y a plus de bouton « copier » : un clic

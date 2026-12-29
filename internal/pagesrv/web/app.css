@@ -118,27 +118,29 @@ summary.row:focus-visible { outline-offset: -3px; border-radius: 14px; }
 .hist { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
 .hist span:nth-child(odd) { color: var(--faint); font-variant-numeric: tabular-nums; }
 
-/* plusieurs services dans une application : une ligne chacun, la même fiche au toucher */
+/* plusieurs services dans une application : une ligne chacun, décalée sous le nom de l'application, la même fiche au toucher */
 .multi { padding: 0; gap: 0; }
 .items { list-style: none; margin: 0; padding: 0; }
+.multi > * { margin-left: 51px; }
 .items > li + li, .multi > * + * { border-top: 1px solid var(--line); }
-.it { list-style: none; display: grid; grid-template: "b h c" auto "b s c" auto / 38px minmax(0, 1fr) 20px; column-gap: 13px; align-items: center; padding: 10px 14px; min-height: 54px; }
+.it { list-style: none; display: grid; grid-template: "b h c" auto "b s c" auto / 20px minmax(0, 1fr) 20px; column-gap: 11px; align-items: center; padding: 10px 14px; min-height: 50px; }
 @media (hover: hover) { summary.it:hover { background: var(--soft); } }
 summary.it:focus-visible { outline-offset: -3px; }
-.it > svg.ic { grid-area: b; justify-self: center; color: var(--ic); } .it > .head { grid-area: h; } .it > .say { grid-area: s; margin-top: 0; }
-.it > svg.chev { grid-area: c; color: var(--faint); }
-.it-n { font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
-.it-d { display: grid; gap: 14px; padding: 4px 18px 18px 65px; container-type: inline-size; }
+.it > svg.ic { grid-area: b; justify-self: center; width: 19px; height: 19px; color: var(--ic); } .it > .head { grid-area: h; } .it > .say { grid-area: s; margin-top: 0; }
+.it > svg.chev { grid-area: c; width: 18px; height: 18px; color: var(--faint); }
+.it-n { font-size: .9375rem; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.it .ver, .it .say { font-size: .875rem; } .it .ver b { font-weight: 500; }
+.it-d { display: grid; gap: 14px; padding: 2px 18px 18px 45px; container-type: inline-size; }
 .it-d > * { min-width: 0; }
 .items .k-grave, .items .k-sec, .items .k-fail { --ic: var(--red); } .items .k-new, .items .k-auto { --ic: var(--blue); }
 .items .k-issue, .items .k-part { --ic: var(--amber); } .items .k-ok { --ic: var(--green); } .items .k-hold { --ic: var(--grey); }
-.multi > .facts, .multi > .rest { padding: 14px 18px 16px 65px; }
+.multi > .facts, .multi > .rest { padding: 14px 18px 16px 45px; }
 .rest { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 16px; align-items: baseline; font-size: .9375rem; }
 .rest .ver { text-align: right; }
 .detail:not(.multi) > .facts + .rest { border-top: 1px solid var(--line); padding-top: 16px; }
 .rest .rk { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 1rem; }
 .rest .rk svg.ic { color: var(--green); }
-.multi .rk { position: relative; } .multi .rk svg.ic { position: absolute; left: -42px; }
+.multi .rk { position: relative; font-size: .9375rem; font-weight: 500; } .multi .rk svg.ic { position: absolute; left: -31px; width: 19px; height: 19px; }
 .rest .rn { overflow-wrap: anywhere; }
 
 /* failles et issues */
@@ -206,8 +208,8 @@ summary.it:focus-visible { outline-offset: -3px; }
   .row { column-gap: 11px; padding: 12px; grid-template-columns: 36px minmax(0, 1fr) 20px; } .row.solo { grid-template-columns: 36px minmax(0, 1fr) 20px; }
   .badge { width: 36px; height: 36px; }
   .detail { padding: 14px 14px 18px 16px; }
-  .multi { padding: 0; } .it { grid-template-columns: 36px minmax(0, 1fr) 20px; column-gap: 11px; padding: 10px 12px; } .it-d { padding: 4px 14px 18px 16px; }
-  .multi > .facts, .multi > .rest { padding: 14px 14px 16px 59px; } .multi .rk svg.ic { left: -38px; }
+  .multi { padding: 0; } .multi > * { margin-left: 36px; } .it { grid-template-columns: 19px minmax(0, 1fr) 20px; column-gap: 9px; padding: 9px 12px 9px 11px; } .it-d { padding: 2px 14px 16px 11px; }
+  .multi > .facts, .multi > .rest { padding: 13px 14px 15px 39px; } .multi .rk svg.ic { left: -28px; }
   .facts { grid-template-columns: 5.4rem minmax(0, 1fr); column-gap: 10px; }
   .vr { grid-template-columns: 5.7rem minmax(0, 1fr); column-gap: 10px; padding: 12px 10px; }
   .vr .sev { padding: 6px 5px; }
