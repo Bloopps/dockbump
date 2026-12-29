@@ -49,6 +49,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Page web : les commandes pour installer, mettre en pause et reprendre n'y sont plus (`sudo dockbump check` donne celle pour installer). Celles qui
   réparent, débloquent ou complètent le suivi restent, en une simple ligne au lieu d'un grand cadre. Il n'y a plus de bouton « copier » : un clic
   sélectionne toute la commande.
+- Page web, plus facile à lire : les failles forment une simple liste, sans cadre ni pastille, avec un seul lien chacune ; s'il n'y en a
+  qu'une, elle se lit sans clic. Le tag est toujours la première ligne d'une fiche. Le texte est un peu plus grand sur un grand écran, et une
+  commande n'est plus coupée au milieu d'un mot.
+- Page web : quand un seul service d'une application a des failles, la ligne le nomme (« Corrige 5 failles graves dans redis »). Dans « Suivi
+  incomplet », les applications qui ont des failles à confirmer passent en premier, en orange ; les autres sont en gris.
 - « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
@@ -56,6 +61,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - Page web : pendant la toute première vérification, elle dit « Vérification en cours » et se remplit toute seule en quelques secondes. Avant, elle
   disait « Aucun passage enregistré » et proposait d'en lancer un.
+- Page web : quand la nouvelle version d'un plugin Traefik ne corrigeait pas une de ses failles, la ligne de Traefik ne disait rien. Elle le dit
+  maintenant.
 
 ## 0.2.1 (23/12/2026)
 

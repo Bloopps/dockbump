@@ -9,15 +9,16 @@ import (
 
 // group : les groupes de la page : problèmes, sécurité, nouvelles versions, suivi incomplet, à jour.
 var group = map[string]int{page.KindFail: 0, page.KindIssue: 0, page.KindGrave: 1, page.KindSec: 1, page.KindNew: 2, page.KindAuto: 2,
-	page.KindPart: 3, page.KindHold: 3, page.KindOK: 4}
+	page.KindAsk: 3, page.KindPart: 3, page.KindHold: 3, page.KindOK: 4}
 
-// lessApp : l'ordre de la page : le groupe ; les failles graves d'abord ; ce qui attend le propriétaire, puis ce que l'outil
-// installera, le premier d'abord, puis ce qui attend un correctif ; à jour : la mise à jour la plus récente d'abord ; le nom.
+// lessApp : l'ordre de la page : le groupe ; les failles graves, ou à confirmer, d'abord ; ce qui attend le propriétaire, puis
+// ce que l'outil installera, le premier d'abord, puis ce qui attend un correctif ; à jour : la mise à jour la plus récente
+// d'abord ; le nom.
 func lessApp(x, y *pageApp) bool {
 	if a, b := group[x.out.Kind], group[y.out.Kind]; a != b {
 		return a < b
 	}
-	if a, b := page.Rank[x.out.Kind], page.Rank[y.out.Kind]; a != b && group[x.out.Kind] <= 1 {
+	if a, b := page.Rank[x.out.Kind], page.Rank[y.out.Kind]; a != b && (group[x.out.Kind] <= 1 || min(a, b) == page.Rank[page.KindAsk]) {
 		return a < b
 	}
 	a, b := x.turn(), y.turn()

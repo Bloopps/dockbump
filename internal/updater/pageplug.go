@@ -71,7 +71,7 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 		c.pluginLate(n)
 	case len(p.Vulns) > 0:
 		n.kind, n.open, n.flaws = secKind(p.Vulns), true, p.Vulns
-		n.say = say(flawWords(p.Vulns), frag(text("pas encore de correctif")))
+		n.say = say(flawWords(p.Vulns, ""), frag(text("pas encore de correctif")))
 		if len(p.Vulns) > 1 {
 			n.row("À faire", noReleases)
 		} else {
@@ -177,7 +177,7 @@ func (n *unit) issueRow(list []WatchIssue) {
 	if len(list) == 0 {
 		return
 	}
-	row := page.Row{}
+	row := page.Row{Label: plural(len(list), "Issue", "Issues")}
 	for _, is := range list {
 		row.Issues = append(row.Issues, page.Issue{N: is.N, Title: is.Title, URL: is.URL, After: stripV(is.After)})
 		n.mark(fmt.Sprintf("#%d", is.N))
@@ -265,11 +265,7 @@ func (c *composer) pluginLate(n *unit) {
 			blocked(" par " + some(len(k.issues), "issue", "issues"))
 			n.todo = false
 		} else {
-			n.block = true
-			wait(amber("attendre"), text(", "+plural(len(k.issues), "une issue est ouverte", fmt.Sprintf("%d issues à lire", len(k.issues)))))
-			if len(k.issues) == 1 && k.issues[0].After != "" {
-				hint[1] = text(", un bug a été corrigé après la " + stripV(k.issues[0].After))
-			}
+			n.block, n.todo = true, false // « Attendre » : sa phrase le dit, et la ligne des issues dit pourquoi
 		}
 	case k.reason() == whyNoIssues, k.key == whyCatalog: // passager : un nouvel essai suffit
 		why := "issues GitHub illisibles"
@@ -359,7 +355,7 @@ func (c *composer) pluginLine(n *unit) {
 		how = frag(text("version majeure"))
 		idle = how
 	}
-	what := flawWords(n.flaws)
+	what := flawWords(n.flaws, "")
 	switch {
 	case len(n.flaws) > 0 && n.open:
 		n.line = say(what, frag(text("non "+plural(len(n.flaws), "corrigée", "corrigées")+" par la nouvelle version")))
@@ -385,6 +381,11 @@ func brokenTag(k *PluginCheck) string {
 		return ""
 	}
 	return k.broken
+}
+
+// waits : des issues ouvertes demandent d'attendre ; la ligne de l'application dit seulement que le plugin est bloqué.
+func (n *unit) waits() bool {
+	return n.plug != nil && n.block && !n.plug.auto && n.plug.Check != nil && n.plug.Check.reason() == whyIssue
 }
 
 // held : ce qui retient la nouvelle version d'un plugin.

@@ -119,19 +119,34 @@ func graveCount(vulns []Vuln) int {
 
 var sevWord = map[string]string{page.SevCritical: "critique", page.SevHigh: "grave", page.SevMedium: "moyenne", page.SevLow: "faible"}
 
-// flawWords : « 8 failles, dont 2 graves », « 1 faille moyenne ».
-func flawWords(vulns []Vuln) []page.Part {
+// flawWords : « 8 failles, dont 2 graves », « 1 faille moyenne » ; where : « dans redis » ("" : l'application elle-même).
+func flawWords(vulns []Vuln, where string) []page.Part {
 	n, grave := len(vulns), graveCount(vulns)
 	w := some(n, "faille", "failles")
+	if where != "" {
+		where = " " + where
+	}
 	switch {
 	case grave > 0 && grave == n:
-		return frag(red(w + " " + plural(n, "grave", "graves")))
+		out := frag(red(w + " " + plural(n, "grave", "graves")))
+		if where != "" {
+			out = append(out, text(where))
+		}
+		return out
 	case grave > 0:
-		return frag(text(w+", "), red("dont "+some(grave, "grave", "graves")))
+		return frag(text(w+where+", "), red("dont "+some(grave, "grave", "graves")))
 	case n == 1 && sevWord[sevOf(vulns[0].Sev)] != "":
-		return frag(text(w + " " + sevWord[sevOf(vulns[0].Sev)]))
+		return frag(text(w + " " + sevWord[sevOf(vulns[0].Sev)] + where))
 	}
-	return frag(text(w))
+	return frag(text(w + where))
+}
+
+// fixWords : ce que la nouvelle version corrige ; sans avis publié, ce sont ses notes qui le disent.
+func fixWords(vulns []Vuln, where string) []page.Part {
+	if len(vulns) > 0 {
+		return append(frag(text("Corrige ")), flawWords(vulns, where)...)
+	}
+	return frag(text(strings.TrimSpace("Corrige 1 faille "+where) + " d'après ses notes"))
 }
 
 func secKind(vulns []Vuln) string {
@@ -213,7 +228,6 @@ func (n *unit) news() [][]page.Part {
 var (
 	halted     = text("Installation suspendue")
 	haltedToo  = text("installation suspendue")
-	byNotes    = text("Corrige 1 faille d'après ses notes")
 	noRelease  = text("rien, aucune version ne la corrige encore")
 	noReleases = text("rien, aucune version ne les corrige encore")
 )
@@ -233,10 +247,7 @@ func (n *unit) announce() {
 		return
 	}
 	n.kind = secKind(n.flaws)
-	what := frag(byNotes)
-	if len(n.flaws) > 0 {
-		what = append(frag(text("Corrige ")), flawWords(n.flaws)...)
-	}
+	what := fixWords(n.flaws, "")
 	n.say = say(what, n.how())
 	if n.inst.auto {
 		n.halt = say(what, frag(haltedToo))
@@ -288,9 +299,7 @@ func (c *composer) service(s *pageSvc) *unit {
 	default:
 		c.active(n, s)
 	}
-	if s.tag != "" && !slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label == tagLabel }) {
-		n.row(tagLabel, tagPart(s.tag))
-	}
+	n.tagFirst(s.tag)
 	if k := modeKeyOf(s.e.Svc); k != c.common && c.runs && n.kind != page.KindHold {
 		n.row("Mode", text(modeWords(k)))
 	}
@@ -299,6 +308,18 @@ func (c *composer) service(s *pageSvc) *unit {
 
 // tagLabel : la ligne de fiche qui dit le tag du compose.
 const tagLabel = "Tag"
+
+// tagFirst : le tag ouvre la fiche, toujours à la même place ; celui en place quand rien n'est à changer.
+func (n *unit) tagFirst(tag string) {
+	i := slices.IndexFunc(n.rows, func(r page.Row) bool { return r.Label == tagLabel })
+	switch {
+	case i >= 0:
+		row := n.rows[i]
+		n.rows = slices.Insert(slices.Delete(n.rows, i, i+1), 0, row)
+	case tag != "":
+		n.rows = slices.Insert(n.rows, 0, page.Row{Label: tagLabel, Parts: frag(tagPart(tag))})
+	}
+}
 
 // moveTag : le tag à changer dans le compose. Le nouveau est dit quand le registre le connaît ("" : seulement l'actuel).
 func (n *unit) moveTag(from, to string) {
@@ -435,6 +456,9 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		}
 	case s.gap != "":
 		n.kind = page.KindPart
+		if unsure && len(s.vulns) > 0 {
+			n.kind = page.KindAsk
+		}
 		n.say = say(frag(text(gapSay(s))))
 	case c.u.doneRecently(s.last):
 		c.justDone(n, s)
@@ -452,10 +476,10 @@ func (c *composer) openFlaws(n *unit, s *pageSvc) {
 	n.open = true
 	if s.waiting {
 		n.todo = !n.inst.auto
-		n.say = say(flawWords(s.vulns), frag(text("non "+plural(len(s.vulns), "corrigée", "corrigées")+" par la nouvelle version")))
+		n.say = say(flawWords(s.vulns, ""), frag(text("non "+plural(len(s.vulns), "corrigée", "corrigées")+" par la nouvelle version")))
 		return
 	}
-	n.say = say(flawWords(s.vulns), frag(text("pas encore de correctif")))
+	n.say = say(flawWords(s.vulns, ""), frag(text("pas encore de correctif")))
 	fix := highestFix(s.vulns)
 	switch {
 	case fix == "":
@@ -689,7 +713,7 @@ func (n *unit) notesRow(c *composer, s *pageSvc) {
 	if link == "" && !n.words {
 		return
 	}
-	var parts []page.Part
+	parts := linkPart(version, link)
 	if n.words {
 		var quoted []string
 		for _, w := range words {
@@ -697,11 +721,11 @@ func (n *unit) notesRow(c *composer, s *pageSvc) {
 		}
 		t := strings.Join(quoted, ", ")
 		if link != "" {
-			t += " · "
+			t = " · " + t
 		}
 		parts = append(parts, text(t))
 	}
-	n.row("Notes", append(parts, linkPart(version, link)...)...)
+	n.row("Notes", parts...)
 }
 
 // ── réglages et noms ────────────────────────────────────────────────────────

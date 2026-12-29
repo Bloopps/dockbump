@@ -119,7 +119,7 @@ func verdict(apps []*pageApp) page.Verdict {
 		calm.Parts = frag(text(some(n, "mise à jour bloquée", "mises à jour bloquées")))
 		return calm
 	}
-	if half := pick(kind(page.KindPart, page.KindHold)); len(half) > 0 {
+	if half := pick(kind(page.KindAsk, page.KindPart, page.KindHold)); len(half) > 0 {
 		calm.Title = "Rien à mettre à jour"
 		calm.Parts = frag(text("Suivi incomplet pour " + appsWord(len(half))))
 		return calm

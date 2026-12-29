@@ -108,6 +108,9 @@ func TestPluginPage_TheImageAndThePluginAreBothSaid(t *testing.T) {
 		  Installation : {dans 86400}, sauf issue bloquante`+plugNotes+`
 		= geo 1.2.1`)
 	w.eq(planText(s), "bouncer 1.8.1 → 1.8.5 dans 86400 ; traefik 3.6.2 → 3.6.3 dans 259200")
+	for _, i := range appNamed(t, s, "traefik").Sheet.Items {
+		w.eq(sayText(s.End, i.Halt), "Installation suspendue", i.Name+" : outil arrêté, plus de décompte dans la fiche non plus")
+	}
 }
 
 func TestPluginPage_ABlockedPluginShowsEveryIssueAndHowToIgnoreEach(t *testing.T) {
@@ -119,7 +122,7 @@ func TestPluginPage_ABlockedPluginShowsEveryIssueAndHowToIgnoreEach(t *testing.T
 		new |  | 1 plugin en retard · ~1 issue bloque un plugin~
 		* issue bouncer | 1.8.1 → 1.8.5
 		  Installation : ~bloquée~ par 1 issue
-		  : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>
+		  Issue : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>
 		  Ignorer : $sudo dockbump ignore-issue example/bouncer#444$`+plugNotes+plugRest)
 	w.eq(planText(s), "")
 	w.eq(verdictText(s), "green | Rien à faire | 1 mise à jour bloquée", "attendre n'est pas une tâche")
@@ -134,14 +137,13 @@ func TestPluginPage_ABlockedPluginShowsEveryIssueAndHowToIgnoreEach(t *testing.T
 	w.eq(a.Sheet.Items[0].Rows[1].Issues[1].After, "1.8.5", "corrigé seulement après la version visée")
 	w.eq(partsAt(s.End, rowOf(t, a, "Ignorer").Parts), "$sudo dockbump ignore-issue example/bouncer#444$ / $sudo dockbump ignore-issue example/bouncer#470$")
 
-	// en notify, l'issue ne retient rien : elle dit d'attendre
+	// en notify, l'issue ne retient rien : la phrase du plugin dit d'attendre, une seule fois
 	w.ghIssues[plugRepo] = ghReply{200, []any{one}, "i4"}
 	w.clock.t += 7200
 	w.voit(w.passage(true, "notify"), "traefik", `
 		new |  | 1 plugin en retard · ~1 issue bloque un plugin~
-		* issue bouncer | 1.8.1 → 1.8.5
-		  À faire : ~attendre~, une issue est ouverte
-		  : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>
+		* issue bouncer | 1.8.1 → 1.8.5 | ~Attendre~ : 1 issue ouverte
+		  Issue : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>
 		  Ignorer : $sudo dockbump ignore-issue example/bouncer#444$`+plugNotes+plugRest)
 }
 
@@ -238,9 +240,9 @@ func TestPluginPage_AnInstalledPluginIsDoneFor24HoursThenWatchedForSevenDays(t *
 		* ok bouncer | 1.8.1 → 1.8.5`+watched+plugRest)
 	w.clock.t = at + 8*86400
 	w.voit(w.passage(true, "auto"), "traefik", `
-		ok | 3.6.2
+		ok | 3.6.2 [v3.6]
 		Historique : bouncer : 1.8.1 → 1.8.5
-		= bouncer 1.8.5`+plugRest)
+		= bouncer 1.8.5`+strings.TrimSuffix(plugRest, " [v3.6]"))
 }
 
 func TestPluginPage_AnIssueFoundByTheWatchIsAProblem(t *testing.T) {
@@ -257,7 +259,7 @@ func TestPluginPage_AnIssueFoundByTheWatchIsAProblem(t *testing.T) {
 	w.voit(s, "traefik", `
 		issue |  | ~1 issue~ depuis l'installation d'un plugin
 		* issue bouncer | 1.8.1 → 1.8.5`+installed+`
-		  : #500 Bans no longer applied <https://github.com/example/bouncer/issues/500>`+back+`
+		  Issue : #500 Bans no longer applied <https://github.com/example/bouncer/issues/500>`+back+`
 		  Ignorer : $sudo dockbump ignore-issue example/bouncer#500$`+plugRest)
 	w.eq(verdictText(s), "amber | 1 issue depuis une installation | bouncer")
 
@@ -385,9 +387,21 @@ func TestPluginPage_ABlockedSecurityFixSaysWhatHoldsIt(t *testing.T) {
 	s := w.passage(true, "auto")
 	a := appNamed(t, s, "traefik")
 	w.eq(a.Kind, page.KindSec)
-	w.eq(sayText(s.End, a.Say), "Corrige 1 faille moyenne · ~1 issue bloque un plugin~")
+	w.eq(sayText(s.End, a.Say), "Corrige 1 faille moyenne dans bouncer · ~1 issue bloque un plugin~")
 	w.eq(a.Sheet.Items[0].Kind, page.KindIssue, "dans la fiche : bloqué")
 	w.eq(verdictText(s), "sec | 1 faille en attente de correctif | Rien à installer pour l'instant")
+}
+
+// Une faille que la nouvelle version du plugin ne corrige pas : la ligne de l'application le dit, elle aussi.
+func TestPluginPage_AFlawTheNewVersionDoesNotFixIsSaidOnTheLine(t *testing.T) {
+	w := newPluginPage(t)
+	adv := w.adv(advGHSA(ghsaA), advSev("medium"), advRange("< 9.0.0"))
+	adv["vulnerabilities"] = []any{M{"package": M{"ecosystem": "go", "name": "x"}, "vulnerable_version_range": "< 9.0.0", "patched_versions": ""}}
+	w.gh[plugRepo] = ghReply{200, []any{adv}, "a2"}
+	s := w.passage(true, "notify")
+	a := appNamed(t, s, "traefik")
+	w.eq(a.Kind, page.KindSec)
+	w.eq(sayText(s.End, a.Say), "1 faille moyenne dans bouncer · non corrigée par la nouvelle version")
 }
 
 func TestPluginPage_TheHistoryMixesImagesAndPluginsAndKeepsThree(t *testing.T) {

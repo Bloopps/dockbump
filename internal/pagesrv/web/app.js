@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 5, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 6, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -73,12 +73,15 @@ function tick() {
 }
 
 // ── morceaux de texte ──────────────────────────────────────────────────────
+// une commande : un mot ne se coupe que s'il est plus long que la ligne ; un chemin, après « / » ou « = »
+const command = t => el("code", "tag cmd", t.split(" ").flatMap((w, i) => [i ? " " : null,
+  /[/=]/.test(w) ? el("span", "", w.split(/([/=])/).flatMap((x, k) => k % 2 ? [x, el("wbr")] : [x])) : el("span", "word", w)]));
 function parts(list) {
   const soon = (list.find(p => p.k === "in") || {}).at;
   return list.map(p => {
     switch (p.k) {
       case "tag": return el("span", "tag", p.t);
-      case "cmd": return el("code", "tag cmd", p.t);
+      case "cmd": return command(p.t);
       case "link": return anchor(p.t, p.url);
       case "red": case "amber": case "green": return el("span", "c-" + p.k, tidy(p.t));
       case "br": return el("br");
@@ -109,45 +112,43 @@ function version(a) {
 // ── composants ─────────────────────────────────────────────────────────────
 const KIND = { fail: ["Problèmes", "x", "échec"], issue: ["Problèmes", "warn", "issue signalée"], grave: ["Sécurité", "shield", "faille grave"], sec: ["Sécurité", "shield", "faille"],
   new: ["Nouvelles versions", "up", "nouvelle version"], auto: ["Nouvelles versions", "clock", "installation prévue"], part: ["Suivi incomplet", "eye", "suivi incomplet"],
-  hold: ["Suivi incomplet", "pause", "en pause"], ok: ["À jour", "check", "à jour"] };
+  ask: ["Suivi incomplet", "eye", "failles à confirmer"], hold: ["Suivi incomplet", "pause", "en pause"], ok: ["À jour", "check", "à jour"] };
 const GROUPS = ["Problèmes", "Sécurité", "Nouvelles versions", "Suivi incomplet", "À jour"];
 const SEV = { critical: ["critique", "critiques"], high: ["grave", "graves"], medium: ["moyenne", "moyennes"], low: ["faible", "faibles"], unknown: ["non publiée", "non publiées"] };
 const sev = s => SEV[s] ? s : "unknown";
 
-function vulnPanel(v) {
-  const box = el("div", "panel");
-  for (const g of v.groups) {
-    const items = g.items || [], cited = g.cited || [];
-    if (g.version) box.append(el("div", "ph", (items.length + cited.length > 1 ? "Corrigées en " : "Corrigée en ") + g.version + (v.of ? " de " + v.of : ""), g.notes ? anchor("Notes", g.notes) : null));
-    for (const i of items) {
-      const title = el("div", "", i.title); title.lang = "en";
-      box.append(el("div", "vr", el("span", "sev s-" + sev(i.sev), SEV[sev(i.sev)][0]), el("div", "", title, i.dep ? el("div", "dep", "dans la dépendance " + i.dep) : null,
-        el("div", "ids", i.cve ? anchor(i.cve, i.cve_url) : null, i.ghsa ? anchor(i.ghsa, i.url) : null))));
-    }
-    if (cited.length) box.append(el("div", "vr", el("span", "sev s-unknown", SEV.unknown[cited.length > 1 ? 1 : 0]),
-      el("div", "", cited.length > 1 ? "Citées dans les notes, détail pas encore publié" : "Citée dans les notes, détail pas encore publié", el("div", "ids", cited.map(i => el("span", "", i))))));
-  }
-  return box;
+// un titre de GitHub : ce qui est entre accents graves est du code
+function title(t) {
+  const d = el("div", "", String(t).split("`").map((s, i, all) => i % 2 ? (i < all.length - 1 ? el("code", "", s) : "`" + s) : s));
+  d.lang = "en"; return d;
 }
-function issuePanel(list) {
-  return el("div", "panel", list.map(i => {
-    const title = el("div", "", i.title); title.lang = "en";
-    return el("div", "vr", el("span", "sev s-issue", i.after ? "bug" : "ouverte"), el("div", "", title, el("div", "ids", anchor("#" + i.n, i.url), i.after ? el("span", "", "corrigé après " + i.after) : null)));
-  }));
-}
+// une faille ou une issue : son titre, puis « gravité · où · référence »
+const entry = (kind, head, word, ...refs) => el("li", "s-" + kind, head, el("div", "say", [el("b", "", word), ...refs].filter(Boolean).map(x => el("span", "", x))));
+const flaw = (i, fix) => entry(sev(i.sev), title(i.title), SEV[sev(i.sev)][0], i.dep ? "dans " + i.dep : null, fix, i.cve || i.ghsa ? anchor(i.cve || i.ghsa, i.url || i.cve_url) : null);
+const cited = l => entry("unknown", el("div", "", (l.length > 1 ? "Citées" : "Citée") + " dans les notes, détail pas encore publié"), SEV.unknown[l.length > 1 ? 1 : 0], ...l);
+const issue = i => entry("issue", title(i.title), i.after ? "bug" : "ouverte", i.after ? "corrigé après " + i.after : null, anchor("#" + i.n, i.url));
+const size = g => (g.items || []).length + (g.cited || []).length, release = (v, g) => g.version + (v.of ? " de " + v.of : "");
+// les failles d'une ligne, rangées par version qui les corrige
+const flaws = v => v.groups.flatMap(g => [
+  g.version ? el("div", "fix", (size(g) > 1 ? "Corrigées en " : "Corrigée en ") + release(v, g), g.notes ? anchor("Notes", g.notes) : null) : null,
+  el("ul", "list", (g.items || []).map(i => flaw(i)), g.cited ? cited(g.cited) : null)]);
 function facts(rows) {
   const dl = el("dl", "facts");
   for (const r of rows) {
-    if (r.issues) { dl.append(el("dd", "wide", issuePanel(r.issues))); continue; }
-    if (r.hist) { dl.append(el("dt", "", r.label), el("dd", "hist", r.hist.flatMap(h => [el("span", "", stamp(h.at * 1000, now())), el("span", "", tidy(h.text))]))); continue; }
-    if (!r.vulns) { dl.append(el("dt", "", r.label), el("dd", "", parts(r.parts || []))); continue; }
-    const by = {};
-    for (const g of r.vulns.groups) { for (const i of g.items || []) by[sev(i.sev)] = (by[sev(i.sev)] || 0) + 1; if (g.cited) by.unknown = (by.unknown || 0) + g.cited.length; }
-    const id = nextId(), sevs = Object.keys(SEV).filter(s => by[s]), chip = s => el("span", "sev s-" + s, by[s] + NB + SEV[s][by[s] > 1 ? 1 : 0]);
-    const b = btn("chips", sevs.slice(0, -1).map(chip), el("span", "last", chip(sevs.at(-1)), icon("chev", "chev")));
+    const answer = (cls, ...kids) => dl.append(el("dt", "", r.label), el("dd", cls, ...kids));
+    if (r.issues) { answer("", el("ul", "list", r.issues.map(issue))); continue; }
+    if (r.hist) { answer("hist", r.hist.flatMap(h => [el("span", "", stamp(h.at * 1000, now())), el("span", "", tidy(h.text))])); continue; }
+    if (!r.vulns) { answer("", parts(r.parts || [])); continue; }
+    const full = r.vulns.groups.filter(size), by = {}, add = (s, n) => { if (n) by[s] = (by[s] || 0) + n; };
+    if (full.length === 1 && size(full[0]) === 1) {                     // une seule faille : elle se lit tout de suite
+      const g = full[0], i = (g.items || [])[0]; answer("", el("ul", "list", i ? flaw(i, g.version ? "corrigée en " + release(r.vulns, g) : null) : cited(g.cited))); continue;
+    }
+    for (const g of full) { for (const i of g.items || []) add(sev(i.sev), 1); add("unknown", (g.cited || []).length); }
+    const id = nextId(), sevs = Object.keys(SEV).filter(s => by[s]), count = s => el("span", "s-" + s, by[s] + NB + SEV[s][by[s] > 1 ? 1 : 0]);
+    const b = btn("count", sevs.slice(0, -1).map(count), el("span", "last", count(sevs.at(-1)), icon("chev", "chev")));
     b.id = id + "-b"; b.setAttribute("aria-expanded", "false"); b.setAttribute("aria-controls", id); b.dataset.open = id;
-    const p = el("dd", "wide", vulnPanel(r.vulns)); p.id = id; p.hidden = true;
-    dl.append(el("dt", "", r.label), el("dd", "", b), p);
+    const p = el("dd", "wide", flaws(r.vulns)); p.id = id; p.hidden = true;
+    answer("", b); dl.append(p);
   }
   return dl;
 }

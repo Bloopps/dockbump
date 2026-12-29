@@ -370,3 +370,16 @@ func TestThePageScriptExpectsTheSnapshotFormat(t *testing.T) {
 		t.Errorf("app.js n'attend pas le format %d", page.Schema)
 	}
 }
+
+// Une nature inconnue du script l'arrêterait en plein dessin : la page resterait blanche.
+func TestThePageScriptKnowsEveryKind(t *testing.T) {
+	js, err := assets.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind := range page.Rank {
+		if !strings.Contains(string(js), " "+kind+`: ["`) {
+			t.Errorf("app.js ne connaît pas la nature %q", kind)
+		}
+	}
+}

@@ -700,12 +700,14 @@ que la page web montrera : la réponse en tête de page, une ligne par applicati
 installations prévues, ce qui n'est pas suivi. Le fichier est remplacé de façon atomique. Tout y est déjà composé en
 français ; les heures sont des secondes epoch UTC ; les liens sont construits par dockbump à partir d'identifiants validés
 (`github.com/<dépôt>/releases/tag/<tag>`, avis et issues GitHub, `cve.org`), jamais recopiés d'un texte extérieur. Le champ
-`schema` donne le numéro du format (5) ; il est défini dans `internal/page/page.go`.
+`schema` donne le numéro du format (6) ; il est défini dans `internal/page/page.go`.
 
 - **Natures** (`kind`), de la plus pressante à la moins pressante : `fail` (échec d'une mise à jour ou d'un retour), `issue` (issue
   signalée depuis une installation), `grave` (faille grave ou critique), `sec` (autre faille), `new` (version à installer soi-même),
-  `auto` (version que dockbump installera), `part` (suivi incomplet), `hold` (en pause), `ok`. La nature d'une application est la plus
-  pressante de celles de ses services et de ses plugins Traefik ; elle donne son groupe dans la page.
+  `auto` (version que dockbump installera), `ask` (suivi incomplet, avec des failles à confirmer : le dépôt n'est pas certain), `part` (suivi
+  incomplet), `hold` (en pause), `ok`. La nature d'une application est la plus pressante de celles de ses services et de ses plugins Traefik ;
+  elle donne son groupe dans la page.
+- **Service concerné** : quand les failles sont dans un seul service ou plugin, la ligne de l'application le nomme.
 - **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), fenêtre horaire comprise. En `notify` ou `manual`,
   la ligne dit « disponible depuis … ». Si le minuteur ne fait que vérifier (`check`), rien n'est annoncé comme installé.
 - **Commandes** : la page ne donne que celles qui réparent, débloquent ou complètent le suivi : revenir à la version d'avant, réessayer, lire le
@@ -718,7 +720,10 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 - **Plugins Traefik** : un plugin bloqué donne chaque raison, et chaque issue avec la commande pour l'ignorer ; un échec reste 24 h ;
   une issue trouvée par la surveillance est un problème, avec la commande pour revenir.
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités
-  par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige.
+  par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige. Une seule se lit directement dans la
+  fiche ; plusieurs sont comptées par gravité, et la liste s'ouvre au toucher. Chacune a un lien, vers son avis GitHub ; son numéro CVE est
+  affiché quand elle en a un.
+- **Tag** : le tag en place est toujours la première ligne de la fiche. Celui d'une application à jour se lit sur sa ligne, à côté de la version.
 - **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau. Le nouveau a la même forme que
   l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un tag de branche comme `9`, dockbump
   vérifie aussi quelle version il donne ; trop ancienne ou illisible, il n'est pas proposé.
@@ -734,7 +739,7 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 
 Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Puis les applications par
 groupe : **Problèmes**, **Sécurité**, **Nouvelles versions**, **Suivi incomplet**, **À jour**. Une ligne dit quoi et quand ; un toucher ouvre
-la fiche (failles, issues, notes, tag, services, historique). « Installations prévues » place sur un axe ce que
+la fiche (tag, failles, issues, notes, services, historique). « Installations prévues » place sur un axe ce que
 dockbump installera seul. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne
 calcule que ce qui dépend de l'heure (décomptes, « il y a … », fuseau). `?theme=dark` ou `light` force le thème, `?ouvert=nom` ouvre une fiche.
 

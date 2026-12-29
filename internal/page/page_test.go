@@ -126,7 +126,7 @@ func TestReadRefusesAnUnknownFormatAndGarbage(t *testing.T) {
 }
 
 func TestRanksFollowTheGravityOrder(t *testing.T) {
-	order := []string{KindFail, KindIssue, KindGrave, KindSec, KindNew, KindAuto, KindPart, KindHold, KindOK}
+	order := []string{KindFail, KindIssue, KindGrave, KindSec, KindNew, KindAuto, KindAsk, KindPart, KindHold, KindOK}
 	for i := 1; i < len(order); i++ {
 		if Rank[order[i-1]] >= Rank[order[i]] {
 			t.Errorf("%s doit être plus grave que %s", order[i-1], order[i])

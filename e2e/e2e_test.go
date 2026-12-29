@@ -854,7 +854,7 @@ func TestPageSnapshotIsWrittenByAFullCheckOrRunOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("check n'a pas écrit l'instantané : %v", err)
 	}
-	mustContain(t, string(b), `"schema": 5`, `"cmd": "check"`, `"name": "traefik",`)
+	mustContain(t, string(b), `"schema": 6`, `"cmd": "check"`, `"name": "traefik",`)
 	mustContain(t, string(b), `"timer": {`, `"active": "active"`, `"next": 1893456000`) // lu par l'outil, avec le faux systemctl
 	mustNotContain(t, string(b), "hunter2", "discord", "webhook")
 	st, _ := os.Stat(filepath.Join(r.tmp, "var", "page"))

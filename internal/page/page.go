@@ -22,7 +22,7 @@ import (
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
-const Schema = 5
+const Schema = 6
 
 // Dir est le sous-dossier du dossier d'état qui contient l'instantané : le serveur de la page n'y voit que lui.
 const Dir = "page"
@@ -39,13 +39,14 @@ const (
 	KindSec   = "sec"   // autre faille connue
 	KindNew   = "new"   // nouvelle version, à installer soi-même
 	KindAuto  = "auto"  // nouvelle version, que l'outil installera
+	KindAsk   = "ask"   // suivi incomplet, avec des failles à confirmer : peut-être celles d'un autre projet
 	KindPart  = "part"  // suivi incomplet : ce que l'outil ne peut pas surveiller tout seul
 	KindHold  = "hold"  // en pause
 	KindOK    = "ok"    // à jour
 )
 
 // Rank : rang d'une nature (0 : la plus pressante).
-var Rank = map[string]int{KindFail: 0, KindIssue: 1, KindGrave: 2, KindSec: 3, KindNew: 4, KindAuto: 5, KindPart: 6, KindHold: 7, KindOK: 8}
+var Rank = map[string]int{KindFail: 0, KindIssue: 1, KindGrave: 2, KindSec: 3, KindNew: 4, KindAuto: 5, KindAsk: 6, KindPart: 7, KindHold: 8, KindOK: 9}
 
 // Morceaux d'une phrase ou d'une réponse de fiche (Part.K). Les trois derniers portent une heure (At) : le navigateur les
 // écrit et les tient à jour, tout le reste est composé par l'outil.
@@ -146,7 +147,7 @@ type App struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Ver
-	// Tag : le tag du compose, quand c'est tout ce que la fiche aurait à dire : la ligne le montre, et il n'y a pas de fiche.
+	// Tag : le tag du compose d'une application à jour : la ligne le montre, sa fiche ne le répète pas.
 	Tag string `json:"tag,omitempty"`
 	// Say : la phrase de la ligne, en fragments courts (« quoi », puis « quand »). Vide : à jour, rien à dire. Halt : la
 	// phrase à montrer quand l'outil ne tourne plus (absente : la même).
@@ -177,7 +178,7 @@ type Item struct {
 	Rows []Row    `json:"rows,omitempty"`
 }
 
-// Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (pastilles qui s'ouvrent), des issues,
+// Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (leur compte, puis la liste), des issues,
 // ou l'historique. Plan : la ligne annonce une installation, elle n'a plus de sens quand l'outil ne tourne plus.
 type Row struct {
 	Label  string  `json:"label,omitempty"`

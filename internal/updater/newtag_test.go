@@ -111,6 +111,19 @@ func TestNewTag_AMajorReleaseIsSaidWithTheTagThatGivesIt(t *testing.T) {
 	day := dayMonth(b.clock.t - 3600)
 	b.voit(b.snap(b.mkPage(list), false), "web", `
 		ok | 3.4.3 | Version majeure 4.0.1 · sortie le `+day+`
-		Majeure : 4.0.1<example/app/releases/tag/v4.0.1>, avec le tag [v4]
-		Tag : [v3]`)
+		Tag : [v3]
+		Majeure : 4.0.1<example/app/releases/tag/v4.0.1>, avec le tag [v4]`)
+}
+
+// Le tag ouvre la fiche, même quand la faille n'a pas de correctif et que la nouvelle version ne la corrige pas.
+func TestNewTag_TheTagOpensTheSheetEvenWhenNothingFixesTheFlaw(t *testing.T) {
+	b, list := ntSetup(t, "v1.8.1", "v1.8.1", []string{"v1.8.3", "v1.8.1"}, map[string]string{"v1.8.3": "v1.8.3"})
+	open := b.adv(advGHSA(ghsaA), advSev("medium"))
+	open["vulnerabilities"] = []any{M{"vulnerable_version_range": "<= 1.8.3", "patched_versions": ""}}
+	b.gh["example/app"] = ghReply{200, []any{open}, "e2"}
+	b.voit(b.snap(b.mkPage(list), false), "web", `
+		sec | 1.8.1 | 1 faille moyenne · pas encore de correctif
+		Tag : [v1.8.1] à remplacer par [v1.8.3] pour la 1.8.3
+		À faire : rien, aucune version ne la corrige encore
+		Faille : ? : medium/`+ghsaA)
 }
