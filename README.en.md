@@ -95,11 +95,11 @@ The 3 days can be changed, and you can limit installations to certain hours, at 
 
 ```sh
 sudo dockbump update       # install the latest version of dockbump
-sudo dockbump uninstall    # remove everything: shows the list, then asks
+sudo dockbump uninstall    # remove dockbump: shows the list, then asks
 ```
 
-dockbump tells you about its own new versions. `uninstall` also removes the `dockbump` command, your settings and the history
-(`--keep-data` keeps them), but touches neither your containers nor your compose files.
+dockbump tells you about its own new versions. `uninstall` removes the `dockbump` command and lets you choose:
+keep your settings and the history, or remove everything. Your containers and compose files are not touched.
 
 ## Learn more
 

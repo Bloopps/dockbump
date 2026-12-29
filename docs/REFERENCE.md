@@ -293,19 +293,20 @@ automatique échoue sans rien changer : `sudo dockbump migrate`.
 
 ### Désinstallation : `uninstall`
 
-`sudo dockbump uninstall` montre la liste exacte de ce qui part, demande, puis supprime. `--yes` passe la question ;
-`dockbump --dry-run uninstall` montre la liste sans rien supprimer.
+`sudo dockbump uninstall` montre la liste exacte de ce qui part, puis demande : « Tout supprimer », « Garder les réglages et l'historique » ou
+« Annuler ». « Annuler » est choisi d'avance. `--yes` supprime tout sans question ; `dockbump --dry-run uninstall` montre la liste sans rien supprimer.
+Hors terminal (réponse envoyée par un tube), la question attend seulement oui ou non.
 
 | Supprimé | Conservé |
 |---|---|
 | le minuteur et la page, arrêtés d'abord ; leurs unités, surcharges (`systemctl edit`) et copies `.bak-*` | conteneurs, images, volumes, fichiers compose |
-| le programme (`/usr/local/sbin/dockbump`) | configuration de Traefik, plugins installés compris |
+| le programme (`/usr/local/sbin/dockbump`) et ses anciennes copies, si vous en avez fait (`dockbump.bak-*`, dans le même dossier) | configuration de Traefik, plugins installés compris |
 | `/etc/dockbump` : réglages et copies, adresse de notification, jeton GitHub | les fichiers que dockbump n'a pas écrits, même dans ses dossiers : ils sont cités |
 | `/var/lib/dockbump` : historique, identifiants de registre, copies de la configuration de Traefik | le journal de systemd (`journalctl`), qui s'efface selon ses propres règles |
 | le certificat de la page (`/var/cache/dockbump-page`) | le fichier téléchargé pour l'installation, s'il est encore là |
 
-- **`--keep-data`** garde `/etc/dockbump` et `/var/lib/dockbump`. Un prochain `init` reprend ces réglages tels quels et
-  propose de réactiver le minuteur.
+- **« Garder les réglages et l'historique »**, ou l'option `--keep-data`, laisse `/etc/dockbump` et `/var/lib/dockbump` en place, avec l'adresse de
+  notification et les jetons. Un prochain `init` reprend ces réglages tels quels et propose de réactiver le minuteur.
 - Sans l'historique, `revert` n'est plus possible pour les mises à jour passées.
 - Si une vérification est en cours, rien n'est supprimé : relancez quelques minutes plus tard. Si une unité refuse de s'arrêter, rien n'est
   supprimé non plus. Si un fichier résiste, le programme reste, pour pouvoir relancer la commande.

@@ -148,10 +148,10 @@ Pour désinstaller :
 
 ```sh
 sudo dockbump --dry-run uninstall     # la liste de ce qui serait supprimé
-sudo dockbump uninstall               # la même liste, puis une question avant de supprimer
+sudo dockbump uninstall               # la même liste, puis le choix : tout supprimer, garder les réglages, annuler
 ```
 
-Avec `--keep-data`, les réglages et l'historique restent : un prochain `init` les reprend. Dans tous les cas vos services continuent de
+Si vous gardez les réglages et l'historique, un prochain `init` les reprend. Dans tous les cas vos services continuent de
 tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstallation--uninstall).
 
 ## Dépannage

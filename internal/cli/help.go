@@ -94,8 +94,8 @@ var helpGroups = []helpGroup{
 			text: []string{"Vos réglages, votre historique et vos conteneurs ne sont pas modifiés."},
 			opts: [][2]string{{"--check", "Chercher une nouvelle version, sans l'installer"}}},
 		{name: "uninstall", brief: "Désinstaller dockbump",
-			text: []string{"Affiche ce qui sera supprimé, puis demande votre accord. Vos conteneurs et vos images ne sont pas touchés."},
-			opts: [][2]string{{"--keep-data", "Conserver les réglages et l'historique"}, helpYes}},
+			text: []string{"Affiche ce qui sera supprimé et propose de garder vos réglages. Vos conteneurs et vos images ne sont pas touchés."},
+			opts: [][2]string{{"--keep-data", "Garder les réglages et l'historique"}, helpYes}},
 	}},
 	{"Avancé", []helpEntry{
 		{name: "run", args: "[NOM…]", rare: true, brief: "Vérifier et appliquer les réglages, comme la vérification automatique",

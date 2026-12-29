@@ -70,6 +70,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Page web : quand un seul service d'une application a des failles, la ligne le nomme (« Corrige 5 failles graves dans redis »). Dans « Suivi
   incomplet », les applications qui ont des failles à confirmer passent en premier, en orange ; les autres sont en gris.
 - « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.
+- `uninstall` demande maintenant s'il faut tout supprimer ou garder les réglages et l'historique. « Annuler » est choisi d'avance. Avant, il
+  fallait connaître l'option `--keep-data`, qui existe toujours. Avec `--yes` ou hors terminal, rien ne change.
+- `uninstall` supprime aussi les anciennes copies du programme (`/usr/local/sbin/dockbump.bak-…`), après les avoir montrées dans sa liste.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé

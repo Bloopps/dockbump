@@ -38,7 +38,8 @@ func TestFramesAreAligned(t *testing.T) {
 				goTo(t, m, "Plugins")
 				var view, gone []string
 				renderView(p, sampleView(), "check", time.Date(2026, 12, 19, 10, 42, 0, 0, time.UTC), "/x", w, func(s string) { view = append(view, s) })
-				(&uninstallPlan{binary: []string{"/usr/local/sbin/dockbump"}, kept: []string{"/etc/dockbump"}}).show(p, func(s string) { gone = append(gone, s) })
+				(&uninstallPlan{binary: []string{"/usr/local/sbin/dockbump"}, kept: []string{"/etc/dockbump"},
+					groups: []removal{{what: "historique, identifiants de registre et copies de sauvegarde", dirs: []string{"/var/lib/dockbump"}, data: true}}}).show(p, true, func(s string) { gone = append(gone, s) })
 				moving := map[string][]string{"adresse": alerts.lines(p, w), "question": ask.lines(p, w), "liste": simple.lines(p, w), "détail": detail.lines(p, w), "services": open.lines(p, w), "menu": m.lines(p, w)}
 				fixed := map[string][]string{"check": view, "changements": m.summary(p), "uninstall": gone}
 				for name, ls := range moving {
