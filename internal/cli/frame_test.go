@@ -134,7 +134,7 @@ func TestARecapTallerThanTheTerminalIsShownFirst(t *testing.T) {
 
 // L'adresse des alertes contient un secret : l'écran n'en montre que la longueur.
 func TestSecretInputNeverShowsItsContent(t *testing.T) {
-	in := &secretInput{label: "Notifications", title: "Notifications", empty: "configurer plus tard"}
+	in := &secretInput{label: "Notifications", title: "Notifications", hint: "adresse du webhook", empty: "configurer plus tard"}
 	p := ttyPalette(80)
 	mustHave(t, ansi.ReplaceAllString(strings.Join(in.lines(p, 80), "\n"), ""), "adresse du webhook", "Entrée  configurer plus tard")
 	for _, k := range strings.Split("https://hôte/SECRET", "") {

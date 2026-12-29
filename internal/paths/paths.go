@@ -62,3 +62,12 @@ func Detect(getenv func(string) string, configFlag string) Paths {
 	}
 	return p
 }
+
+// LoginCmd : la commande qui connecte dockbump à un registre. Un dossier d'identifiants choisi par l'utilisateur y est écrit : sudo ne
+// garde pas DOCKER_CONFIG.
+func LoginCmd(dockerConfig, host string) string {
+	if dockerConfig == "" || dockerConfig == filepath.Join(DefaultStateDir, "docker") {
+		return "sudo dockbump login " + host
+	}
+	return "sudo env DOCKER_CONFIG=" + dockerConfig + " dockbump login " + host
+}

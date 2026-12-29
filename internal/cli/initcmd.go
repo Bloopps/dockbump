@@ -17,9 +17,10 @@ import (
 // candidate : une pile détectée, proposée par init.
 type candidate struct {
 	st          *stacks.Stack
-	follow      []string // services qui seraient suivis
-	excludedRaw []named  // services écartés d'office, avec la raison
-	problemsRaw []named  // services en erreur de détection
+	follow      []string     // services qui seraient suivis
+	excludedRaw []named      // services écartés d'office, avec la raison
+	problemsRaw []named      // services en erreur de détection
+	logins      []*loginNeed // connexions sans lesquelles des images ne peuvent pas être lues
 	chosen      bool
 	mode        string
 	delay       string    // délai propre à la pile ; vide : le délai commun

@@ -82,7 +82,7 @@ type Deps struct {
 	PageDir string
 	// Passage : ce que lance le passage automatique (« run », « check », "" : inconnu), pour l'instantané de la page.
 	Passage string
-	// DockerConfig : dossier des identifiants de registre de l'outil, pour la commande `docker login` de la page.
+	// DockerConfig : dossier des identifiants de registre de l'outil, pour la commande `dockbump login` de la page.
 	DockerConfig string
 	// Tool : l'outil lui-même, pour annoncer ou installer sa nouvelle version (nil : rien n'est vérifié).
 	Tool *Tool

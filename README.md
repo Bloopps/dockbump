@@ -48,7 +48,8 @@ sudo dockbump init
 
 `init` vous pose quatre questions : les applications à suivre, le traitement des nouvelles versions, l'adresse de notification, et l'activation
 de la page web. Il affiche un récapitulatif avant d'installer, et ne met rien à jour. Les notifications et la page peuvent être
-configurées plus tard : relancez `sudo dockbump init`.
+configurées plus tard : relancez `sudo dockbump init`. Si une application choisie utilise des images privées, il propose aussi de se connecter
+à leur registre.
 
 > [!IMPORTANT]
 > Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes applications.

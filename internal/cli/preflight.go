@@ -175,7 +175,7 @@ func (c *checker) all(onlyBlocking bool) []check {
 		f := filepath.Join(dc, "config.json")
 		switch fi, ok := exists(f); {
 		case !ok:
-			add(check{"Identifiants du registre", advisory, false, f + " absent, utile seulement pour un registre privé", "DOCKER_CONFIG=" + dc + " docker login <registre> --password-stdin"})
+			add(check{"Identifiants du registre", advisory, false, f + " absent, utile seulement pour un registre privé", paths.LoginCmd(dc, "REGISTRE")})
 		case fi.Mode().Perm()&0o077 != 0:
 			add(check{"Identifiants du registre", advisory, false, f + " lisible par d'autres comptes", "sudo chmod 600 " + f})
 		default:

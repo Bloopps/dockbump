@@ -260,7 +260,7 @@ type mk struct {
 	Fmt      string
 	// PageDir : dossier de l'instantané de la page ("" : aucun).
 	PageDir string
-	// DockerConfig : dossier des identifiants de registre (commande docker login de la page).
+	// DockerConfig : dossier des identifiants de registre (commande login de la page).
 	DockerConfig string
 }
 

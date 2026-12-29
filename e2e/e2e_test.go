@@ -83,6 +83,7 @@ type rig struct {
 	state     string
 	cfg       string
 	api       string // API GitHub de remplacement ("" : port fermé)
+	registry  string // registre de remplacement ("" : port fermé)
 }
 
 func newRig(t *testing.T) *rig {
@@ -170,11 +171,15 @@ func (r *rig) duIn(stdin string, args ...string) (int, string) {
 	if api == "" {
 		api = "http://127.0.0.1:1"
 	}
+	registry := r.registry
+	if registry == "" {
+		registry = "http://127.0.0.1:1"
+	}
 	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"), "SHIM_STATE="+r.shimState,
 		"CONFIGURATION_DIRECTORY="+r.cfgDir, "STATE_DIRECTORY="+filepath.Join(r.tmp, "var"),
 		"DOCKER_CONFIG="+filepath.Join(r.tmp, "var", "docker"), "DOCKBUMP_SETTLE_SECONDS=0", "DOCKBUMP_VERIFY_SECONDS=0",
 		// jamais de vrai registre, de Docker Hub ni de GitHub : port fermé de la machine, ou serveur local du test
-		"DOCKBUMP_REGISTRY_URL=http://127.0.0.1:1", "DOCKBUMP_HUB_API=http://127.0.0.1:1", "DOCKBUMP_GITHUB_API="+api)
+		"DOCKBUMP_REGISTRY_URL="+registry, "DOCKBUMP_HUB_API=http://127.0.0.1:1", "DOCKBUMP_GITHUB_API="+api)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -756,6 +761,56 @@ func TestSetWebhookThroughStdin(t *testing.T) {
 	mustNotContain(t, out, "AbCdEfGh")
 	if log := r.world().Log; len(log) != 0 {
 		t.Fatalf("aucune commande docker lancée, obtenu %v", log)
+	}
+}
+
+// Un registre comme ghcr.io : le jeton d'accès ne s'obtient qu'avec le bon compte. login l'essaie, puis l'enregistre pour les commandes docker.
+func TestLoginAgainstAPrivateRegistry(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		seen = append(seen, req.Method+" "+req.URL.Path)
+		mu.Unlock()
+		switch user, pass, _ := req.BasicAuth(); {
+		case req.URL.Path == "/token" && user == "moi" && pass == "JETON-bon":
+			io.WriteString(w, `{"token":"acces"}`)
+		case req.URL.Path == "/token":
+			w.WriteHeader(http.StatusForbidden)
+		case req.Header.Get("Authorization") != "Bearer acces":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="http://`+req.Host+`/token",service="essai"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	r.registry = srv.URL
+	target := filepath.Join(r.tmp, "var", "docker", "config.json")
+	code, out := r.duIn("moi\nJETON-faux\n", "login", "docker.io")
+	if code != 1 || exists(target) {
+		t.Fatalf("jeton refusé : code %d\n%s", code, out)
+	}
+	mustContain(t, out, "Connexion refusée par docker.io")
+	mustNotContain(t, out, "JETON")
+	code, out = r.duIn("moi\nJETON-bon\n", "login", "docker.io")
+	if code != 0 {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	mustContain(t, out, "Connexion réussie : l'image de traefik est lisible.", "Connexion à docker.io enregistrée.")
+	mustNotContain(t, out, "JETON", "bW9p") // ni en clair, ni en base64
+	b, err := os.ReadFile(target)
+	if fi, serr := os.Stat(target); err != nil || serr != nil || fi.Mode().Perm() != 0o600 || !strings.Contains(string(b), `"https://index.docker.io/v1/"`) {
+		t.Fatalf("fichier %s (%v)", b, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, s := range seen {
+		if s != "GET /token" && s != "HEAD /v2/library/traefik/manifests/v3.6" {
+			t.Errorf("rien n'est téléchargé, obtenu %s", s)
+		}
+	}
+	if len(r.pulls()) != 0 {
+		t.Error("aucune image téléchargée")
 	}
 }
 

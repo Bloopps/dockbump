@@ -34,6 +34,9 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
    pourquoi, et les erreurs de détection. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
+   Avant la question, `init` demande à chaque registre si ces images peuvent être lues (leur existence seulement, 10 secondes au plus). Une
+   application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, la
+   **connexion à ce registre** est demandée juste après, une fois par registre (voir « Images privées »). « Plus tard » ne bloque rien.
 3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
    sauf avec `--delai`.
@@ -51,20 +54,21 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
      remplacée que si elle est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité
      à la version courante, même adaptée, n'est pas touchée. `--no-install` saute cette étape ;
    - il écrit `config.toml` (droits 644), commenté, avec le `mode` de chaque application, même `notify` ;
-   - il enregistre l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
+   - il enregistre les connexions aux registres et l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
      page si vous l'avez voulue. Sans historique, la première vérification part aussitôt : elle ne peut rien installer, le délai commence.
 
 L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : notifications non configurées, minuteur arrêté.
-Il signale un Watchtower en marche, sans l'arrêter.
+Il rappelle les connexions laissées pour plus tard, et signale un Watchtower en marche, sans l'arrêter.
 
 Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.
 
 Relancé sur une installation déjà faite, `init` complète le programme et ses unités s'il le faut (après accord), puis pose seulement les
-questions encore sans réponse : alertes, vérification automatique, page. Le fichier de choix ne change pas.
+questions encore sans réponse : connexion à un registre, alertes, vérification automatique, page. Le fichier de choix ne change pas.
 
 **`init` ne lance aucune mise à jour et ne touche à aucun conteneur.** Version non interactive, qui n'active ni le minuteur ni la page :
 `init --yes [--mode notify|manual|auto] [--delai 3d] [--passage run|check] [--include application,…] [--exclude application,…]` (sans `--include`, toutes les applications
-détectées ; `--delai` prend toute durée valide, `1d`, `12h`…, et remplace la question). Un
+détectées ; `--delai` prend toute durée valide, `1d`, `12h`…, et remplace la question). Elle ne reprend jamais une connexion à un registre :
+elle donne la commande `sudo dockbump login`. Un
 fichier existant n'est jamais écrasé : `init --force` le remplace après sauvegarde.
 
 ### La vérification automatique : `run` ou `check`
@@ -173,6 +177,7 @@ Un **NOM** est une application (`boutique` : tous ses services suivis) ou un ser
 | `delete APPLICATION… [--keep-state] [--yes]` | ne suit plus ces applications : retire leur table et leurs tables `[application.service]`, nettoie l'état ; **aucun conteneur ni image n'est modifié** |
 | `edit [APPLICATION] [--yes]` | **menu de réglage** au terminal (voir « Le menu de `edit` ») ; avec un nom d'application, ouvre directement ses réglages. Sans terminal, comme `--fichier` |
 | `edit --fichier [--yes]` | pour modifier le fichier à la main : ouvre une copie de la configuration dans `$VISUAL` / `$EDITOR` (à défaut `nano`, sinon `editor` ou `vi`) ; si le résultat est invalide, propose de rouvrir ; sinon aperçu, confirmation, sauvegarde, écriture. Refuse d'écrire si le fichier a changé pendant l'édition |
+| `login REGISTRE` | connecte dockbump à un registre d'images privées, par exemple `ghcr.io` (voir « Images privées ») |
 | `set-webhook` | enregistre l'URL de notification (saisie masquée ou première ligne de l'entrée standard, jamais en argument), **détecte son format** (Discord ; sinon ntfy si `/v1/health` répond ; sinon JSON) et envoie un message de test |
 | `notify-test` | renvoie un message de test |
 | `init [--yes] [--check] [--force] [--skip-checks] [--no-install] [--mode M] [--delai D] [--passage run\|check] [--include …] [--exclude …]` | voir « Installation » |
@@ -235,7 +240,7 @@ ligne pour les services à jour et une pour les non suivis.
 | Mises à jour (`run`) | ✓ mise à jour réussie (`avant → après`, vérification, nettoyage) · ✗ échec (raison, images conservées, comment revenir) |
 | Nouvelles versions | en `auto` : ⏳ en attente (`dans 10 h (délai 1 j)`, ou délai de sécurité), puis ✓ prête (quand elle sera prise) · en `notify` : ✓ disponible, avec la commande `now` · ⚠ déjà tentée sans succès |
 | À lire | 🔒 avis de sécurité et notes de version qui annoncent des failles corrigées (une ligne par service, identifiants, liens) · 🧩 plugin Traefik en retard, avec le résultat des contrôles, et surveillance d'un plugin installé · · signal faible (« security » sans faille nommée) |
-| À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `docker login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, tag flottant en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
+| À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `sudo dockbump login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, tag flottant en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
 | À jour | `nom version`, tous |
 | Non suivis | par raison (base de données, image construite sur ce serveur, épinglée par digest…) |
 
@@ -404,8 +409,19 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[applicati
 - image épinglée : sa version est figée dans le fichier compose ;
 - services listés dans `ignorer`.
 
-Une image **privée** (ghcr.io…) n'est lisible que si dockbump a des identifiants : `DOCKER_CONFIG` de l'unité (section « Fichiers de
-dockbump »), section `auths`. Un « credential helper » externe n'est pas appelé.
+**Images privées.** Une image privée n'est lisible que si dockbump est connecté à son registre. `init`, `add` et `edit` le proposent quand une
+application que l'on commence à suivre en a besoin ; `check` et la page donnent la commande `sudo dockbump login REGISTRE`. Un registre fait la même
+réponse pour une image privée et pour une image inexistante : seule la vérification qui suit la connexion les distingue.
+
+- Rien n'est proposé pour une image construite sur le serveur (Docker 29 et plus le dit), ni pour une image absente du serveur dont le nom ne cite
+  aucun registre.
+- Choix proposés : reprendre une connexion déjà faite avec `docker login` par l'utilisateur qui a lancé `sudo`, ou par root ; saisir un compte et un
+  jeton (saisie masquée) ; plus tard. Hors terminal, `login` lit le compte puis le jeton sur l'entrée standard, un par ligne, jamais en argument.
+- La connexion est essayée aussitôt sur les images des applications suivies. Elle est refusée, et rien n'est enregistré, si elle ne donne accès à
+  aucune image de plus (sauf pour renouveler le jeton du même compte) ou si elle en fait perdre une déjà lisible. dockbump, comme Docker, ne garde qu'un compte par registre.
+- Elle est rangée dans le `config.json` de `DOCKER_CONFIG` (section « Fichiers de dockbump »), section `auths`, avec les droits `600`. Les commandes
+  `docker` de dockbump l'utilisent aussi. C'est une copie : quand le jeton d'origine change, il faut relancer `login`.
+- Un gestionnaire d'identifiants externe (`credsStore`, `credHelpers`) n'est pas appelé. S'il est réglé dans ce fichier, `login` n'y écrit rien.
 
 **Bases de données.** Une base ne relit ses fichiers que dans la même série de versions ; passer à la suivante demande une migration, à
 faire à la main. dockbump n'installe jamais autre chose que le tag du compose : une base est donc suivie quand ce tag fixe

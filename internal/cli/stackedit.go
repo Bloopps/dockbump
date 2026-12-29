@@ -497,7 +497,8 @@ func addCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			return 1, nil
 		}
 	}
-	return withConfigLock(p, log, func(data []byte) (int, error) {
+	var added []string
+	code, err := withConfigLock(p, log, func(data []byte) (int, error) {
 		ch, err := checkChoices(data)
 		if err != nil {
 			return 0, &config.Error{Msg: err.Error()}
@@ -507,7 +508,6 @@ func addCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			text += "\n"
 		}
 		pal := newPalette(env)
-		var added []string
 		for _, n := range sub.names {
 			if ch.Stack(n) != nil {
 				log(pal.message(pal.dim("·"), n+" est déjà suivie. Pour modifier ses réglages :\n  sudo dockbump edit "+n))
@@ -527,6 +527,10 @@ func addCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 			}
 		}))
 	})
+	if err == nil && code == 0 && !g.dryRun && len(added) > 0 {
+		offerLogins(env, p, run, detected, added, !sub.flags["--yes"] && env.IsTerminal(env.Stdin), log)
+	}
+	return code, err
 }
 
 // ── delete ──

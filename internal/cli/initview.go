@@ -21,10 +21,11 @@ import (
 type palette struct {
 	on    bool
 	width int
-	flat  bool // sans barre à gauche : init, et tout ce qui est hors d'un cadre
-	tty   bool // terminal capable de cadres (frame.go)
-	light bool // fond clair annoncé par le terminal
-	frame bool // dans un cadre, de cols colonnes
+	task  string // à côté de l'étiquette, en haut d'une question (« installation » par défaut)
+	flat  bool   // sans barre à gauche : init, et tout ce qui est hors d'un cadre
+	tty   bool   // terminal capable de cadres (frame.go)
+	light bool   // fond clair annoncé par le terminal
+	frame bool   // dans un cadre, de cols colonnes
 	cols  int
 }
 
@@ -334,11 +335,15 @@ func stacksTable(p palette, cands []*candidate, log func(string)) {
 	}
 	numW := len(strconv.Itoa(len(cands)))
 	for i, c := range cands {
-		note := aside(p, c)
+		note := aside(p, c, less(p.room(p.width, 4), numW+width+6))
 		if len(c.follow) == 0 && len(c.problemsRaw) == 0 {
 			note = "   " + p.dim("non suivie : ") + strings.TrimSpace(note)
 		}
-		log(p.bar(strings.TrimRight(fmt.Sprintf("%*d. %s", numW, i+1, padRight(c.st.Name, width))+note, " ")))
+		line := fmt.Sprintf("%*d. %s", numW, i+1, padRight(c.st.Name, width))
+		if p.frame {
+			line, note = fit(line, note, p.room(p.width, 4)), ""
+		}
+		log(p.bar(strings.TrimRight(line+note, " ")))
 	}
 }
 

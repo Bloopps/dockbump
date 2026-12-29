@@ -505,3 +505,60 @@ func TestNextTags(t *testing.T) {
 		}
 	}
 }
+
+func TestWithLoginKeepsTheRestOfTheFile(t *testing.T) {
+	read := func(raw []byte) func(string) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return DockerConfigCreds(dir)
+	}
+	for _, start := range []string{"", " \n", "{}", `{"auths":null}`} {
+		raw, err := WithLogin([]byte(start), "ghcr.io", "moi", "je:ton")
+		if err != nil {
+			t.Fatalf("%q : %v", start, err)
+		}
+		if u, p := read(raw)("ghcr.io"); u != "moi" || p != "je:ton" {
+			t.Errorf("%q : %q %q", start, u, p)
+		}
+	}
+	old := `{"auths":{"docker.io":{"auth":"eDp5"},"https://index.docker.io/v1/":{"auth":"eDp5"},"quay.io":{"auth":"eDp5","email":"z"}},"psFormat":"table","credHelpers":{"autre.example":"pass"}}`
+	raw, err := WithLogin([]byte(old), "docker.io", "moi", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := read(raw)
+	if u, p := creds("docker.io"); u != "moi" || p != "b" {
+		t.Errorf("docker.io : %q %q", u, p)
+	}
+	if u, _ := creds("quay.io"); u != "x" {
+		t.Errorf("quay.io : %q", u)
+	}
+	if s := string(raw); strings.Count(s, "docker.io") != 1 || !strings.Contains(s, "https://index.docker.io/v1/") || !strings.Contains(s, `"psFormat": "table"`) ||
+		!strings.Contains(s, `"email": "z"`) || !strings.Contains(s, "autre.example") {
+		t.Errorf("fichier :\n%s", s)
+	}
+	for _, bad := range []string{"{", "[]", `"SECRET"`, "null", `{"auths":[]}`, `{"auths":"SECRET"}`} {
+		if out, err := WithLogin([]byte(bad), "ghcr.io", "a", "b"); err == nil || out != nil || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%q : %q, %v", bad, out, err)
+		}
+	}
+	// un gestionnaire d'identifiants passerait avant : la connexion écrite ici ne servirait jamais à docker
+	for _, helper := range []string{`{"credsStore":"pass"}`, `{"credHelpers":{"ghcr.io":"pass"}}`} {
+		if _, err := WithLogin([]byte(helper), "ghcr.io", "a", "b"); !errors.Is(err, ErrHelper) {
+			t.Errorf("%s : %v", helper, err)
+		}
+	}
+}
+
+func TestHostOf(t *testing.T) {
+	for in, want := range map[string]string{"ghcr.io": "ghcr.io", "https://GHCR.io/": "ghcr.io", "ghcr.io/acme/app": "ghcr.io", "docker.io": "docker.io",
+		"https://index.docker.io/v1/": "docker.io", "hub.docker.com": "docker.io", "registre.example:5000": "registre.example:5000", "localhost": "localhost",
+		"": "", "ghp_abcdef": "", "a b.c": "", "-p": "", "ghcr.io;x": ""} {
+		if got, ok := HostOf(in); ok != (want != "") || ok && got != want {
+			t.Errorf("%q : %q %v", in, got, ok)
+		}
+	}
+}

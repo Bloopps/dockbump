@@ -8,6 +8,7 @@ import (
 
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/page"
+	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/registry"
 	"github.com/Bloopps/dockbump/internal/state"
 	"github.com/Bloopps/dockbump/internal/textutil"
@@ -302,7 +303,7 @@ func (c *composer) service(s *pageSvc) *unit {
 		host := registryHost(s.e.Ref)
 		n.row("Image", text("privée sur "+host))
 		if c.u.dockerConfig != "" {
-			n.row("Accès", text("jeton en lecture seule : "), cmd("sudo env DOCKER_CONFIG="+c.u.dockerConfig+" docker login "+host+" -u <compte> --password-stdin"))
+			n.row("Accès", text("jeton en lecture seule : "), cmd(paths.LoginCmd(c.u.dockerConfig, host)))
 		}
 	default:
 		c.active(n, s)

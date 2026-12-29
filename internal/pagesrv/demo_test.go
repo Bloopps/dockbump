@@ -154,7 +154,7 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 					row("Possibles", txt("example-org/agenda"), p(page.PartBreak, ""), txt("example-org/calendar")),
 					row("Choisir", cmd("sudo dockbump edit"), txt(" puis Services › web › Réglages avancés › Dépôt GitHub"))}}},
 			{Name: "factures", Kind: page.KindPart, Sig: "part|jeton", Say: say(f(txt("Aucun suivi : jeton d'accès à ajouter"))), Sheet: &page.Sheet{Rows: []page.Row{row("Tag", tag("main")), row("Image", txt("privée sur registry.example.org")),
-				row("Accès", txt("jeton en lecture seule : "), cmd("sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login registry.example.org -u <compte> --password-stdin"))}}},
+				row("Accès", txt("jeton en lecture seule : "), cmd("sudo dockbump login registry.example.org"))}}},
 			{Name: "dns", Kind: page.KindPart, Ver: page.Ver{}, Sig: "part", Say: say(f(txt("Vérification impossible"))), Sheet: &page.Sheet{Rows: []page.Row{row("Problème", p(page.PartRed, "registre injoignable : délai dépassé (registry.example.org)"))}}},
 			{Name: "notes", Kind: page.KindHold, Sig: "hold", Say: say(f(txt("En pause"))), Sheet: &page.Sheet{Rows: []page.Row{row("Tag", tag("1"))}}},
 			{Name: "rss", Kind: page.KindOK, Ver: ver("2.17.0", "2.18.0"), Sig: "ok|1", Say: say(f(p(page.PartGreen, "8 failles corrigées"), txt(" "), at(page.PartClock, ep(now, -5*time.Hour)))), Sheet: &page.Sheet{

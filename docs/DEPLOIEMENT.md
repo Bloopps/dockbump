@@ -22,7 +22,7 @@ sudo dockbump init
 
 | Étape | Réponse |
 | --- | --- |
-| Applications à suivre | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services |
+| Applications à suivre | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services. Si des images sont privées, `init` propose ensuite de se connecter à leur registre |
 | Traitement des nouvelles versions | Entrée : Prévenir, sans installer |
 | Notifications | l'adresse du webhook (saisie masquée) ; un message de test est envoyé. Entrée : configurer plus tard |
 | Activer la page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |
@@ -46,12 +46,16 @@ sudo dockbump check      # n'installe rien, n'envoie rien
 
 ## Images privées
 
-Seulement si `check` dit « privée sans identifiants lisibles ». Créez un jeton en lecture seule (`read:packages` pour ghcr.io), puis :
+`init`, `add` et `edit` reconnaissent les images qu'ils ne peuvent pas lire et proposent de se connecter à leur registre. Pour le faire plus tard,
+ou pour remplacer un jeton expiré :
 
 ```sh
-sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte>
-sudo chmod 600 /var/lib/dockbump/docker/config.json
+sudo dockbump login ghcr.io
 ```
+
+- Si le serveur est déjà connecté à ce registre avec `docker login`, dockbump propose de reprendre cette connexion.
+- Sinon, il demande un compte et un jeton en lecture seule : pour ghcr.io, un jeton classique GitHub avec le seul droit `read:packages`.
+- La connexion est vérifiée aussitôt. Elle n'est enregistrée que si dockbump peut lire les images des applications suivies.
 
 ## Laisser dockbump installer seul
 
@@ -159,7 +163,7 @@ tourner tels quels. Le détail est dans [REFERENCE.md](REFERENCE.md#désinstalla
 | « ancien format de configuration » | fichier d'une version 0.1 | `sudo dockbump init` (l'ancien fichier est repris et gardé) |
 | « application introuvable » | application arrêtée par `down`, supprimée ou renommée | la relancer (commande donnée) ou `sudo dockbump delete APPLICATION` |
 | « docker compose config a échoué : … no such file » | le fichier compose d'origine n'existe plus | `docker compose up -d` depuis le dossier actuel de l'application |
-| « image introuvable sur son registre » | image construite sur l'hôte, ou privée sans identifiants | identifiants (« Images privées ») ; sinon rien à surveiller |
+| « image introuvable sur ghcr.io » | image privée, jeton expiré, ou image construite sur l'hôte | `sudo dockbump login ghcr.io` (« Images privées ») ; sinon rien à surveiller |
 | « digest distant introuvable » | limite de Docker Hub atteinte, ou `buildx` absent | attendre, ou installer `buildx` ou `regctl` |
 | « … utilisent la même image et sont mis à jour ensemble » | réglages différents dans un même groupe | écrire ces réglages dans la table `[APPLICATION]` |
 | `verifier_url` « INATTENDU » | code attendu à corriger, ou le serveur n'atteint pas son propre nom | adapter `codes_attendus` ou l'adresse |

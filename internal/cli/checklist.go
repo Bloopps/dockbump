@@ -398,13 +398,17 @@ func (l *pickList) lines(p palette, width int) []string {
 			curLine = len(out)
 		}
 		if l.simple {
-			on, name, margin, note := c.chosen, c.st.Name, "", aside(p, c)
+			count := ""
+			if openable(c) {
+				count = "   " + servicesCount(c)
+			}
+			on, name, margin, note := c.chosen, c.st.Name, "", aside(p, c, less(inner, nameW+visible(count)+10))
 			switch sr := it.sub; {
 			case sr != nil:
 				on, name, margin, note = c.chosen && sr.follow, strings.Join(sr.names, " + "), "    ", p.dim(subNote(sr))
 			case openable(c):
 				name += map[bool]string{true: " ▾", false: " ▸"}[c.open]
-				note = p.dim("   "+servicesCount(c)) + note
+				note = p.dim(count) + note
 			}
 			if on && it.sub == nil {
 				n++
@@ -456,7 +460,7 @@ func (l *pickList) lines(p palette, width int) []string {
 		}
 		count := fmt.Sprintf("%d %s", len(c.follow), plural(len(c.follow), "service ", "services"))
 		line := fmt.Sprintf("%s %s   %s   %s", box, name, count, cols)
-		extra := aside(p, c)
+		extra := aside(p, c, 0)
 		if c.chosen && !c.open && customized(c) {
 			extra = p.dim("   réglages par service (→)") + extra
 		}
@@ -466,7 +470,7 @@ func (l *pickList) lines(p palette, width int) []string {
 		out = append(out, p.gap(), p.bar(fit(p.dim("Ne peuvent pas être suivies :"), "", inner)))
 	}
 	for _, c := range l.other {
-		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c), inner)))
+		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c, 0), inner)))
 	}
 	total := fmt.Sprintf("%d %s", n, plural(n, "application sélectionnée", "applications sélectionnées"))
 	if auto > 0 {
@@ -550,8 +554,9 @@ func scrollWindow(p palette, height, head int, out []string, curLine int, foot [
 	return append(w, foot...)
 }
 
-// aside : à côté du nom d'une pile, ce qui n'est pas suivi et pourquoi, en clair, puis les erreurs.
-func aside(p palette, c *candidate) string {
+// aside : à côté du nom d'une pile, la connexion à un registre qu'elle demandera (dans room colonnes, 0 : sans limite), ce qui n'est pas
+// suivi et pourquoi, en clair, puis les erreurs.
+func aside(p palette, c *candidate, room int) string {
 	var reasons []string
 	byReason := map[string][]string{}
 	for _, ex := range c.excludedRaw {
@@ -584,6 +589,12 @@ func aside(p palette, c *candidate) string {
 	}
 	for _, s := range pbs {
 		cols = append(cols, p.bad("✗ "+strings.Join(byPb[s], ", ")+" : "+s))
+	}
+	if len(c.logins) > 0 { // d'abord ce qui demandera une action, seul s'il n'y a pas la place de tout dire
+		note := loginNote(c.logins, room)
+		if cols = append([]string{p.warn(note)}, cols...); room > 0 && visible(strings.Join(cols, " · ")) > room {
+			cols = cols[:1]
+		}
 	}
 	if len(cols) == 0 {
 		return ""

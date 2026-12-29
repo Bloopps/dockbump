@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -83,6 +84,10 @@ type Env struct {
 	Traefik func(run dockerx.Runner, containerID string) stacks.TraefikInfo
 	// RegistryTool choisit l'outil de lecture des manifestes distants (défaut : buildx s'il répond, sinon regctl).
 	RegistryTool func(run dockerx.Runner) string
+	// Registry dit quelles images un registre donne avec ces identifiants (défaut : registry.New) ; HomeDir : le dossier d'un compte du
+	// serveur, où chercher une connexion déjà faite par `docker login` ("" : compte inconnu).
+	Registry func(creds func(host string) (user, pass string)) imageFinder
+	HomeDir  func(account string) string
 	// Probe : code HTTP d'une adresse (détection du format du webhook ; défaut : smoke.Default).
 	Probe func(url string) int
 	// Euid, UnitDir, Binary, Getenv, Dial : ce que les contrôles d'installation lisent (remplacés dans les tests).
@@ -269,13 +274,24 @@ func (e *Env) fill() {
 				DownloadBase: "https://github.com", GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Current: e.Tag, Target: e.Binary}
 		}
 	}
+	client := func(creds func(string) (string, string), wait time.Duration) *registry.Client {
+		return registry.New(registry.Options{BaseURL: testEndpoint(e.Getenv("DOCKBUMP_REGISTRY_URL")), HubAPI: testEndpoint(e.Getenv("DOCKBUMP_HUB_API")),
+			Creds: creds, Timeout: wait})
+	}
+	if e.Registry == nil {
+		e.Registry = func(creds func(string) (string, string)) imageFinder { return client(creds, registryWait) }
+	}
+	if e.HomeDir == nil {
+		e.HomeDir = func(account string) string {
+			if u, err := user.Lookup(account); err == nil {
+				return u.HomeDir
+			}
+			return ""
+		}
+	}
 	if e.NewEngine == nil {
 		e.NewEngine = func(d updater.Deps) Engine {
-			d.Registry = registry.New(registry.Options{
-				BaseURL: testEndpoint(e.Getenv("DOCKBUMP_REGISTRY_URL")),
-				HubAPI:  testEndpoint(e.Getenv("DOCKBUMP_HUB_API")),
-				Creds:   registry.DockerConfigCreds(paths.Detect(e.Getenv, "").DockerConfig),
-			})
+			d.Registry = client(registry.DockerConfigCreds(paths.Detect(e.Getenv, "").DockerConfig), 0)
 			return updater.New(d)
 		}
 	}
@@ -375,6 +391,8 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 		return uninstallCmd(env, g, sub, log)
 	case "set-webhook":
 		return setWebhook(env, g, log)
+	case "login":
+		return loginCmd(env, g, sub, log)
 	case "edit":
 		return editCmd(env, g, sub, log)
 	case "add":

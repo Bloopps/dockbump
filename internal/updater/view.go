@@ -30,7 +30,7 @@ type Fact struct {
 	Who   string
 	Text  string
 	More  []string
-	Login string // registre dont il manque les identifiants : la ligne de commande ajoute la commande docker login
+	Login string // registre dont il manque les identifiants : la ligne de commande ajoute la commande dockbump login
 }
 
 // Marques des lignes.

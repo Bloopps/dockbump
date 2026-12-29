@@ -18,3 +18,13 @@ func TestDetect(t *testing.T) {
 		t.Errorf("systemd : %+v", p)
 	}
 }
+
+// La commande courte suffit, sauf si le dossier des identifiants a été choisi : sudo ne garde pas DOCKER_CONFIG.
+func TestLoginCmd(t *testing.T) {
+	for dir, want := range map[string]string{"/var/lib/dockbump/docker": "sudo dockbump login ghcr.io", "": "sudo dockbump login ghcr.io",
+		"/srv/docker": "sudo env DOCKER_CONFIG=/srv/docker dockbump login ghcr.io"} {
+		if got := LoginCmd(dir, "ghcr.io"); got != want {
+			t.Errorf("%q : %q", dir, got)
+		}
+	}
+}

@@ -17,6 +17,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Réglage `lecture_github` : l'intervalle entre deux lectures des failles et des notes de version sur GitHub, `1h` par défaut. Si vos applications
   demandent plus de requêtes que GitHub n'en accepte, `check` et une notification unique conseillent un intervalle, `edit` l'affiche à côté du
   réglage, et `init` le propose dès l'installation.
+- Images privées : `init` les reconnaît avant la première question, les signale dans la liste des applications et propose de se connecter à leur
+  registre. `add` et `edit` font de même quand on commence à suivre une application. Si le serveur est déjà connecté avec `docker login`, dockbump
+  propose de reprendre cette connexion. Elle n'est enregistrée que si les images sont vraiment lisibles.
+- Commande `sudo dockbump login REGISTRE`, pour se connecter plus tard ou remplacer un jeton expiré. `check` et la page web la donnent à la place de
+  la longue commande `docker login`.
 
 ### Changé
 

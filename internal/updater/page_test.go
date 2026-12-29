@@ -551,7 +551,7 @@ func TestPage_AStoppedAppIsNotWatchedAndHasNoDetail(t *testing.T) {
 func TestPage_ThingsToSortOutShowTheirShortReasonAndTheRightCommand(t *testing.T) {
 	// image privée ; sans dossier d'identifiants connu, la commande n'est pas devinée
 	for dir, cmd := range map[string]string{"": "", "/var/lib/dockbump/docker": `
-			Accès : jeton en lecture seule : $sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login docker.io -u <compte> --password-stdin$`} {
+			Accès : jeton en lecture seule : $sudo dockbump login docker.io$`} {
 		b := newBase(t)
 		b.traefik()
 		b.world.FailRegistry["traefik:v3.6"] = true

@@ -245,6 +245,17 @@ func (m *menu) removed() []string {
 	return out
 }
 
+// added : les piles que ce menu commence à suivre.
+func (m *menu) added() []string {
+	var out []string
+	for _, st := range m.stacks {
+		if st.on && !st.orig {
+			out = append(out, st.name)
+		}
+	}
+	return out
+}
+
 // apply : le nouveau texte du fichier.
 func (m *menu) apply(text string) (string, error) {
 	var err error

@@ -118,6 +118,7 @@ var subcommands = map[string]subSpec{
 	"run":            {names: "*"},
 	"notify-test":    {},
 	"set-webhook":    {},
+	"login":          {names: "1"},
 	"hold":           {names: "+"},
 	"unhold":         {names: "+"},
 	"now":            {names: "+", flags: []string{"--yes"}},
@@ -211,10 +212,10 @@ func parseSub(cmd string, args []string) (subArgs, error) {
 	return out, nil
 }
 
-// unknownOption : le nom de l'option est répété, jamais sa valeur ; ni l'un ni l'autre pour set-webhook, où l'adresse pourrait s'y trouver.
+// unknownOption : le nom de l'option est répété, jamais sa valeur ; ni l'un ni l'autre pour set-webhook et login, où l'adresse ou le jeton pourrait s'y trouver.
 func unknownOption(cmd, arg string, known []string) error {
-	if cmd == "set-webhook" {
-		return usagef("La commande set-webhook n'accepte pas d'option")
+	if cmd == "set-webhook" || cmd == "login" {
+		return usagef("La commande %s n'accepte pas d'option", cmd)
 	}
 	name, value, hasValue := strings.Cut(arg, "=")
 	if full, err := matchLong(name, known); err == nil && hasValue && value != "" {

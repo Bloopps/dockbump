@@ -24,7 +24,7 @@ func TestCommandsAskForSudoWhenTheStateIsNotReadable(t *testing.T) {
 	}
 	defer os.Chmod(r.stateDir, 0o700)
 	for cmd, want := range map[string]string{"check": "sudo dockbump check\n", "validate": "sudo dockbump validate\n",
-		"now edge --yes": "sudo dockbump now edge --yes\n", "revert edge": "sudo dockbump revert edge\n", "set-webhook": "sudo dockbump set-webhook\n", "edit": "sudo dockbump edit\n"} {
+		"now edge --yes": "sudo dockbump now edge --yes\n", "revert edge": "sudo dockbump revert edge\n", "set-webhook": "sudo dockbump set-webhook\n", "login ghcr.io": "sudo dockbump login ghcr.io\n", "edit": "sudo dockbump edit\n"} {
 		r.fresh()
 		if code := r.run(strings.Fields(cmd)...); code != 1 || !strings.Contains(r.errOut.String(), want) || r.out.Len() > 0 {
 			t.Errorf("%s : code %d\n%s%s", cmd, code, r.out, r.errOut)

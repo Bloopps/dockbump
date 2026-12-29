@@ -382,6 +382,9 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if code == 0 && !g.dryRun {
 			log(pal.success(savedText))
 			scheduleHint(env, run, pal, log)
+			if added := m.added(); len(added) > 0 {
+				offerLogins(env, p, run, detected, added, !sub.flags["--yes"], log)
+			}
 		}
 		return code, nil
 	}
