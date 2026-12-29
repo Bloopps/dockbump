@@ -122,7 +122,7 @@ func TestMenuChangesOneValueAndNothingElse(t *testing.T) {
 	if got := applied(t, m, menuFile); got != want {
 		t.Fatalf("obtenu :\n%s", got)
 	}
-	mustHave(t, screenText(m), "● 1 changement non enregistré. Pour enregistrer : touche s", "● non enregistré (avant : Prévenir)")
+	mustHave(t, screenText(m), "● 1 changement non enregistré. Pour enregistrer : touche s", "● avant : Prévenir")
 	// revenu à la valeur du fichier : plus aucun changement
 	press(m, "m", "m")
 	if m.changeCount() != 0 || strings.Contains(screenText(m), "non enregistré") || applied(t, m, menuFile) != menuFile {
@@ -136,7 +136,7 @@ func TestMenuChangesOneValueAndNothingElse(t *testing.T) {
 func TestMenuHomeAndStackScreens(t *testing.T) {
 	m := testMenu(t, menuFile, "réponse illisible")
 	home := screenText(m)
-	mustHave(t, home, "Toutes les applications", "plugins : Prévenir", "+ Suivre une autre application")
+	mustHave(t, home, "Réglages communs", "plugins : Prévenir", "+ Suivre une autre application")
 	if strings.Contains(home, "other") {
 		t.Fatal("une pile non suivie n'est pas dans la liste")
 	}
@@ -486,14 +486,14 @@ func TestMenuKeepsWhatWasWrittenInTheFile(t *testing.T) {
 	// une valeur écrite égale à celle par défaut (racine), ou à celle de toutes (pile), reste écrite telle quelle
 	text := "delai = \"24h\" # exprès\n\n[app]\ndelai = \"7d\" # exprès aussi\n\n[edge]\nmode = \"auto\"\n"
 	m := testMenu(t, text, "")
-	openRow(t, m, "Toutes les applications")
+	openRow(t, m, "Réglages communs")
 	goTo(t, m, "Délai")
 	press(m, keyRight, keyLeft)
 	if m.changeCount() != 0 || applied(t, m, text) != text {
 		t.Fatalf("aller-retour :\n%s", applied(t, m, text))
 	}
 	m = testMenu(t, "delai = \"3d\" # exprès\n\n[edge]\nmode = \"auto\"\n", "")
-	openRow(t, m, "Toutes les applications")
+	openRow(t, m, "Réglages communs")
 	goTo(t, m, "Délai")
 	press(m, keyRight, keyLeft)
 	if m.changeCount() != 0 || applied(t, m, "delai = \"3d\" # exprès\n\n[edge]\nmode = \"auto\"\n") != "delai = \"3d\" # exprès\n\n[edge]\nmode = \"auto\"\n" {
@@ -718,7 +718,7 @@ func TestListWithoutRightsSaysSudoNotToMoveTheState(t *testing.T) {
 func TestMenuGithubIntervalShowsTheAdvice(t *testing.T) {
 	m := testMenu(t, menuFile, "")
 	m.github = "Conseillé : 2 h. Vos applications demandent 80 requêtes."
-	openRow(t, m, "Toutes les applications", "Réglages avancés")
+	openRow(t, m, "Réglages communs", "Réglages avancés")
 	goTo(t, m, "Lecture de GitHub")
 	mustHave(t, screenText(m), "Lecture de GitHub", "1 h", "Conseillé : 2 h. Vos applications demandent 80 requêtes.", "lecture_github dans le fichier de réglages")
 	if n := strings.Count(strings.ToLower(screenText(m)), "intervalle entre deux lectures"); n != 1 {
@@ -768,11 +768,11 @@ func TestMenuSaysEverywhereThatAChangeIsNotSaved(t *testing.T) {
 	openRow(t, m, "app")
 	goTo(t, m, "Délai")
 	press(m, keyRight)
-	mustHave(t, screenText(m), line, "7 jours", "● non enregistré (avant : 3 jours)")
+	mustHave(t, screenText(m), line, "7 jours", "● avant : 3 jours")
 	press(m, keyEsc)
 	mustHave(t, screenText(m), line)
 	for _, r := range m.rows() {
-		if got := strings.HasPrefix(r.note, "● non enregistré"); got != (r.label == "app") {
+		if got := strings.HasPrefix(r.note, "●"); got != (r.label == "app") {
 			t.Errorf("accueil, %s : %q", r.label, r.note)
 		}
 	}
@@ -780,7 +780,7 @@ func TestMenuSaysEverywhereThatAChangeIsNotSaved(t *testing.T) {
 	// dans un service, ou dans les réglages avancés : le chemin est marqué
 	marks := func() (out []string) {
 		for _, r := range m.rows() {
-			if strings.HasPrefix(r.note, "● non enregistré") {
+			if strings.HasPrefix(r.note, "●") {
 				out = append(out, r.label)
 			}
 		}
@@ -829,7 +829,7 @@ func TestMenuShowsTheDelayOnlyWhereItCounts(t *testing.T) {
 	}
 	mustNot("accueil, tout en « Prévenir »", "3 jours", "7 jours", "à toute heure")
 	mustHave(t, screenText(m), "apparaissent dès qu'une application s'installe automatiquement")
-	openRow(t, m, "Toutes les applications")
+	openRow(t, m, "Réglages communs")
 	if got := labels(m); got != "Mises à jour de dockbump, Conserver l'ancienne image" {
 		t.Errorf("réglages communs : %s", got)
 	}
@@ -851,6 +851,11 @@ func TestMenuShowsTheDelayOnlyWhereItCounts(t *testing.T) {
 		t.Errorf("app en auto : %s", got)
 	}
 	mustHave(t, screenText(m), "7 jours")
+	for _, l := range m.lines(palette{tty: true, flat: true, width: 110}, 110) {
+		if strings.Contains(l, "Installer automatiquement ›") && !strings.Contains(l, "avant : Prévenir") {
+			t.Errorf("l'ancienne valeur doit tenir sur la ligne : %q", l)
+		}
+	}
 	press(m, keyEsc)
 	mustHave(t, screenText(m), "Délai 3 jours · à toute heure", "7 jours")
 
@@ -894,6 +899,6 @@ func TestMenuShowsTheDelayOnlyWhereItCounts(t *testing.T) {
 
 	// dockbump qui se met à jour seul suit le délai commun
 	m = testMenu(t, "maj_dockbump = \"auto\"\n"+file, "")
-	openRow(t, m, "Toutes les applications")
+	openRow(t, m, "Réglages communs")
 	mustHave(t, labels(m), "Délai, Heures d'installation")
 }

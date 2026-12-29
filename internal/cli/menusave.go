@@ -205,7 +205,7 @@ func (m *menu) summary(p palette) []string {
 	for _, c := range m.changesOf(target{}) {
 		root = append(root, c.String())
 	}
-	section("Toutes les applications", root)
+	section(commonLabel, root)
 	for _, st := range m.stacks {
 		section(st.name, m.stackChanges(st))
 	}

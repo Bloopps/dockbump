@@ -197,7 +197,8 @@ d'une application (délai, exceptions…) se change avec `edit`, qui montre un r
 
 ### Le menu de `edit`
 
-`sudo dockbump edit` montre toutes les applications suivies ; aucun texte TOML à taper.
+`sudo dockbump edit` montre toutes les applications suivies ; aucun texte TOML à taper. La première ligne, « Réglages communs », vaut pour toutes :
+une application ou un service qui n'a pas sa propre valeur la suit.
 
 | Touche | Effet |
 | --- | --- |
@@ -210,8 +211,8 @@ d'une application (délai, exceptions…) se change avec `edit`, qui montre un r
 | `s` | résumé, puis « Enregistrer ? » |
 | Échap, `q` | revenir à l'écran précédent ; sur le premier écran, quitter. Un changement en cours n'est ni enregistré ni annulé, et rien ne se perd sans une question |
 
-- **Rien n'est écrit avant le « o » final.** D'ici là, chaque changement porte la mention « non enregistré », avec l'ancienne valeur, et une ligne en
-  bas de l'écran le rappelle. Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
+- **Rien n'est écrit avant le « o » final.** D'ici là, chaque changement est marqué d'un « ● » avec l'ancienne valeur, et une ligne en bas de l'écran
+  rappelle qu'il n'est pas enregistré. Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
 - Le délai et les heures d'installation n'apparaissent que là où quelque chose s'installe automatiquement : ailleurs, ils n'ont aucun effet. Une valeur
   écrite dans le fichier y reste, et revient à l'écran avec l'installation automatique. De même pour les réglages des correctifs de sécurité, que les
   contrôles des plugins Traefik suivent aussi.
@@ -468,7 +469,7 @@ ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 
 - **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
 - **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique
   conseillent un intervalle, calculé d'après vos applications ; `init` le propose dès l'installation. Pour le régler : `sudo dockbump edit`,
-  « Toutes les applications », « Réglages avancés », « Lecture de GitHub ».
+  « Réglages communs », « Réglages avancés », « Lecture de GitHub ».
 
 | Requêtes par lecture | Intervalle conseillé |
 |---|---|

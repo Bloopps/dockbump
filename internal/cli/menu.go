@@ -366,14 +366,21 @@ func (m *menu) settingRow(t target, s *setting) menuRow {
 	return r
 }
 
-// unsaved : la marque d'un changement qui n'est pas encore dans le fichier.
-const unsaved = "● non enregistré"
+// commonLabel : la ligne de l'accueil qui mène aux réglages de toutes les applications.
+const commonLabel = "Réglages communs"
 
-// unsavedNote : la marque, avec la valeur du fichier si c'est ce réglage qui change.
+// unsaved : un changement qui n'est pas encore dans le fichier ; unsavedMark : le début de toute note qui en signale un.
+const (
+	unsavedMark = "●"
+	unsaved     = unsavedMark + " non enregistré"
+)
+
+// unsavedNote : la valeur du fichier si c'est ce réglage qui change (courte, pour tenir sur la ligne : le bas de l'écran dit que rien
+// n'est enregistré), sinon la marque.
 func (m *menu) unsavedNote(t target, s *setting) string {
 	for _, c := range m.changesOf(t) {
 		if c.label == s.label {
-			return unsaved + " (avant : " + c.before + ")"
+			return unsavedMark + " avant : " + c.before
 		}
 	}
 	return unsaved
@@ -438,7 +445,7 @@ func (m *menu) settingRows(t target, adv bool) []menuRow {
 		if s.adv != adv || s.key == keyURL || s.key == keyCodes || !s.at(t.scopes()[0]) || (s.key == keyPlugins && !m.hasTraefik(t)) {
 			continue
 		}
-		if r := m.settingRow(t, s); m.applies(t, s) || strings.HasPrefix(r.note, unsaved) {
+		if r := m.settingRow(t, s); m.applies(t, s) || strings.HasPrefix(r.note, unsavedMark) {
 			out = append(out, r)
 		}
 	}
@@ -514,7 +521,7 @@ func (m *menu) rows() []menuRow {
 		}
 		n, note := 0, ""
 		for _, r := range m.settingRows(sc.t, true) {
-			if strings.HasPrefix(r.note, unsaved) {
+			if strings.HasPrefix(r.note, unsavedMark) {
 				note = unsaved
 			}
 			if r.set != nil && m.cur[r.t.scopes()[0]][r.set.key] != nil {
@@ -567,7 +574,7 @@ func (m *menu) homeRows() []menuRow {
 		delay, _ := m.text(m.cur, root, s)
 		common = append(common, "Délai "+delay)
 	}
-	help := "Réglages communs. Chaque application peut aussi avoir les siens."
+	help := "Ils valent pour toutes les applications. Chacune peut aussi avoir les siens."
 	if s := settingOf(keyHours); m.applies(root, s) {
 		hours, _ := m.text(m.cur, root, s)
 		common = append(common, lowerFirst(hours))
@@ -578,7 +585,7 @@ func (m *menu) homeRows() []menuRow {
 	if len(m.changesOf(root)) > 0 {
 		mark = unsaved
 	}
-	out := []menuRow{{pick: true, label: "Toutes les applications", value: textutil.UpperFirst(strings.Join(common, " · ")), note: mark, open: &screen{kind: screenTarget},
+	out := []menuRow{{pick: true, label: commonLabel, value: textutil.UpperFirst(strings.Join(common, " · ")), note: mark, open: &screen{kind: screenTarget},
 		help: help}, {}}
 	for _, st := range m.stacks {
 		if !st.on && !st.orig {

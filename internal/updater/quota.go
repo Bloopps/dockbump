@@ -178,9 +178,9 @@ func (u *Updater) githubFacts() {
 	set, advice := textutil.FmtDuration(every), textutil.FmtDuration(GithubAdvice(lists))
 	text := GithubNeed(lists, "") + fmt.Sprintf(". Intervalle conseillé : %s (réglage actuel : %s)", advice, set)
 	u.add(secCheck, Fact{Mark: MarkInfo, Who: "GitHub", Text: text,
-		More: []string{"Pour le régler, ouvrez « Toutes les applications », « Réglages avancés », puis « Lecture de GitHub » :", "sudo dockbump edit"}})
+		More: []string{"Pour le régler, ouvrez « Réglages communs », « Réglages avancés », puis « Lecture de GitHub » :", "sudo dockbump edit"}})
 	u.alert(false, []string{"lecture-github:" + set + ":" + advice}, "Lecture de GitHub : intervalle conseillé, "+advice,
-		text+".\nPour le régler : sudo dockbump edit, puis « Toutes les applications », « Réglages avancés », « Lecture de GitHub ».", "info", "Information", "info")
+		text+".\nPour le régler : sudo dockbump edit, puis « Réglages communs », « Réglages avancés », « Lecture de GitHub ».", "info", "Information", "info")
 }
 
 // keepGithub retient, après une vérification complète, le nombre de listes et la file d'attente : celles qui attendaient déjà, dans leur

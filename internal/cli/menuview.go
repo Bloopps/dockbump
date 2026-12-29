@@ -28,7 +28,7 @@ func (m *menu) title() string {
 		case screenTarget:
 			switch {
 			case sc.t.stack == "":
-				parts = append(parts, "toutes les applications")
+				parts = append(parts, "communs")
 			case len(sc.t.services) == 0:
 				parts = append(parts, sc.t.stack)
 			default:
@@ -150,7 +150,7 @@ func (m *menu) lines(p palette, width int) []string {
 			shown = p.valueColor(shown, value)
 		}
 		note := textutil.CleanText(r.note, 200)
-		if strings.HasPrefix(note, "●") {
+		if strings.HasPrefix(note, unsavedMark) {
 			note = p.warn(note)
 		} else {
 			note = p.dim(note)
