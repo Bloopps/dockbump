@@ -310,7 +310,7 @@ func testEndpoint(v string) string {
 // Main exécute une commande et renvoie le code de sortie.
 func Main(args []string, env *Env) int {
 	env.fill()
-	log := func(msg string) { fmt.Fprintln(env.Stdout, msg) }
+	log := newPalette(env).aligned(func(msg string) { fmt.Fprintln(env.Stdout, msg) })
 
 	g, cmd, rest, err := parseGlobals(args)
 	if err == nil && (cmd == "help" || g.help || wantsHelp(rest)) {
@@ -528,7 +528,7 @@ func setWebhook(env *Env, g globals, log func(string)) (int, error) {
 	p := toolPaths(env, g)
 	read := func() (string, error) {
 		if env.IsTerminal(env.Stdin) {
-			return env.ReadHidden("Adresse du webhook (saisie masquée) : ")
+			return env.ReadHidden(newPalette(env).edge() + "Adresse du webhook (saisie masquée) : ")
 		}
 		line, err := env.reader().ReadString('\n')
 		if err != nil && err != io.EOF {

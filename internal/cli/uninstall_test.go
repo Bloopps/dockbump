@@ -146,7 +146,7 @@ func TestUninstallWarnsThatTheProgramGoesToo(t *testing.T) {
 	}
 	r.fresh()
 	r.run("uninstall", "--yes")
-	r.must("Pour le réinstaller :\n  https://github.com/Bloopps/dockbump#installation")
+	r.must("  Pour le réinstaller :\n    https://github.com/Bloopps/dockbump#installation")
 }
 
 // dataOf : les réglages et l'historique du banc, sans le verrou.
@@ -455,5 +455,18 @@ func TestUninstallKnowsEveryPathOfTheTool(t *testing.T) {
 	}
 	if _, _, err := ownFiles(filepath.Join(t.TempDir(), "absent"), configFiles, nil); errors.Is(err, os.ErrNotExist) {
 		t.Error("un dossier absent n'est pas une erreur")
+	}
+}
+
+// La liste de ce qui part et la question juste en dessous sont dans des cadres de même largeur.
+func TestUninstallFramesHaveTheSameWidth(t *testing.T) {
+	for _, w := range []int{60, 80, 140} {
+		p := ttyPalette(w)
+		var list []string
+		(&uninstallPlan{binary: []string{"/usr/local/sbin/dockbump"}}).show(p, true, func(s string) { list = append(list, s) })
+		question := (&choice{title: "Désinstaller dockbump", opts: []reply{{label: "Annuler"}}}).lines(p, w)
+		if a, b := visible(list[0]), visible(question[1]); a != b || a < 40 {
+			t.Errorf("%d colonnes : %d puis %d\n%s\n%s", w, a, b, list[0], question[1])
+		}
 	}
 }

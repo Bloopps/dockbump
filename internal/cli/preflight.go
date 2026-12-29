@@ -257,10 +257,11 @@ func printChecks(checks []check, log func(string)) (int, int) {
 				warned++
 			}
 		}
-		log(fmt.Sprintf("%s %s : %s", mark, k.label, k.detail))
+		line := fmt.Sprintf("%s %s : %s", mark, k.label, k.detail)
 		if !k.ok && k.fix != "" {
-			log("    Correction : " + k.fix)
+			line += "\n    Correction : " + k.fix
 		}
+		log(line)
 	}
 	return blocked, warned
 }

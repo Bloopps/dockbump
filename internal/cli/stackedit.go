@@ -27,11 +27,12 @@ import (
 type prompter struct {
 	r    *bufio.Reader
 	out  io.Writer
+	edge string      // la marge de la question oui / non
 	drop func() bool // oublie ce qui a été tapé avant la question (terminal seulement) ; vrai s'il l'a fait
 }
 
 func newPrompter(env *Env) *prompter {
-	return &prompter{r: env.reader(), out: env.Stdout, drop: env.DropTypeAhead}
+	return &prompter{r: env.reader(), out: env.Stdout, edge: newPalette(env).edge(), drop: env.DropTypeAhead}
 }
 
 var errNoAnswer = errors.New("pas de réponse sur l'entrée standard")
@@ -63,7 +64,7 @@ func (p *prompter) hidden(env *Env, question string) (string, error) {
 }
 
 func (p *prompter) yes(question string) bool {
-	a, err := p.ask(question + " [o/N] ")
+	a, err := p.ask(p.edge + question + " [o/N] ")
 	if err != nil {
 		return false
 	}
@@ -185,7 +186,7 @@ func applyEdit(env *Env, g globals, path string, p *prompter, yes bool, oldData,
 	if show != nil {
 		show()
 	} else {
-		fmt.Fprint(env.Stdout, diff)
+		fmt.Fprint(env.Stdout, pal.indented(diff))
 	}
 	if g.dryRun {
 		log("Simulation : rien n'a été modifié.")

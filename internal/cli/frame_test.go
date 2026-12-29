@@ -39,7 +39,7 @@ func TestFramesAreAligned(t *testing.T) {
 				var view, gone []string
 				renderView(p, sampleView(), "check", time.Date(2026, 12, 19, 10, 42, 0, 0, time.UTC), "/x", w, func(s string) { view = append(view, s) })
 				(&uninstallPlan{binary: []string{"/usr/local/sbin/dockbump"}, kept: []string{"/etc/dockbump"},
-					groups: []removal{{what: "historique, identifiants de registre et copies de sauvegarde", dirs: []string{"/var/lib/dockbump"}, data: true}}}).show(p, true, func(s string) { gone = append(gone, s) })
+					groups: []removal{{what: "historique, identifiants de registre et copies de sauvegarde", dirs: []string{"/var/lib/dockbump"}, data: true}}}).show(p, true, func(s string) { gone = append(gone, strings.Split(s, "\n")...) })
 				moving := map[string][]string{"adresse": alerts.lines(p, w), "question": ask.lines(p, w), "liste": simple.lines(p, w), "détail": detail.lines(p, w), "services": open.lines(p, w), "menu": m.lines(p, w)}
 				fixed := map[string][]string{"check": view, "changements": m.summary(p), "uninstall": gone}
 				for name, ls := range moving {
@@ -295,5 +295,68 @@ func TestPaletteFollowsTheTerminal(t *testing.T) {
 	}
 	if got := cut("\x1b[2mabcdef\x1b[0m", 4); got != "\x1b[2mabc\x1b[0m…" || cut("a🔒b", 3) != "a…" || cut("abc", 3) != "abc" {
 		t.Errorf("coupé : %q", got)
+	}
+}
+
+// Au terminal, tout commence dans la même colonne que les cadres : aucune ligne n'est collée au bord gauche.
+func TestEveryLineAtTheTerminalHasTheMarginOfTheFrames(t *testing.T) {
+	const cfg = "[app]\nmode = \"notify\"\n"
+	for _, c := range []struct {
+		name    string
+		rig     func(*testing.T) *rig
+		replies []int
+		in      string
+		args    []string
+	}{
+		{"list", nil, nil, "", []string{"list"}},
+		{"list --details", nil, nil, "", []string{"list", "--details"}},
+		{"list --all", nil, nil, "", []string{"list", "--all"}},
+		{"validate", nil, nil, "", []string{"validate"}},
+		{"add", nil, nil, "", []string{"add", "edge", "--yes"}},
+		{"add, question", nil, nil, "n\n", []string{"add", "edge"}},
+		{"add, déjà suivie", nil, nil, "", []string{"add", "app", "--yes"}},
+		{"add, inconnue", nil, nil, "", []string{"add", "absente"}},
+		{"add, simulation", nil, nil, "", []string{"--dry-run", "add", "edge"}},
+		{"delete", nil, nil, "", []string{"delete", "app", "--yes"}},
+		{"edit, quitter", nil, nil, "", []string{"edit"}},
+		{"hold", nil, nil, "", []string{"hold", "app"}},
+		{"unhold", nil, nil, "", []string{"unhold", "app"}},
+		{"check", nil, nil, "", []string{"check"}},
+		{"now, simulation", nil, nil, "", []string{"--dry-run", "now", "app"}},
+		{"revert", nil, nil, "", []string{"revert", "app", "--yes"}},
+		{"notify-test", nil, nil, "", []string{"notify-test"}},
+		{"migrate", nil, nil, "", []string{"migrate", "--yes"}},
+		{"init --check", nil, nil, "", []string{"init", "--check"}},
+		{"init, déjà installé", nil, nil, "", []string{"init"}},
+		{"login, rien à lire", nil, nil, "", []string{"login", "registry.example"}},
+		{"uninstall, tout", uninstallRig, []int{0}, "", []string{"uninstall"}},
+		{"uninstall, garder", uninstallRig, []int{1}, "", []string{"uninstall"}},
+		{"uninstall, annuler", uninstallRig, []int{2}, "", []string{"uninstall"}},
+		{"uninstall, simulation", uninstallRig, nil, "", []string{"--dry-run", "uninstall"}},
+		{"commande inconnue", nil, nil, "", []string{"chekc"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var r *rig
+			if c.rig != nil {
+				r = c.rig(t)
+			} else {
+				r = newRig(t, cfg)
+			}
+			_, output := atTerminal(t, r, c.replies)
+			r.env.Stderr = r.env.Stdout
+			r.env.EditMenu = func(palette, *menu) error { return errQuit }
+			r.env.Stdin = strings.NewReader(c.in)
+			r.run(c.args...)
+			out := output()
+			if strings.TrimSpace(out) == "" {
+				t.Fatal("rien d'écrit")
+			}
+			for _, l := range strings.Split(out, "\n") {
+				text := strings.TrimLeft(l, " ")
+				if margin := len(l) - len(text); l != "" && margin == 0 || margin != 1 && strings.ContainsAny(string([]rune(text + " ")[0]), "╭│╰✓✗⚠·") {
+					t.Errorf("marge de %d : %q", margin, l)
+				}
+			}
+		})
 	}
 }

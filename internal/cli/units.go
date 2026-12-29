@@ -131,7 +131,7 @@ func replaceUnit(env *Env, c unitChange) (string, error) {
 // activée ni démarrée : c'est au propriétaire de le décider. Renvoie vrai si l'unité a été écrite.
 func offerPageUnit(env *Env, g globals, p *prompter, yes bool, c unitChange, log func(string)) (bool, error) {
 	log("Page web (facultative) : l'unité systemd " + c.path + " n'est pas installée. Contenu proposé :")
-	fmt.Fprint(env.Stdout, unifiedDiff(c.path, "", c.new))
+	fmt.Fprint(env.Stdout, newPalette(env).indented(unifiedDiff(c.path, "", c.new)))
 	if g.dryRun {
 		log("Simulation : rien n'a été modifié.")
 		return false, nil
@@ -182,7 +182,7 @@ func migrateUnits(env *Env, g globals, p *prompter, yes bool, changes []unitChan
 			continue
 		}
 		log("L'unité systemd " + c.path + " vient d'une version précédente de dockbump. Changements proposés :")
-		fmt.Fprint(env.Stdout, unifiedDiff(c.path, c.old, c.new))
+		fmt.Fprint(env.Stdout, newPalette(env).indented(unifiedDiff(c.path, c.old, c.new)))
 		if g.dryRun {
 			log("Simulation : rien n'a été modifié.")
 			continue

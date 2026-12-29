@@ -73,6 +73,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `uninstall` demande maintenant s'il faut tout supprimer ou garder les réglages et l'historique. « Annuler » est choisi d'avance. Avant, il
   fallait connaître l'option `--keep-data`, qui existe toujours. Avec `--yes` ou hors terminal, rien ne change.
 - `uninstall` supprime aussi les anciennes copies du programme (`/usr/local/sbin/dockbump.bak-…`), après les avoir montrées dans sa liste.
+- Au terminal, toutes les commandes écrivent dans la même colonne : les messages « ✓ », « ✗ » et « ⚠ », les questions et les cadres sont alignés.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé
