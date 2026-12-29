@@ -212,6 +212,9 @@ d'une application (délai, exceptions…) se change avec `edit`, qui montre un r
 
 - **Rien n'est écrit avant le « o » final.** D'ici là, chaque changement porte la mention « non enregistré », avec l'ancienne valeur, et une ligne en
   bas de l'écran le rappelle. Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
+- Le délai et les heures d'installation n'apparaissent que là où quelque chose s'installe automatiquement : ailleurs, ils n'ont aucun effet. Une valeur
+  écrite dans le fichier y reste, et revient à l'écran avec l'installation automatique. De même pour les réglages des correctifs de sécurité, que les
+  contrôles des plugins Traefik suivent aussi.
 - Une valeur saisie est vérifiée par les mêmes règles que le fichier ; une valeur refusée ne peut pas être enregistrée.
 - Seules les clés changées bougent dans le fichier : commentaires et mise en forme restent. Revenir à la valeur d'origine ne laisse
   aucun changement.

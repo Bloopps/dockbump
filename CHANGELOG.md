@@ -89,6 +89,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `edit` : l'explication d'un réglage avancé n'est plus écrite deux fois.
 - `edit` : un changement porte la mention « non enregistré » avec l'ancienne valeur, et une ligne le rappelle dans tous les écrans. Avant, on
   pouvait croire que revenir en arrière avec Échap l'avait enregistré. En quittant, on peut aussi enregistrer directement avec `s`.
+- `edit` et `init` : le délai et les heures d'installation ne s'affichent que pour les applications installées automatiquement. Ailleurs, ils n'ont aucun
+  effet et prêtaient à confusion.
 
 ## 0.2.1 (23/12/2026)
 

@@ -220,6 +220,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 			}
 		}
 		l := newPickList(pickCands(), defaultDelay)
+		keys(l, "m") // le délai ne se règle qu'en automatique
 		screen := strings.Join(l.lines(palette{}, w), "\n")
 		for _, k := range pickKeys {
 			if !strings.Contains(screen, k) {

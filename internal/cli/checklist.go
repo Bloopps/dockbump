@@ -44,6 +44,14 @@ type pickItem struct {
 	sub *subRow
 }
 
+// auto : la ligne est suivie, et quelque chose s'y installe automatiquement. Le délai n'a de sens qu'alors.
+func (it pickItem) auto() bool {
+	if it.sub == nil {
+		return it.c.chosen && it.c.hasAuto()
+	}
+	return it.c.chosen && it.sub.follow && effective(it.c, it.sub) == "auto"
+}
+
 // bareName : un nom utilisable tel quel dans un en-tête de table [pile.service].
 var bareName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -212,11 +220,7 @@ func (l *pickList) key(k string) int {
 		}
 	case "d", "D":
 		switch {
-		case !c.chosen || (it.sub != nil && !it.sub.follow): // comme m : d'abord cocher la ligne
-			c.chosen = true
-			if it.sub != nil {
-				it.sub.follow = true
-			}
+		case !it.auto(): // rien ne s'y installe automatiquement : un délai n'aurait aucun effet
 		case it.sub == nil:
 			c.delay = nextDelay(stackDelay(c, l.def))
 			if c.delay == l.def {
@@ -334,6 +338,8 @@ func (l *pickList) lines(p palette, width int) []string {
 		if !slices.ContainsFunc(l.rows, openable) { // rien à ouvrir : la touche ne servirait à rien
 			names = slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == "→ services" })
 		}
+	} else if items := l.visibleItems(); l.cur < len(items) && !items[l.cur].auto() {
+		names = slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == "d délai" })
 	}
 	var legend []string
 	if p.frame {
@@ -373,7 +379,10 @@ func (l *pickList) lines(p palette, width int) []string {
 		}
 		return p.dim(pad(modeVerb(m), modeW))
 	}
-	delayCol := func(d string, own bool) string {
+	delayCol := func(d string, own, auto bool) string {
+		if !auto {
+			return pad("", 4)
+		}
 		if own {
 			return p.delay(pad(shortDelay(d), 4))
 		}
@@ -414,7 +423,7 @@ func (l *pickList) lines(p palette, width int) []string {
 			box, cols, note := p.box(false), none, p.dim("   non suivi")
 			if c.chosen && sr.follow {
 				box, note = p.box(true), ""
-				cols = modeCol(effective(c, sr), sr.mode != "") + "   " + delayCol(subDelay(c, sr, l.def), sr.delay != "")
+				cols = modeCol(effective(c, sr), sr.mode != "") + "   " + delayCol(subDelay(c, sr, l.def), sr.delay != "", it.auto())
 				if effective(c, sr) == "auto" && c.mode != "auto" {
 					auto++
 				}
@@ -429,7 +438,7 @@ func (l *pickList) lines(p palette, width int) []string {
 		if c.chosen {
 			n++
 			box = p.box(true)
-			cols = modeCol(c.mode, true) + "   " + delayCol(stackDelay(c, l.def), c.delay != "")
+			cols = modeCol(c.mode, true) + "   " + delayCol(stackDelay(c, l.def), c.delay != "", it.auto())
 			if c.mode == "auto" {
 				auto++
 			}

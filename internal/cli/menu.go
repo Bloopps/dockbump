@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -394,14 +395,52 @@ func (m *menu) pending() string {
 	return fmt.Sprintf("%d %s", n, plural(n, "changement non enregistré", "changements non enregistrés"))
 }
 
-// settingRows : les réglages d'une cible, courants (adv faux) ou avancés.
+// anyMode : un mode de la cible, ou de ce qu'elle contient, est l'un de modes. key : keyMode ou keyPlugins.
+func (m *menu) anyMode(t target, key string, modes ...string) bool {
+	if t.stack == "" {
+		return slices.ContainsFunc(m.stacks, func(st *menuStack) bool { return st.on && m.anyMode(target{stack: st.name}, key, modes...) })
+	}
+	if key == keyPlugins && !m.hasTraefik(t) {
+		return false
+	}
+	scopes := t.scopes()
+	if st := m.stackOf(t.stack); len(t.services) == 0 {
+		for _, x := range st.serviceTargets() {
+			for _, sc := range x.scopes() {
+				if key == keyMode || slices.Contains(st.traefik, sc.service) {
+					scopes = append(scopes, sc)
+				}
+			}
+		}
+	}
+	return slices.ContainsFunc(scopes, func(sc scope) bool { return slices.Contains(modes, m.value(m.cur, sc, settingOf(key))[0]) })
+}
+
+// applies : le réglage a un effet dans la cible. Un délai n'en a aucun quand rien ne s'installe automatiquement : le montrer ferait
+// croire qu'une version « Prévenir » finira par s'installer.
+func (m *menu) applies(t target, s *setting) bool {
+	auto := m.anyMode(t, keyMode, "auto") || (t.stack == "" && m.value(m.cur, scope{}, settingOf(keyTool))[0] == "auto")
+	switch s.key {
+	case keyDelay:
+		return auto
+	case keyHours:
+		return auto || m.anyMode(t, keyPlugins, "auto")
+	case keySecure, keyFast: // les contrôles d'un plugin les suivent, même pour prévenir
+		return auto || m.anyMode(t, keyPlugins, "auto", "notify")
+	}
+	return true
+}
+
+// settingRows : les réglages d'une cible qui ont un effet, ou un changement pas encore enregistré, courants (adv faux) ou avancés.
 func (m *menu) settingRows(t target, adv bool) []menuRow {
 	var out []menuRow
 	for _, s := range settingsList {
 		if s.adv != adv || s.key == keyURL || s.key == keyCodes || !s.at(t.scopes()[0]) || (s.key == keyPlugins && !m.hasTraefik(t)) {
 			continue
 		}
-		out = append(out, m.settingRow(t, s))
+		if r := m.settingRow(t, s); m.applies(t, s) || strings.HasPrefix(r.note, unsaved) {
+			out = append(out, r)
+		}
 	}
 	if !adv || t.stack == "" {
 		return out
@@ -523,14 +562,24 @@ func (m *menu) rows() []menuRow {
 
 func (m *menu) homeRows() []menuRow {
 	root := target{}
-	delay, _ := m.text(m.cur, root, settingOf("delai"))
-	hours, _ := m.text(m.cur, root, settingOf("fenetre"))
+	var common []string
+	if s := settingOf(keyDelay); m.applies(root, s) {
+		delay, _ := m.text(m.cur, root, s)
+		common = append(common, "Délai "+delay)
+	}
+	help := "Réglages communs. Chaque application peut aussi avoir les siens."
+	if s := settingOf(keyHours); m.applies(root, s) {
+		hours, _ := m.text(m.cur, root, s)
+		common = append(common, lowerFirst(hours))
+	} else {
+		help += " Le délai et les heures d'installation apparaissent dès qu'une application s'installe automatiquement."
+	}
 	mark := ""
 	if len(m.changesOf(root)) > 0 {
 		mark = unsaved
 	}
-	out := []menuRow{{pick: true, label: "Toutes les applications", value: "Délai " + delay + " · " + lowerFirst(hours), note: mark, open: &screen{kind: screenTarget},
-		help: "Réglages communs. Chaque application peut aussi avoir les siens."}, {}}
+	out := []menuRow{{pick: true, label: "Toutes les applications", value: textutil.UpperFirst(strings.Join(common, " · ")), note: mark, open: &screen{kind: screenTarget},
+		help: help}, {}}
 	for _, st := range m.stacks {
 		if !st.on && !st.orig {
 			continue
@@ -552,8 +601,8 @@ func (m *menu) homeRows() []menuRow {
 		case len(m.stackChanges(st)) > 0:
 			notes = append(notes, m.unsavedNote(t, settingOf(keyMode)))
 		}
-		for _, k := range []string{"delai", "fenetre"} {
-			if v := m.cur[scope{stack: st.name}][k]; v != nil {
+		for _, k := range []string{keyDelay, keyHours} {
+			if v := m.cur[scope{stack: st.name}][k]; v != nil && m.applies(t, settingOf(k)) {
 				notes = append(notes, settingOf(k).show(v))
 			}
 		}
@@ -584,9 +633,10 @@ func (m *menu) serviceRows(st *menuStack) []menuRow {
 		keys := map[string]bool{}
 		for _, sc := range t.scopes() {
 			for k := range m.cur[sc] {
-				keys[k] = true
+				keys[k] = m.applies(t, settingOf(k))
 			}
 		}
+		maps.DeleteFunc(keys, func(_ string, counts bool) bool { return !counts })
 		if own := len(keys); own > 0 {
 			r.note = fmt.Sprintf("%d %s", own, plural(own, "réglage à part", "réglages à part"))
 		}
@@ -792,7 +842,13 @@ func (m *menu) key(k string) int {
 	if sc.cur >= len(rows) || !rows[sc.cur].pick {
 		return keyContinue
 	}
-	m.rowKey(sc, rows[sc.cur], k)
+	r := rows[sc.cur]
+	m.rowKey(sc, r, k)
+	if r.set != nil && m.top() == sc && (sc.kind == screenTarget || sc.kind == screenAdvanced) { // des lignes ont pu apparaître au-dessus
+		if i := slices.IndexFunc(m.rows(), func(x menuRow) bool { return x.set == r.set && x.label == r.label }); i >= 0 {
+			sc.cur = i
+		}
+	}
 	return keyContinue
 }
 

@@ -136,13 +136,20 @@ func TestMenuChangesOneValueAndNothingElse(t *testing.T) {
 func TestMenuHomeAndStackScreens(t *testing.T) {
 	m := testMenu(t, menuFile, "réponse illisible")
 	home := screenText(m)
-	mustHave(t, home, "Toutes les applications", "Délai 3 jours · à toute heure", "plugins : Prévenir", "+ Suivre une autre application")
+	mustHave(t, home, "Toutes les applications", "plugins : Prévenir", "+ Suivre une autre application")
 	if strings.Contains(home, "other") {
 		t.Fatal("une pile non suivie n'est pas dans la liste")
 	}
 	openRow(t, m, "app")
+	mustHave(t, screenText(m), "Réglages › app", "‹ Prévenir ›", "3 suivis", "Ne plus suivre app")
+	openRow(t, m, "Services")
+	if strings.Contains(screenText(m), "réglage à part") {
+		t.Fatal("les heures de web, en « Prévenir », ne comptent pas")
+	}
+	m = testMenu(t, strings.Replace(menuFile, `mode = "notify"`, `mode = "auto"`, 1), "réponse illisible")
+	openRow(t, m, "app")
 	s := screenText(m)
-	mustHave(t, s, "Réglages › app", "‹ Prévenir ›", "réglage commun · sauf web", "3 suivis", "Ne plus suivre app")
+	mustHave(t, s, "‹ Installer automatiquement ›", "réglage commun · sauf web")
 	if strings.Contains(s, "Plugins Traefik") {
 		t.Fatal("plugins montrés sans Traefik")
 	}
@@ -178,6 +185,7 @@ func TestMenuPluginsAutoNeedsTheTraefikAPI(t *testing.T) {
 
 func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	m := testMenu(t, menuFile, "")
+	m.set(target{stack: "edge"}, settingOf(keyMode), []string{"auto"})
 	openRow(t, m, "edge")
 	goTo(t, m, "Délai")
 	press(m, keyEnter)
@@ -216,7 +224,7 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	mustHave(t, m.input.err, "propriétaire/dépôt")
 	press(m, "\x15")
 	typed(m, "acme/edge")
-	want := menuFile + "delai = \"36h\"\ndepot = \"acme/edge\"\n\n[edge.traefik]\nverifier_url = \"https://exemple.fr/ok\"\ncodes_attendus = [200, 302]\n"
+	want := menuFile + "mode = \"auto\"\ndelai = \"36h\"\ndepot = \"acme/edge\"\n\n[edge.traefik]\nverifier_url = \"https://exemple.fr/ok\"\ncodes_attendus = [200, 302]\n"
 	if got := applied(t, m, menuFile); got != want {
 		t.Fatalf("obtenu :\n%s", got)
 	}
@@ -356,14 +364,15 @@ func TestMenuLeavingWithChangesAsksFirst(t *testing.T) {
 }
 
 func TestMenuInheritedValuesAreNotWrittenTwice(t *testing.T) {
-	m := testMenu(t, menuFile, "")
+	file := menuFile + "mode = \"auto\"\n"
+	m := testMenu(t, file, "")
 	openRow(t, m, "edge")
 	goTo(t, m, "Délai")
 	press(m, keyLeft) // 1 jour
-	mustHave(t, applied(t, m, menuFile), "[edge]\ndelai = \"1d\"\n")
+	mustHave(t, applied(t, m, file), "[edge]\nmode = \"auto\"\ndelai = \"1d\"\n")
 	press(m, keyRight) // 3 jours, comme toutes
 	if m.changeCount() != 0 {
-		t.Fatalf("écrit pour rien :\n%s", applied(t, m, menuFile))
+		t.Fatalf("écrit pour rien :\n%s", applied(t, m, file))
 	}
 	press(m, keyLeft, keyLeft, keyLeft) // ne boucle pas : reste à 1 jour
 	if v := m.cur[scope{stack: "edge"}]["delai"]; v == nil || v[0] != "1d" {
@@ -374,7 +383,7 @@ func TestMenuInheritedValuesAreNotWrittenTwice(t *testing.T) {
 func TestMenuFitsEveryTerminal(t *testing.T) {
 	for _, w := range []int{30, 40, 60, 100} {
 		for _, h := range []int{12, 24} {
-			m := testMenu(t, menuFile, "réponse illisible")
+			m := testMenu(t, menuFile+"mode = \"auto\"\n", "réponse illisible")
 			m.height = h
 			check := func() {
 				t.Helper()
@@ -475,7 +484,7 @@ func TestMenuRandomKeysAlwaysGiveAFaithfulFile(t *testing.T) {
 
 func TestMenuKeepsWhatWasWrittenInTheFile(t *testing.T) {
 	// une valeur écrite égale à celle par défaut (racine), ou à celle de toutes (pile), reste écrite telle quelle
-	text := "delai = \"24h\" # exprès\n\n[app]\ndelai = \"7d\" # exprès aussi\n\n[edge]\n"
+	text := "delai = \"24h\" # exprès\n\n[app]\ndelai = \"7d\" # exprès aussi\n\n[edge]\nmode = \"auto\"\n"
 	m := testMenu(t, text, "")
 	openRow(t, m, "Toutes les applications")
 	goTo(t, m, "Délai")
@@ -483,18 +492,19 @@ func TestMenuKeepsWhatWasWrittenInTheFile(t *testing.T) {
 	if m.changeCount() != 0 || applied(t, m, text) != text {
 		t.Fatalf("aller-retour :\n%s", applied(t, m, text))
 	}
-	m = testMenu(t, "delai = \"3d\" # exprès\n\n[edge]\n", "")
+	m = testMenu(t, "delai = \"3d\" # exprès\n\n[edge]\nmode = \"auto\"\n", "")
 	openRow(t, m, "Toutes les applications")
 	goTo(t, m, "Délai")
 	press(m, keyRight, keyLeft)
-	if m.changeCount() != 0 || applied(t, m, "delai = \"3d\" # exprès\n\n[edge]\n") != "delai = \"3d\" # exprès\n\n[edge]\n" {
+	if m.changeCount() != 0 || applied(t, m, "delai = \"3d\" # exprès\n\n[edge]\nmode = \"auto\"\n") != "delai = \"3d\" # exprès\n\n[edge]\nmode = \"auto\"\n" {
 		t.Fatal("la valeur par défaut écrite dans le fichier a été retirée")
 	}
+	text = strings.Replace(text, "[app]\n", "[app]\nmode = \"auto\"\n", 1)
 	m = testMenu(t, text, "")
 	openRow(t, m, "app")
 	goTo(t, m, "Délai")
 	press(m, keyLeft, keyLeft)
-	mustHave(t, applied(t, m, text), "delai = \"24h\" # exprès\n\n[app]\n# exprès aussi\n") // 1 jour = 24h : comme toutes
+	mustHave(t, applied(t, m, text), "delai = \"24h\" # exprès\n\n[app]\nmode = \"auto\"\n# exprès aussi\n") // 1 jour = 24h : comme toutes
 	// un mode écrit reste écrit, même égal à celui par défaut
 	text = "[app]\nmode = \"auto\" # voulu\n"
 	m = testMenu(t, text, "")
@@ -750,7 +760,8 @@ func TestGithubHintComesFromTheLastCheck(t *testing.T) {
 // Échap revient en arrière : le changement reste, et tous les écrans disent qu'il n'est pas enregistré.
 func TestMenuSaysEverywhereThatAChangeIsNotSaved(t *testing.T) {
 	const line = "● 1 changement non enregistré. Pour enregistrer : touche s"
-	m := testMenu(t, menuFile, "")
+	file := strings.Replace(menuFile, `mode = "notify"`, `mode = "auto"`, 1)
+	m := testMenu(t, file, "")
 	if strings.Contains(screenText(m), "non enregistré") {
 		t.Fatal("rien n'a changé")
 	}
@@ -793,4 +804,96 @@ func TestMenuSaysEverywhereThatAChangeIsNotSaved(t *testing.T) {
 	if got := marks(); len(got) != 1 || got[0] != "[ ] web" {
 		t.Errorf("service écarté : %q", got)
 	}
+}
+
+// Le délai et les heures ne servent qu'à l'installation automatique : ils n'apparaissent qu'avec elle.
+func TestMenuShowsTheDelayOnlyWhereItCounts(t *testing.T) {
+	labels := func(m *menu) string {
+		var out []string
+		for _, r := range m.rows() {
+			if r.set != nil {
+				out = append(out, r.label)
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	const file = "delai = \"3d\"\n\n[app]\ndelai = \"7d\"\n\n[edge]\n"
+	m := testMenu(t, file, "")
+	mustNot := func(where string, words ...string) {
+		t.Helper()
+		for _, w := range words {
+			if strings.Contains(screenText(m), w) {
+				t.Errorf("%s : « %s » affiché :\n%s", where, w, screenText(m))
+			}
+		}
+	}
+	mustNot("accueil, tout en « Prévenir »", "3 jours", "7 jours", "à toute heure")
+	mustHave(t, screenText(m), "apparaissent dès qu'une application s'installe automatiquement")
+	openRow(t, m, "Toutes les applications")
+	if got := labels(m); got != "Mises à jour de dockbump, Conserver l'ancienne image" {
+		t.Errorf("réglages communs : %s", got)
+	}
+	press(m, keyEsc)
+	openRow(t, m, "app")
+	if got := labels(m); got != "Mode, Conserver l'ancienne image" {
+		t.Errorf("app : %s", got)
+	}
+	openRow(t, m, "Réglages avancés")
+	if got := labels(m); strings.Contains(got, "Correctifs") || strings.Contains(got, "Délai de sécurité") || !strings.Contains(got, "Gravité minimale") {
+		t.Errorf("app, avancés : %s", got)
+	}
+
+	// en automatique, ils apparaissent aussitôt, avec ce que dit le fichier
+	press(m, keyEsc)
+	goTo(t, m, "Mode")
+	press(m, keyRight)
+	if got := labels(m); got != "Mode, Délai, Heures d'installation, Conserver l'ancienne image" {
+		t.Errorf("app en auto : %s", got)
+	}
+	mustHave(t, screenText(m), "7 jours")
+	press(m, keyEsc)
+	mustHave(t, screenText(m), "Délai 3 jours · à toute heure", "7 jours")
+
+	// un seul service en automatique suffit pour l'application, pas pour ses voisins
+	m = testMenu(t, file+"\n[app.web]\nmode = \"auto\"\n", "")
+	openRow(t, m, "app")
+	mustHave(t, labels(m), "Délai")
+	openRow(t, m, "Services", "[x] web")
+	mustHave(t, labels(m), "Délai")
+	press(m, keyEsc)
+	openRow(t, m, "[x] cron")
+	mustNot("service voisin", "Heures d'installation")
+	press(m, keyEsc)
+	goTo(t, m, "[x] web")
+	press(m, " ", keyEsc)
+	mustNot("ce service n'est plus suivi", "Heures d'installation")
+
+	// Traefik : les heures valent aussi pour ses plugins ; les correctifs, même pour prévenir. Le curseur reste sur sa ligne.
+	m = testMenu(t, file, "")
+	openRow(t, m, "edge")
+	goTo(t, m, "Plugins")
+	press(m, keyRight)
+	if got := labels(m); got != "Mode, Heures d'installation, Plugins Traefik, Conserver l'ancienne image" {
+		t.Errorf("plugins en auto : %s", got)
+	}
+	if r := m.rows()[m.top().cur]; r.label != "Plugins Traefik" {
+		t.Errorf("curseur sur %q", r.label)
+	}
+	openRow(t, m, "Réglages avancés")
+	mustHave(t, labels(m), "Correctifs de sécurité, Délai de sécurité")
+
+	// un changement pas encore enregistré reste visible, même devenu sans effet
+	m = testMenu(t, strings.Replace(file, "[app]\n", "[app]\nmode = \"auto\"\n", 1), "")
+	openRow(t, m, "app")
+	goTo(t, m, "Délai")
+	press(m, keyRight)
+	goTo(t, m, "Mode")
+	press(m, keyLeft)
+	mustHave(t, labels(m), "Délai")
+	mustNot("heures, inchangées", "Heures d'installation")
+
+	// dockbump qui se met à jour seul suit le délai commun
+	m = testMenu(t, "maj_dockbump = \"auto\"\n"+file, "")
+	openRow(t, m, "Toutes les applications")
+	mustHave(t, labels(m), "Délai, Heures d'installation")
 }

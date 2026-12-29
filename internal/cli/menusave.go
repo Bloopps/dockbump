@@ -172,7 +172,7 @@ func (m *menu) autoServices(key string, before bool) map[string]string {
 			if len(names) > 1 {
 				label += "/" + n
 			}
-			d, h := settingOf("delai"), settingOf("fenetre")
+			d, h := settingOf(keyDelay), settingOf(keyHours)
 			out[label] = "après " + d.show(m.value(vs, sc, d)) + ", " + lowerFirst(h.show(m.value(vs, sc, h)))
 		}
 	}

@@ -391,7 +391,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	for _, c := range chosen {
 		m := cmp.Or(c.mode, "notify")
 		all, byMode[m] = append(all, c.st.Name), append(byMode[m], c.st.Name)
-		if d := stackDelay(c, def); d != def {
+		if d := stackDelay(c, def); d != def && c.hasAuto() {
 			byDelay[d] = append(byDelay[d], c.st.Name)
 		}
 		for _, sr := range c.subs {
@@ -404,7 +404,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 				if own := effective(c, sr); own != m {
 					byMode[own] = append(byMode[own], name)
 				}
-				if sr.delay != "" && sr.delay != stackDelay(c, def) {
+				if sr.delay != "" && sr.delay != stackDelay(c, def) && effective(c, sr) == "auto" {
 					byDelay[sr.delay] = append(byDelay[sr.delay], name)
 				}
 			}
