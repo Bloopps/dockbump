@@ -751,6 +751,17 @@ func TestPage_AStrongMotifInNewerNotesThatTheTagWillNotTakeIsAFaille(t *testing.
 		sec | 1.8.1 → 1.8.3 | Corrige 1 faille d'après ses notes · tag à changer
 		Tag : [v1.8.1]
 		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3> · « authentication bypass »`)
+
+	// une faille connue, sans correctif publié : rien ne dit que ce soit celle que les notes corrigent
+	open := b.adv(advGHSA(ghsaA), advSev("low"))
+	open["vulnerabilities"] = []any{M{"vulnerable_version_range": "<= 1.8.1", "patched_versions": ""}}
+	b.gh["example/traefik"] = ghReply{200, []any{open}, "e2"}
+	b.clock.days(0.1)
+	b.voit(b.snap(u, false), "traefik", `
+		sec | 1.8.1 → 1.8.3 | Corrige 1 faille d'après ses notes · tag à changer
+		Tag : [v1.8.1]
+		Restante : ? : low/`+ghsaA+`
+		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3> · « authentication bypass »`)
 }
 
 func TestPage_AMajorReleaseIsSaidOnTheLineAndInTheSheetButTheAppStaysUpToDate(t *testing.T) {

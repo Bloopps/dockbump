@@ -63,6 +63,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   disait « Aucun passage enregistré » et proposait d'en lancer un.
 - Page web : quand la nouvelle version d'un plugin Traefik ne corrigeait pas une de ses failles, la ligne de Traefik ne disait rien. Elle le dit
   maintenant.
+- Page web : quand seules les notes d'une version annonçaient un correctif, une autre faille connue pouvait passer pour corrigée. Elle est
+  maintenant marquée « Restante ».
 
 ## 0.2.1 (23/12/2026)
 

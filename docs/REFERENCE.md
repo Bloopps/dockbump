@@ -722,7 +722,7 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités
   par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige. Une seule se lit directement dans la
   fiche ; plusieurs sont comptées par gravité, et la liste s'ouvre au toucher. Chacune a un lien, vers son avis GitHub ; son numéro CVE est
-  affiché quand elle en a un.
+  affiché quand elle en a un. « Restante » marque une faille dont la nouvelle version n'annonce pas le correctif.
 - **Tag** : le tag en place est toujours la première ligne de la fiche. Celui d'une application à jour se lit sur sa ligne, à côté de la version.
 - **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau. Le nouveau a la même forme que
   l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un tag de branche comme `9`, dockbump

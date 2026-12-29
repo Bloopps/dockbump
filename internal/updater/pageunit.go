@@ -671,7 +671,8 @@ func (c *composer) editPath(s *pageSvc) []string {
 	return append(path, "Réglages avancés", "Dépôt GitHub")
 }
 
-// vulnRows : les failles, en deux lignes quand la nouvelle version n'en corrige qu'une partie.
+// vulnRows : les failles, en deux lignes quand la nouvelle version n'en corrige qu'une partie. Un correctif que seules les notes
+// annoncent n'est celui d'aucune faille connue : elles restent.
 func (n *unit) vulnRows(c *composer, s *pageSvc, fixed, left []Vuln) {
 	of := ""
 	if s.gap == gapAmbiguous {
@@ -686,7 +687,7 @@ func (n *unit) vulnRows(c *composer, s *pageSvc, fixed, left []Vuln) {
 			}
 		}
 	}
-	if len(fixed) > 0 && len(left) > 0 {
+	if len(left) > 0 && (len(fixed) > 0 || n.words) {
 		add(plural(len(fixed), "Corrigée", "Corrigées"), fixed)
 		add(plural(len(left), "Restante", "Restantes"), left)
 		return
