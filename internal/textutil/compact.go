@@ -136,12 +136,8 @@ func CompactGlobalAdvisory(a any) (Advisory, bool) { return compactAdvisory(a, t
 var patchedPkgRE = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9@._/:+-]{0,99}$`)
 
 // patchedVersion lit la version corrigée d'une plage : « v4.1.7 », « 4.0.1 », « >= 0.20.0 » (forme des avis d'un
-// dépôt) ; "" si absente ou illisible (la base de GitHub accepte du texte libre : on ne devine pas).
-func patchedVersion(v any) string {
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
+// dépôt) ; "" si illisible (la base de GitHub accepte du texte libre : on ne devine pas).
+func patchedVersion(s string) string {
 	s = strings.TrimSpace(s)
 	if rest, found := strings.CutPrefix(s, ">="); found {
 		s = strings.TrimSpace(rest)
@@ -150,6 +146,25 @@ func patchedVersion(v any) string {
 		return ""
 	}
 	return strings.TrimPrefix(s, "v")
+}
+
+// patchedVersions lit les versions corrigées d'une plage : une seule, ou une par branche (« 9.0.2, 8.1.6, 8.0.7 »).
+// Une seule valeur illisible, et rien n'est lu : la liste dirait autre chose que ce qu'on en garde.
+func patchedVersions(v any) []string {
+	s, ok := v.(string)
+	if !ok {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	if len(parts) > maxBranches {
+		return nil
+	}
+	for i, p := range parts {
+		if parts[i] = patchedVersion(p); parts[i] == "" {
+			return nil
+		}
+	}
+	return parts
 }
 
 func compactAdvisory(a any, global bool) (Advisory, bool) {
@@ -172,14 +187,14 @@ func compactAdvisory(a any, global bool) (Advisory, bool) {
 		for _, v := range vulns {
 			if vm, ok := asMap(v); ok {
 				if r, ok := vm["vulnerable_version_range"].(string); ok && strings.TrimSpace(r) != "" {
-					ranges = append(ranges, strings.TrimSpace(r))
 					// avis d'un dépôt : « patched_versions » ; base globale : « first_patched_version »
-					p := patchedVersion(vm["first_patched_version"])
-					if p == "" {
-						p = patchedVersion(vm["patched_versions"])
+					fixes := patchedVersions(vm["first_patched_version"])
+					if fixes == nil {
+						fixes = patchedVersions(vm["patched_versions"])
 					}
-					patched = append(patched, p)
-					anyPatched = anyPatched || p != ""
+					rs, ps := splitBranches(strings.TrimSpace(r), fixes)
+					ranges, patched = append(ranges, rs...), append(patched, ps...)
+					anyPatched = anyPatched || fixes != nil
 				}
 				if pm, ok := asMap(vm["package"]); ok && pkg == "" {
 					if name, ok := pm["name"].(string); ok && patchedPkgRE.MatchString(name) {

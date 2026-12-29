@@ -218,7 +218,7 @@ type State struct {
 
 // CurrentSchema est la version du format d'état que cette version de l'outil écrit (clé « schema » ; absente = 0).
 // Un changement de format non lisible tel quel ajoute une entrée à migrations et incrémente CurrentSchema.
-const CurrentSchema = 5
+const CurrentSchema = 6
 
 // migrations[i] fait passer l'état de la version i à i+1. 0 -> 1 : la clé « schema » apparaît, rien d'autre ne change.
 // 1 -> 2 : les services s'appellent désormais « pile/service » ; ce qui était rangé par nom de service (pauses,
@@ -231,6 +231,7 @@ const CurrentSchema = 5
 // n'était pas lue) : les listes mémorisées avec la lecture précédente sont relues en entier.
 // 4 -> 5 : les releases gardent la ligne qui annonce une rupture (champ « breaking ») ; celles déjà en cache ne l'ont
 // pas : leur ETag et leurs dates de lecture sont oubliés, la liste est relue en entier (30 releases).
+// 5 -> 6 : les avis sont découpés en une plage par branche (« 9.0.2, 8.1.6 ») : les listes mémorisées sont relues en entier.
 var migrations = []func(s *State) error{
 	func(s *State) error { return nil },
 	func(s *State) error {
@@ -252,6 +253,12 @@ var migrations = []func(s *State) error{
 	func(s *State) error {
 		for _, f := range s.Releases {
 			f.Etag, f.Fetched, f.Full = "", 0, 0
+		}
+		return nil
+	},
+	func(s *State) error {
+		for _, f := range s.Advisories {
+			f.Etag, f.Fetched = "", 0
 		}
 		return nil
 	},

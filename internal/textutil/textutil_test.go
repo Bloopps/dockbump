@@ -554,7 +554,7 @@ func TestCompactAdvisory_PatchedOmittedWhenUnknownOrUnreadable(t *testing.T) {
 	if !slices.Equal(a.Patched, []string{"0.20.0"}) {
 		t.Errorf("« >= 0.20.0 » : %+v", a)
 	}
-	for _, unread := range []string{"> 0.20.0", ">= 0.20.0, < 1.0.0", "<= 0.20.0", ">=", "0.20.0, 0.19.5"} {
+	for _, unread := range []string{"> 0.20.0", ">= 0.20.0, < 1.0.0", "<= 0.20.0", ">=", "0.20.0, 0.19.5 and above", "0.20.0,"} {
 		a, _ := CompactAdvisory(advisory(now, map[string]any{"vulnerabilities": []any{
 			map[string]any{"vulnerable_version_range": "< 1.2.3", "patched_versions": unread}}}))
 		if a.Patched != nil {

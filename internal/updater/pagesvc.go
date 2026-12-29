@@ -358,7 +358,7 @@ func (u *Updater) tagBumpOf(s *pageSvc, current string) *tagBump {
 	for _, v := range left {
 		ver := vulnFixVersion(v)
 		fix, ok := textutil.ParseReleaseVersion(ver)
-		if !ok || (fix[0] == cur[0] && (form == registry.TagMajor || fix[1] == cur[1])) {
+		if !ok || tagGives(s.tag, cur, fix) {
 			continue // corrigée dans la branche suivie : l'étiquette la prendra
 		}
 		if fix.Compare(need) > 0 {

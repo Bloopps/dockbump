@@ -68,6 +68,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   maintenant.
 - Page web : quand seules les notes d'une version annonçaient un correctif, une autre faille connue pouvait passer pour corrigée. Elle est
   maintenant marquée « Restante ».
+- Failles : un avis qui couvre plusieurs branches (« 9.0.2, 8.1.6, 8.0.7 ») est lu branche par branche. Avant, la page pouvait garder comme
+  « Restante » une faille déjà corrigée dans votre version. À l'inverse, une version touchée pouvait ne pas être signalée quand l'avis
+  donnait une limite par branche (« <= 9.0.4, <= 8.1.8 »).
+- `check` et notifications : quand le correctif existe dans une version que votre tag ne donnera jamais, ils le disent et donnent cette version.
+  Avant, ils disaient qu'aucune image corrigée n'était disponible.
+- `check` et notifications : quand le dépôt GitHub d'une application n'est pas confirmé, ses failles sont annoncées « à vérifier », et non plus
+  comme certaines.
 
 ## 0.2.1 (23/12/2026)
 

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/notify"
+	"github.com/Bloopps/dockbump/internal/registry"
 	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
@@ -168,6 +169,74 @@ func orDefault(s, d string) string {
 	return s
 }
 
+// doubt : ce qu'un message ajoute quand le dépôt n'est pas sûr. L'image peut venir d'un autre projet, aux numéros sans rapport.
+func doubt(e *Eval) string {
+	return "Ces failles sont publiées par " + e.Repo + ", dépôt GitHub à confirmer : elles ne concernent peut-être pas cette application."
+}
+
+// tagGives dit si l'étiquette du compose donnera d'elle-même la version fix : « 8 » suit toute la majeure, « 8.1 » sa branche,
+// « 8.1.10 » rien d'autre qu'elle-même. Une étiquette flottante (« latest ») prend tout.
+func tagGives(tag string, cur, fix textutil.Version) bool {
+	switch registry.TagForm(tag) {
+	case registry.TagFull:
+		return false
+	case registry.TagMinor:
+		return fix[0] == cur[0] && fix[1] == cur[1]
+	case registry.TagMajor:
+		return fix[0] == cur[0]
+	}
+	return true
+}
+
+// fixElsewhere : la phrase qui dit que le correctif existe, mais dans une version que l'étiquette du compose ne donnera jamais.
+// "" si elle la donnera (il n'y a qu'à attendre) ou si aucun correctif n'est connu.
+func (u *Updater) fixElsewhere(e *Eval, affecting []textutil.Advisory, current string) string {
+	cur, ok := textutil.ParseReleaseVersion(current)
+	if !ok {
+		return ""
+	}
+	_, tag, _ := textutil.SplitRef(e.Ref)
+	var fixes []textutil.Version
+	need, shown := cur, ""
+	for _, a := range affecting {
+		ver := a.PatchedFor(current)
+		for _, key := range []string{a.CVE, a.ID} { // la release dont les notes citent l'avis, comme sur la page
+			if hit, ok := u.notes[e.Svc.Name][strings.ToLower(key)]; ok && key != "" {
+				ver = hit[0]
+			}
+		}
+		fix, ok := textutil.ParseReleaseVersion(ver)
+		if !ok || fix.Compare(cur) <= 0 {
+			continue
+		}
+		fixes = append(fixes, fix)
+		if !tagGives(tag, cur, fix) && fix.Compare(need) > 0 {
+			need, shown = fix, stripV(ver)
+		}
+	}
+	if shown == "" {
+		return ""
+	}
+	fixed := 0
+	for _, f := range fixes {
+		if f.Compare(need) <= 0 {
+			fixed++
+		}
+	}
+	what := "Correctif publié"
+	if fixed < len(affecting) {
+		what = fmt.Sprintf("Correctif publié pour %d failles sur %d", fixed, len(affecting))
+		if fixed == 1 {
+			what = fmt.Sprintf("Correctif publié pour 1 faille sur %d", len(affecting))
+		}
+	}
+	major := ""
+	if need[0] != cur[0] {
+		major = " (version majeure)"
+	}
+	return what + " dans la version " + shown + major + ", que le tag « " + textutil.CleanText(tag, 128) + " » ne donnera pas : à changer dans le fichier compose"
+}
+
 func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 	now := u.now()
 	for _, e := range evals {
@@ -217,28 +286,50 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 			parts[i] = fmt.Sprintf("%s%s (%s)", a.ID, cve, orDefault(a.Sev, "?"))
 		}
 		names := strings.Join(parts, ", ")
+		body := names + ".\n" // début des messages
+		if !e.fastAllowed() {
+			body += doubt(e) + "\n"
+		}
+		// say : la ligne de la vue. Dépôt pas sûr : les failles sont peut-être celles d'un autre projet, elles sont à vérifier.
+		say := func(rest string, more ...string) {
+			sec, f := secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + rest}
+			if !e.fastAllowed() {
+				sec, f.Mark = secCheck, MarkGuess
+				f.Text = current + " est peut-être touchée par " + advisoryIDs(affecting) + ", d'après " + e.Repo + ", dépôt GitHub à confirmer" + rest
+			}
+			f.More = append(more, u.advisoryLinks(svc.Name, affecting)...)
+			u.add(sec, f)
+		}
+		if e.Status == "uptodate" && !e.fastAllowed() {
+			app, _, _ := strings.Cut(svc.Name, "/")
+			u.secAlert(svc, fmt.Sprintf("a-confirmer:%s:%s:%s", svc.Name, current, affecting[0].ID), "Faille de sécurité à vérifier : "+svc.Name+" "+current,
+				body+"Pour indiquer le bon dépôt : `sudo dockbump edit "+app+"`, puis « Réglages avancés » et « Dépôt GitHub »."+u.notesLine(svc, affecting), "warn")
+			say("")
+			continue
+		}
 		if e.Status == "uptodate" {
-			u.secAlert(svc, fmt.Sprintf("sans-correctif:%s:%s:%s", svc.Name, current, affecting[0].ID), "Faille de sécurité sans correctif : "+svc.Name+" "+current,
-				names+".\nAucune image corrigée n'est encore disponible. dockbump vous préviendra dès sa publication."+
-					u.notesLine(svc, affecting), "error")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". Aucune image corrigée n'est encore disponible",
-				More: u.advisoryLinks(svc.Name, affecting)})
+			title, key, text := "Faille de sécurité sans correctif : ", "sans-correctif", "Aucune image corrigée n'est encore disponible"
+			after := ". dockbump vous préviendra dès sa publication."
+			if other := u.fixElsewhere(e, affecting, current); other != "" {
+				title, key, text, after = "Faille de sécurité, tag à changer : ", "tag-a-changer", other, "."
+			}
+			u.secAlert(svc, fmt.Sprintf("%s:%s:%s:%s", key, svc.Name, current, affecting[0].ID), title+svc.Name+" "+current,
+				body+text+after+u.notesLine(svc, affecting), "error")
+			say(". " + text)
 			continue
 		}
 		if !allowPull {
 			u.log(fmt.Sprintf("  %s: la version installée (%s) est concernée par %s. La nouvelle version sera examinée à la prochaine vérification", svc.Name, current, names))
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". La nouvelle image sera analysée à la prochaine vérification automatique",
-				More: u.advisoryLinks(svc.Name, affecting)})
+			say(". La nouvelle image sera analysée à la prochaine vérification automatique")
 			continue
 		}
 		candidate := u.candidateVersion(e)
 		if candidate == "" {
 			u.secAlert(svc, fmt.Sprintf("candidate-inconnue:%s:%s:%s", svc.Name, e.Remote, affecting[0].ID),
 				fmt.Sprintf("Faille de sécurité à vérifier : %s %s", svc.Name, current),
-				fmt.Sprintf("%s.\nUne nouvelle image est disponible, mais sa version est inconnue : le délai normal s'applique.\nPour l'installer maintenant : `sudo dockbump now %s --yes`", names, svc.Name)+
+				fmt.Sprintf("%sUne nouvelle image est disponible, mais sa version est inconnue : le délai normal s'applique.\nPour l'installer maintenant : `sudo dockbump now %s --yes`", body, svc.Name)+
 					u.notesLine(svc, affecting), "error")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". Version de la nouvelle image inconnue : le délai normal s'applique",
-				More: append([]string{"sudo dockbump now " + svc.Name + " --yes"}, u.advisoryLinks(svc.Name, affecting)...)})
+			say(". Version de la nouvelle image inconnue : le délai normal s'applique", "sudo dockbump now "+svc.Name+" --yes")
 			continue
 		}
 		if candidate == "(simulation)" {
@@ -254,10 +345,9 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 		if len(fixed) == 0 {
 			u.secAlert(svc, fmt.Sprintf("candidate-touchee:%s:%s:%s", svc.Name, e.Remote, affecting[0].ID),
 				"Faille de sécurité non corrigée par la nouvelle version : "+svc.Name,
-				fmt.Sprintf("%s.\nLa correction n'est pas confirmée dans la nouvelle version (%s) : le délai normal s'applique.", names, candidate)+
+				fmt.Sprintf("%sLa correction n'est pas confirmée dans la nouvelle version (%s) : le délai normal s'applique.", body, candidate)+
 					u.notesLine(svc, affecting), "warn")
-			u.add(secRead, Fact{Mark: MarkSec, Who: svc.Name, Text: current + " est touchée par " + advisoryIDs(affecting) + ". La nouvelle version (" + candidate + ") ne la corrige pas : le délai normal s'applique",
-				More: u.advisoryLinks(svc.Name, affecting)})
+			say(". La nouvelle version (" + candidate + ") ne la corrige pas : le délai normal s'applique")
 			continue
 		}
 		e.Fast, e.SecVersion = true, candidate

@@ -306,13 +306,14 @@ automatique échoue sans rien changer : `sudo dockbump migrate`.
 
 - **Configuration.** L'ancien format (`[settings]`, `[[service]]`, chemins écrits à la main) est **refusé** avec un message qui
   renvoie vers `init`, qui en reprend l'essentiel (voir [Depuis docker-update](#depuis-docker-update)).
-- **État** (clé `schema`, actuellement 5). Un état plus ancien est migré en mémoire ; à sa première écriture, l'ancien fichier
+- **État** (clé `schema`, actuellement 6). Un état plus ancien est migré en mémoire ; à sa première écriture, l'ancien fichier
   est copié en `state.json.vN.bak`. Du schéma 1 au 2, ce qui était rangé par nom de service (pauses, erreurs, alertes, dépôts
   détectés) est oublié, car les services s'appellent désormais `application/service` ; ce qui est rangé par image ou par dépôt (première
   observation des images, avis, releases, versions) est gardé. Du schéma 2 au 3, les listes d'avis en cache sont
   relues en entier à la vérification suivante (elles gardent désormais la version qui corrige chaque avis) ; de même du schéma 3 au 4
   (la forme « >= 0.20.0 » de la version corrigée, courante dans les avis d'un dépôt, n'était pas lue). Du schéma 4 au 5, les
-  releases en cache sont relues en entier (elles gardent désormais la ligne qui annonce une rupture). Un état plus récent que dockbump est refusé (code 1).
+  releases en cache sont relues en entier (elles gardent désormais la ligne qui annonce une rupture). Du schéma 5 au 6, les listes
+  d'avis sont de nouveau relues (elles sont désormais découpées par branche). Un état plus récent que dockbump est refusé (code 1).
 - **Unités systemd** : chaque unité fournie porte une ligne `# dockbump-unit-version: N` (actuellement 4). Si l'unité
   installée est plus ancienne et différente de la fournie, `validate` avertit et `migrate` montre les différences, demande
   confirmation unité par unité (`--yes` : sans demander), sauvegarde l'ancienne (`.bak-DATE`), écrit la nouvelle puis lance
@@ -467,9 +468,16 @@ alerte unique « Dépôt GitHub changé ».
    « >= 0.9.0, <= 1.19.0 », corrigé en 0.20.0, pour un logiciel en 0.21.2). Dans tout autre désaccord (aucune release
    lue, version corrigée pas encore sortie, plage qui ne la contient pas), la plage écrite fait foi. La page web
    applique la même règle.
+
+   Un avis qui donne une valeur par branche en une seule ligne est lu branche par branche (`X.Y`) : « <= 9.0.1 », corrigé en
+   « 9.0.2, 8.1.6 », ne touche plus une 8.1.10 ; « <= 9.0.4, <= 8.1.8 » touche bien une 9.0.2. Une branche absente de la liste
+   reste touchée jusqu'au correctif suivant. Une seule version corrigée illisible dans la liste, et la liste n'est pas lue.
 5. Correctif confirmé, `securite = "rapide"` et mode `auto` → prêt après `delai_securite`, compté depuis la plus tardive de la
    première observation de l'image et de la publication de l'avis. Un avis tout frais n'est donc jamais instantané.
-6. Une version « à jour mais vulnérable » (aucune image corrigée n'existe encore) déclenche une alerte, une seule fois.
+6. Une version « à jour mais vulnérable » déclenche une alerte, une seule fois : soit aucune image corrigée n'existe encore, soit le
+   correctif est dans une version que le tag du compose ne donnera jamais (« 8 » pour une 9.0.9), et le message le dit.
+7. Dépôt **probable** : l'alerte dit « à vérifier », et `check` la range dans « À vérifier ». Les failles sont peut-être celles
+   d'un autre projet.
 
 Aucune accélération ne repose sur une source « probable ».
 

@@ -64,7 +64,7 @@ func TestReportDelivery_SecurityAlertsAndUpdatesShareTheSameMessage(t *testing.T
 	b.cycle(b.make(svcs), true)
 	b.eq(len(b.posts), 1, b.logtext())
 	c := b.posts[0].content()
-	b.eq(strings.Count(c, "Faille de sécurité sans correctif"), 2)
+	b.eq(strings.Count(c, "Faille de sécurité, tag à changer"), 2)
 	for _, section := range []string{"Failles de sécurité", "Mises à jour réussies", "Nouvelles versions disponibles"} {
 		b.in(section, c)
 	}
