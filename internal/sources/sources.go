@@ -326,7 +326,7 @@ func (e *GitHubError) Error() string {
 	return fmt.Sprintf("GitHub : réponse HTTP %d", e.Code)
 }
 
-// Throttled : GitHub injoignable ou limite de débit atteinte (403, 429) ; insister ne servirait à rien.
-func (e *GitHubError) Throttled() bool { return e.Code == 0 || e.Code == 403 || e.Code == 429 }
+// Throttled : GitHub injoignable ou limite de débit atteinte (429, voir github.Get) ; insister ne servirait à rien.
+func (e *GitHubError) Throttled() bool { return e.Code == 0 || e.Code == 429 }
 
 func ghError(code int) error { return &GitHubError{Code: code} }

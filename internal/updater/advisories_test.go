@@ -58,14 +58,14 @@ func TestGlobalAdvisory_ReadsKeepsAndRevalidatesWithETag(t *testing.T) {
 	b.eq(b.globalCalls(), 1)
 	b.eq(b.ghCalls[0].url, "https://api.github.com/advisories/"+ghsaA)
 
-	// dans l'heure : aucune requête
-	b.clock.days(30.0 / 1440)
+	// dans la journée : aucune requête
+	b.clock.days(0.9)
 	_, st = u.globalAdvisory(ghsaA)
 	b.eq(st, globalFound)
 	b.eq(b.globalCalls(), 1, "mémorisé")
 
-	// l'heure passée : requête conditionnelle, 304, contenu gardé
-	b.clock.days(1.0 / 24)
+	// un jour passé : requête conditionnelle, 304, contenu gardé
+	b.clock.days(0.2)
 	adv, st = u.globalAdvisory(ghsaA)
 	b.eq(st, globalFound)
 	b.eq(adv.Pkg, "example.org/lib")
@@ -100,21 +100,26 @@ func TestGlobalAdvisory_FailureKeepsOldContentAndRetriesLater(t *testing.T) {
 	b.ghGlobal[ghsaA] = ghReply{200, globalAdv(ghsaA, "", "high", "Avis", "example.org/lib", "1.0.1"), "e1"}
 	u := b.make([]M{svc(nil)})
 	u.globalAdvisory(ghsaA)
-	b.clock.days(2.0 / 24)
+	b.clock.days(1.1)
 	b.ghGlobal[ghsaA] = ghReply{code: 500}
 	adv, st := u.globalAdvisory(ghsaA)
 	b.eq(st, globalFound, "une panne ne fait pas oublier l'avis")
 	b.eq(adv.Summary, "Avis")
+	b.eq(b.globalCalls(), 2)
+	b.clock.days(1.0 / 24)
+	u.globalAdvisory(ghsaA)
+	b.eq(b.globalCalls(), 3, "relu dès la vérification suivante, pas un jour plus tard")
 
 	// jamais lu et en panne : inconnu (pas « non publié »), puis la limite de débit fait attendre l'intervalle
-	b.ghGlobal[ghsaB] = ghReply{code: 403}
+	b.ghGlobal[ghsaB] = ghReply{code: 429}
 	_, st = u.globalAdvisory(ghsaB)
 	b.eq(st, globalUnknown)
 	n := b.globalCalls()
 	_, st = u.globalAdvisory(ghsaB)
 	b.eq(st, globalUnknown)
 	b.eq(b.globalCalls(), n, "limite de débit : on attend l'intervalle")
-	b.clock.days(2.0 / 24)
+	b.clock.days(1.0 / 24)
+	u.github = nil // la vérification suivante
 	b.ghGlobal[ghsaB] = ghReply{200, globalAdv(ghsaB, "", "low", "Revenu", "example.org/lib", ""), ""}
 	_, st = u.globalAdvisory(ghsaB)
 	b.eq(st, globalFound)

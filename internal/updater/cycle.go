@@ -125,6 +125,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 	}
 	start := u.now()
 	u.startOfPass = start
+	u.github = nil
 	u.view = &View{Apply: apply && !u.run.DryRun(), Services: len(services)}
 	if len(names) > 0 {
 		list := make([]string, len(services))
@@ -314,6 +315,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 			u.report.AddRow("etat", a, b, c)
 		}
 	}
+	u.githubFacts()
 	u.viewServices(evals)
 	u.flush()
 	code := 0
@@ -322,6 +324,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 	}
 	if !partial { // l'instantané décrit toujours tout le serveur : un passage limité à quelques piles n'en écrit pas
 		u.writePage(apply, start, code, evals) // avant l'état : la page peut compléter ses caches (base globale)
+		u.keepGithub()
 	}
 	if err := u.saveState(); err != nil {
 		return 0, err

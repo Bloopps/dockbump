@@ -51,6 +51,54 @@ type Feed[T any] struct {
 	More bool `json:"more,omitempty"`
 	// Since : issues : début de la période demandée (paramètre « since ») ; une autre période se relit en entier.
 	Since int64 `json:"since,omitempty"`
+	// Tried : dernier essai sans réponse utilisable ; Fetched garde la date de ce qu'on a vraiment lu.
+	Tried int64 `json:"tried,omitempty"`
+}
+
+// Failed : la dernière lecture a échoué ; ce qui est gardé date d'avant.
+func (f *Feed[T]) Failed() bool { return f.Err != 0 || f.Tried != 0 }
+
+// GithubUse : ce que l'outil demande à GitHub, pour rester sous sa limite (60 requêtes par heure et par adresse sans jeton).
+type GithubUse struct {
+	Calls []GithubCalls `json:"calls,omitempty"` // requêtes de la dernière heure
+	Late  []string      `json:"late,omitempty"`  // listes reportées, la plus ancienne d'abord : les premières à lire
+	Lists int           `json:"lists,omitempty"` // listes que demandent les applications suivies
+}
+
+// GithubCalls : des requêtes faites dans la même minute.
+type GithubCalls struct {
+	At int64 `json:"at"`
+	N  int   `json:"n"`
+}
+
+// githubHour : une heure, à deux minutes près : la vérification de chaque heure ne part pas toujours à la même seconde.
+const githubHour = 58 * 60
+
+// CountGithub ajoute une requête à la minute en cours et oublie celles de plus d'une heure.
+func (s *State) CountGithub(now int64) {
+	if s.Github == nil {
+		s.Github = &GithubUse{}
+	}
+	g := s.Github
+	g.Calls = slices.DeleteFunc(g.Calls, func(c GithubCalls) bool { return now-c.At >= githubHour || c.At > now })
+	if n := len(g.Calls); n > 0 && now-g.Calls[n-1].At < 60 {
+		g.Calls[n-1].N++
+		return
+	}
+	g.Calls = append(g.Calls, GithubCalls{At: now, N: 1})
+}
+
+// GithubCalled : requêtes faites pendant la dernière heure.
+func (s *State) GithubCalled(now int64) int {
+	n := 0
+	if s.Github != nil {
+		for _, c := range s.Github.Calls {
+			if now-c.At < githubHour && c.At <= now {
+				n += c.N
+			}
+		}
+	}
+	return n
 }
 
 // Version est une version retrouvée d'après l'empreinte d'une image (étiquette versionnée de même empreinte sur le
@@ -179,6 +227,8 @@ type State struct {
 	Advisories map[string]*Feed[textutil.Advisory] `json:"advisories"`
 	Alerts     map[string]int64                    `json:"alerts"`
 	Errors     map[string]string                   `json:"errors"`
+	// Github : requêtes faites à GitHub (omis avant la première).
+	Github *GithubUse `json:"github,omitempty"`
 	// GlobalAdvisories : avis de la base globale de GitHub cités par des notes de release, par GHSA (omis quand vide).
 	// Entrée trouvée : Items à un avis ; Err 404 : avis non publié, redemandé après un jour.
 	GlobalAdvisories map[string]*Feed[textutil.Advisory] `json:"global_advisories,omitempty"`
@@ -338,7 +388,7 @@ func Load(path string) (*State, error) {
 	for _, f := range []struct {
 		key string
 		dst any
-	}{{"images", &s.Images}, {"issues", &s.Issues}, {"holds", &s.Holds}, {"errors", &s.Errors}, {"advisories", &s.Advisories}, {"global_advisories", &s.GlobalAdvisories}, {"alerts", &s.Alerts}, {"releases", &s.Releases}, {"versions", &s.Versions}, {"repos", &s.Repos}, {"stacks", &s.Stacks}, {"journal", &s.Journal}, {"ignored_issues", &s.IgnoredIssues}, {"plugin_failed", &s.PluginFailed}, {"plugin_journal", &s.PluginJournal}, {"seen_images", &s.Seen}, {"tool", &s.Tool}, {"tool_done", &s.ToolDone}} {
+	}{{"images", &s.Images}, {"issues", &s.Issues}, {"holds", &s.Holds}, {"errors", &s.Errors}, {"advisories", &s.Advisories}, {"global_advisories", &s.GlobalAdvisories}, {"alerts", &s.Alerts}, {"releases", &s.Releases}, {"versions", &s.Versions}, {"repos", &s.Repos}, {"stacks", &s.Stacks}, {"journal", &s.Journal}, {"ignored_issues", &s.IgnoredIssues}, {"plugin_failed", &s.PluginFailed}, {"plugin_journal", &s.PluginJournal}, {"seen_images", &s.Seen}, {"github", &s.Github}, {"tool", &s.Tool}, {"tool_done", &s.ToolDone}} {
 		raw, ok := top[f.key]
 		if !ok {
 			continue

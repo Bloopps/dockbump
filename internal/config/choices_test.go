@@ -142,3 +142,17 @@ func TestChoices_PluginsModeIsAStackOrServiceChoice(t *testing.T) {
 		}
 	}
 }
+
+func TestChoices_GithubReadingInterval(t *testing.T) {
+	for text, want := range map[string]int64{"": 3600, "lecture_github = \"1h\"\n": 3600, "lecture_github = \"4h\"\n": 4 * 3600, "lecture_github = \"7d\"\n": 7 * 86400} {
+		if c, err := choices(t, text+"[app]\n"); err != nil || c.Github != want {
+			t.Errorf("%q : %+v, %v", text, c, err)
+		}
+	}
+	for text, want := range map[string]string{"lecture_github = \"30m\"\n[app]\n": "doit aller de 1h à 7d", "lecture_github = \"8d\"\n[app]\n": "doit aller de 1h à 7d",
+		"lecture_github = \"souvent\"\n[app]\n": "lecture_github : ", "[app]\nlecture_github = \"2h\"\n": "lecture_github"} {
+		if _, err := choices(t, text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q : %v", text, err)
+		}
+	}
+}

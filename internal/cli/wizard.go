@@ -16,6 +16,7 @@ import (
 	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/stacks"
 	"github.com/Bloopps/dockbump/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/updater"
 )
 
 // Le déroulé d'init. Première fois (ou --force) : quelques questions numérotées, un récapitulatif, une confirmation ; rien n'est
@@ -45,6 +46,8 @@ type setup struct {
 	alert *webhookAnswer // nil : plus tard, ou déjà réglé
 	timer bool
 	page  bool
+	// github : intervalle de lecture de GitHub ("" : celui par défaut, qui suffit presque toujours)
+	github string
 	// état
 	auto    bool // une application est en auto
 	started bool // premier passage lancé
@@ -316,6 +319,39 @@ func (s *setup) askDelay(delay string) (string, error) {
 	return values[c.cur], nil
 }
 
+// askGithub : rien à demander tant qu'une lecture par heure tient dans la limite de GitHub. Au-delà, la question propose les
+// intervalles qui conviennent, le plus court d'abord.
+func (s *setup) askGithub(chosen []*candidate) error {
+	lists := githubLists(chosen)
+	advice := updater.GithubAdvice(lists)
+	if advice <= config.DefaultGithub || hasGithubToken(s.p) {
+		return nil
+	}
+	c := &choice{title: "Lecture de GitHub", label: "Lecture de GitHub",
+		text: []string{"dockbump y lit les failles et les notes de version. " + updater.GithubNeed(lists, "environ ") + "."}}
+	var values []string
+	for _, h := range updater.GithubSteps {
+		if h*3600 < advice || len(values) == 4 {
+			continue
+		}
+		v := fmt.Sprintf("%dh", h)
+		values = append(values, v)
+		c.opts = append(c.opts, reply{"Toutes les " + strings.Replace(durationText(v), "1 jour", "24 h", 1), map[bool]string{true: "recommandé"}[h*3600 == advice]})
+	}
+	if s.yes {
+		s.github = values[0]
+		return nil
+	}
+	if s.pal.tty {
+		c.step = s.step()
+	}
+	if err := s.ask(c); err != nil {
+		return err
+	}
+	s.github = values[c.cur]
+	return nil
+}
+
 // askTimer, quand init est relancé : le passage de chaque heure, laissé pour plus tard ou en observation seulement.
 func (s *setup) askTimer() error {
 	if !s.wantsTimer() {
@@ -395,6 +431,9 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	}
 	if len(skipped) > 0 {
 		row("Services non suivis", strings.Join(skipped, ", "))
+	}
+	if s.github != "" {
+		row("Lecture de GitHub", "toutes les "+durationText(s.github))
 	}
 	if !s.yes {
 		if s.has(timerUnit) {
@@ -731,6 +770,9 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		log(" Aucune application n'est sélectionnée. Rien n'a été installé.")
 		return 1, nil
 	}
+	if err := s.askGithub(chosen); err != nil {
+		return s.cancelled()
+	}
 	if !s.yes {
 		if s.wantsAlert() {
 			if err := s.askAlert(); err != nil {
@@ -744,7 +786,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		}
 		s.timer = s.wantsTimer()
 	}
-	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, window))
+	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, window, s.github))
 	if _, err := checkChoices(text); err != nil {
 		log("✗ Erreur interne : les réglages produits ne sont pas valides. Rien n'a été enregistré.\n  " + err.Error())
 		return 1, nil

@@ -582,3 +582,46 @@ func TestTypeAheadIsDropped(t *testing.T) {
 		t.Fatal("ce qui était déjà tapé doit être oublié")
 	}
 }
+
+// Une lecture de GitHub par heure suffit presque toujours : aucune question. Au-delà, la question conseille un intervalle.
+func TestInitAdvisesAGithubIntervalOnlyWhenNeeded(t *testing.T) {
+	big := func(t *testing.T, n int) *rig {
+		r := newInitRig(t)
+		r.world = nil
+		for i := range n {
+			name := fmt.Sprintf("app%02d", i)
+			db := stackSvc(name, "db", "postgres:18.1")
+			db.Database = true
+			r.world = append(r.world, &stacks.Stack{Name: name, Services: []*stacks.Service{stackSvc(name, "web", "ghcr.io/acme/"+name+":1"), stackSvc(name, "cache", "valkey/valkey:8"), db}})
+		}
+		return r
+	}
+	const title = "Lecture de GitHub"
+	r := big(t, 24) // 25 images : 50 listes
+	if code := r.run("init", "--yes"); code != 0 || strings.Contains(r.read(), "lecture_github") || strings.Contains(r.out.String(), title) {
+		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
+	}
+	r = big(t, 60) // 61 images : 122 listes
+	if code := r.run("init", "--yes"); code != 0 || !strings.Contains(r.read(), "\nlecture_github = \"3h\"\n") {
+		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
+	}
+	r.must("toutes les 3 h")
+	r = big(t, 60)
+	r.env.Stdin = lines("", "", "2", "", "", "", "")
+	if code := r.run("init"); code != 0 || !strings.Contains(r.read(), "\nlecture_github = \"4h\"\n") {
+		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
+	}
+	if flat := strings.Join(strings.Fields(r.out.String()), " "); !strings.Contains(flat, "Vos applications demandent environ 122 requêtes à chaque lecture. dockbump se limite à 50 par heure, car GitHub en accepte 60 sans jeton.") {
+		t.Fatalf("question :\n%s", r.out)
+	}
+	r.must("1. Toutes les 3 h (recommandé)")
+	r.must("2. Toutes les 4 h\n")
+	// un jeton lève la limite
+	r = big(t, 60)
+	if err := os.WriteFile(toolPaths(r.env, globals{config: r.cfg}).GithubToken, []byte("jeton\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := r.run("init", "--yes"); code != 0 || strings.Contains(r.read(), "lecture_github") {
+		t.Fatalf("code %d\n%s", code, r.read())
+	}
+}

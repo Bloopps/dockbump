@@ -14,9 +14,16 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   port que déclare leur image.
 - Page web : quand une nouvelle version demande de changer le tag, la fiche montre l'ancien et le nouveau (`v1.8.1` → `v1.8.3`). Le
   nouveau n'est proposé que si le registre le connaît.
+- Réglage `lecture_github` : l'intervalle entre deux lectures des failles et des notes de version sur GitHub, `1h` par défaut. Si vos applications
+  demandent plus de requêtes que GitHub n'en accepte, `check` et une notification unique conseillent un intervalle, `edit` l'affiche à côté du
+  réglage, et `init` le propose dès l'installation.
 
 ### Changé
 
+- dockbump ne fait jamais plus de 50 requêtes par heure à GitHub sans jeton (la limite est de 60). Avec beaucoup d'applications, il étale ses
+  lectures d'une vérification à l'autre.
+- La vérification automatique garde le même décalage d'une heure à l'autre. Avant, il changeait à chaque fois : deux vérifications pouvaient tomber
+  dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`.
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
   prévient, ou elle est écartée si son tag ne fixe pas sa version.
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
@@ -77,6 +84,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   comme certaines.
 - Dépôt GitHub : quand deux dépôts d'un même propriétaire ont publié la version installée (un agent et son serveur, par exemple), celui qui
   porte le nom de l'image est choisi. Avant, dockbump vous demandait de choisir et montrait les failles de l'autre.
+- Limite de GitHub atteinte : `check` le dit en une seule ligne, au lieu d'une par dépôt. La lecture est vraiment reprise à la vérification suivante ;
+  avant, elle pouvait attendre une heure de plus. Un dépôt qui refuse l'accès n'empêche plus de lire les autres.
+- `edit` : l'explication d'un réglage avancé n'est plus écrite deux fois.
 
 ## 0.2.1 (23/12/2026)
 

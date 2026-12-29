@@ -744,7 +744,7 @@ func TestMigrateUnits(t *testing.T) {
 		t.Fatalf("code %d : %s %s", code, r.out.String(), r.errOut.String())
 	}
 	b, _ := os.ReadFile(svc)
-	if !strings.Contains(string(b), "dockbump-unit-version: 4") || !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump run\n") ||
+	if !strings.Contains(string(b), "dockbump-unit-version: 5") || !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump run\n") ||
 		strings.Contains(string(b), "--config") || !strings.Contains(string(b), "ConfigurationDirectory=dockbump") {
 		t.Fatalf("unité non remplacée ou « run » perdu :\n%s", b)
 	}

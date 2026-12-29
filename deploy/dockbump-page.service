@@ -1,4 +1,4 @@
-# dockbump-unit-version: 4
+# dockbump-unit-version: 5
 [Unit]
 Description=Page de suivi des mises à jour (dockbump), en lecture seule
 Documentation=https://github.com/Bloopps/dockbump/blob/main/docs/REFERENCE.md

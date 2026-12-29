@@ -84,7 +84,7 @@ func TestMigratePageUnitOlderVersionKeepsTheChosenPort(t *testing.T) {
 	}
 	b, _ := os.ReadFile(unit)
 	if !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump page --port 9123\n") || !strings.Contains(string(b), "DynamicUser=yes") ||
-		!strings.Contains(string(b), "dockbump-unit-version: 4") || strings.Contains(string(b), "Nice=5") {
+		!strings.Contains(string(b), "dockbump-unit-version: 5") || strings.Contains(string(b), "Nice=5") {
 		t.Fatalf("unité remplacée sans garder le port :\n%s", b)
 	}
 	if baks, _ := filepath.Glob(unit + ".bak-*"); len(baks) != 1 {

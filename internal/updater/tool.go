@@ -101,8 +101,11 @@ func (u *Updater) toolRelease(fresh bool) *state.ToolRelease {
 	if !fresh && rec.Tag != "" && now-rec.Fetched < toolPoll {
 		return rec
 	}
-	st := u.cfg.Settings
-	code, body, etag := u.ghGet(st.GithubAPI+"/repos/"+selfupdate.Repo+"/releases/latest", readTokenFile(st.GithubTokenFile), rec.Etag)
+	if !fresh && u.quota().down { // dit pour toutes les lectures (githubFacts)
+		u.quota().miss(rec.Fetched, rec.Tag != "")
+		return nil
+	}
+	code, body, etag := u.askGithub("/repos/"+selfupdate.Repo+"/releases/latest", rec.Etag)
 	switch {
 	case code == 304 && rec.Tag != "":
 		cp := *rec
@@ -121,6 +124,10 @@ func (u *Updater) toolRelease(fresh bool) *state.ToolRelease {
 		}
 		u.state.Tool = &state.ToolRelease{Etag: etag, Fetched: now, Ready: ready, Tag: tag}
 		return u.state.Tool
+	}
+	if throttled(code) {
+		u.quota().miss(rec.Fetched, rec.Tag != "")
+		return nil
 	}
 	u.add(secCheck, Fact{Mark: MarkWarn, Who: "dockbump", Text: githubDown(code) + ". Nouvel essai à la prochaine vérification"})
 	return nil

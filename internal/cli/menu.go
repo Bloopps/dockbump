@@ -93,7 +93,8 @@ type menu struct {
 	screens   []*screen
 	input     *menuInput
 	msg       string
-	leaving   bool // « abandonner ? » attend une réponse
+	github    string // conseil pour « Lecture de GitHub » ("" : rien à conseiller)
+	leaving   bool   // « abandonner ? » attend une réponse
 	height    int
 }
 

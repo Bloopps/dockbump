@@ -1,4 +1,4 @@
-# dockbump-unit-version: 4
+# dockbump-unit-version: 5
 [Unit]
 Description=Passage horaire de dockbump
 
@@ -6,7 +6,9 @@ Description=Passage horaire de dockbump
 OnBootSec=10min
 # Toutes les heures : l'observation est légère, et la fenêtre horaire (ex. 02:00-05:00) décide de l'application.
 OnCalendar=*-*-* *:07:00
+# Décalage propre à chaque serveur, le même à chaque fois : une heure pile entre deux vérifications, comme les limites de GitHub.
 RandomizedDelaySec=5min
+FixedRandomDelay=true
 Persistent=true
 
 [Install]

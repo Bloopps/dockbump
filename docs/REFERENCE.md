@@ -314,7 +314,7 @@ automatique échoue sans rien changer : `sudo dockbump migrate`.
   (la forme « >= 0.20.0 » de la version corrigée, courante dans les avis d'un dépôt, n'était pas lue). Du schéma 4 au 5, les
   releases en cache sont relues en entier (elles gardent désormais la ligne qui annonce une rupture). Du schéma 5 au 6, les listes
   d'avis sont de nouveau relues (elles sont désormais découpées par branche). Un état plus récent que dockbump est refusé (code 1).
-- **Unités systemd** : chaque unité fournie porte une ligne `# dockbump-unit-version: N` (actuellement 4). Si l'unité
+- **Unités systemd** : chaque unité fournie porte une ligne `# dockbump-unit-version: N` (actuellement 5). Si l'unité
   installée est plus ancienne et différente de la fournie, `validate` avertit et `migrate` montre les différences, demande
   confirmation unité par unité (`--yes` : sans demander), sauvegarde l'ancienne (`.bak-DATE`), écrit la nouvelle puis lance
   `systemctl daemon-reload` (rien n'est redémarré). Pour garder des réglages, préférer un fichier de surcharge
@@ -356,6 +356,7 @@ codes_attendus = [200]
 | `delai` | racine, application, service | `3d` | durée pendant laquelle une image doit rester identique avant d'être appliquée (`90m`, `6h`, `3d`…) ; sans effet hors `auto` |
 | `fenetre` | racine, application, service | `""` (à toute heure) | plage horaire où l'on applique (on observe toujours) |
 | `maj_dockbump` | racine | `notify` | nouvelles versions de dockbump lui-même : `notify`, `auto` ou `manual` (voir « Nouvelles versions de dockbump ») |
+| `lecture_github` | racine | `1h` | intervalle entre deux lectures de GitHub (failles, notes de version), de `1h` à `7d` ; voir « Limite de GitHub » |
 | `mode` | application, service | `notify` | `auto` (applique ; pour une base de données, seulement écrit à son nom), `notify` (prévient), `manual` (ignorer : jamais annoncé) |
 | `plugins` | application, service | `notify` (`manual` si le `mode` l'est ; jamais `auto` sans l'écrire) | mode des plugins Traefik de l'application (`auto`, `notify`, `manual`) ; voir « Plugins Traefik ». `auto` : `validate` exige l'API de Traefik |
 | `garder_ancienne_image` | racine, application, service | `false` | ne pas supprimer l'image précédente après une mise à jour réussie |
@@ -452,13 +453,37 @@ d'abord, 3 au plus). GitHub tranche :
 
 Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image (refait à chaque nouvelle
 image, sinon chaque semaine s'il est certain, chaque jour sinon). Une panne n'est pas mémorisée ; GitHub injoignable ou limite de
-débit (60 requêtes par heure sans jeton) suspend la détection jusqu'à la vérification suivante. Un dépôt détecté qui change donne une
+requêtes atteinte suspend la détection jusqu'à la vérification suivante. Un dépôt détecté qui change donne une
 alerte unique « Dépôt GitHub changé ».
+
+## Limite de GitHub
+
+Sans jeton, GitHub accepte 60 requêtes par heure pour toute votre adresse internet. Chaque dépôt suivi en demande deux par lecture : ses failles et
+ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 50 par heure ; le reste est pour ce qui partage votre adresse.
+
+- **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
+- **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique
+  conseillent un intervalle, calculé d'après vos applications ; `init` le propose dès l'installation. Pour le régler : `sudo dockbump edit`,
+  « Toutes les applications », « Réglages avancés », « Lecture de GitHub ».
+
+| Requêtes par lecture | Intervalle conseillé |
+|---|---|
+| 50 au plus | `1h` |
+| 100 au plus | `2h` |
+| 150 au plus | `3h` |
+| 200 au plus | `4h` |
+| au-delà | `6h`, `8h`, `12h` ou `1d` |
+
+La recherche des nouvelles versions ne dépend pas de ce réglage : elle interroge le registre des images, toutes les heures. Les issues des plugins
+Traefik en installation automatique ne sont jamais reportées. Avec un jeton GitHub (`/etc/dockbump/github_token`), il n'y a ni étalement ni conseil.
+
+Si GitHub refuse une requête ou ne répond plus, dockbump arrête de l'interroger pour cette vérification, garde ce qu'il a déjà lu, le dit en
+une ligne et reprend à la vérification suivante.
 
 ## Comment la veille de sécurité décide
 
 1. Pour chaque dépôt (`depot`, à défaut le dépôt détecté **certain**), dockbump lit `GET /repos/{dépôt}/security-advisories`
-   (avis **publiés**, ETag, au plus une requête par heure). Un échec de l'API n'empêche jamais les mises à jour normales.
+   (avis **publiés**, ETag, une requête par intervalle `lecture_github`). Un échec de l'API n'empêche jamais les mises à jour normales.
 2. Il garde les avis récents (30 jours), non retirés, de sévérité ≥ `severite_min`.
 3. Il lit la version de l'image **en cours** (voir « Détections »). Illisible → alerte.
 4. Si cette version est dans une plage vulnérable de l'avis et qu'une image candidate existe, il lit la version de la candidate

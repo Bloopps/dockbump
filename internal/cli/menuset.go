@@ -47,6 +47,7 @@ const (
 	keyURL     = "verifier_url"
 	keyCodes   = "codes_attendus"
 	keyTool    = "maj_dockbump"
+	keyGithub  = "lecture_github"
 )
 
 var modeOptions = []option{
@@ -99,6 +100,9 @@ var settingsList = []*setting{
 		help: "Temps laissé au service pour redémarrer. Au-delà, la mise à jour est signalée en échec."},
 	{key: "notes", label: "Lire les notes de version", kind: kindBool, def: "true", root: true, stack: true, service: true, adv: true,
 		help: "Signale les notes de version qui parlent de sécurité."},
+	{key: keyGithub, label: "Lecture de GitHub", kind: kindDuration, def: "1h", root: true, adv: true,
+		opts: []option{{val: "1h"}, {val: "2h"}, {val: "3h"}, {val: "4h"}, {val: "6h"}, {val: "8h"}, {val: "12h"}, {val: "1d"}},
+		help: "Intervalle entre deux lectures des failles et des notes de version. La recherche des nouvelles versions reste faite toutes les heures."},
 	{key: "notes_ignorer", label: "Notes à ignorer", kind: kindList, stack: true, service: true, adv: true, none: "Aucune",
 		ask:  "Expression régulière (exemple : ^chore)",
 		help: "Les phrases qui correspondent à ces expressions ne sont pas signalées."},

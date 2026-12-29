@@ -106,6 +106,7 @@ func load(env *Env, g globals, run dockerx.Runner, all bool) (*loaded, error) {
 	l.plan = plan.Build(ch, det, func(id string) stacks.TraefikInfo { return env.Traefik(run, id) })
 	st, _ := state.Load(p.State) // illisible : dit par la commande qui l'ouvre vraiment
 	l.cfg = &config.Config{Settings: settings(env, p, run), Services: l.plan.Services}
+	l.cfg.Settings.AdvisoryPoll = ch.Github
 	for _, pr := range l.plan.Problems {
 		reason := pr.Reason
 		stack, _, _ := strings.Cut(pr.Name, "/")

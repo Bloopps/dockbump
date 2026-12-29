@@ -1,4 +1,4 @@
-# dockbump-unit-version: 4
+# dockbump-unit-version: 5
 [Unit]
 Description=Mises à jour des images Docker avec délai de sécurité (dockbump)
 Documentation=https://github.com/Bloopps/dockbump/blob/main/docs/DEPLOIEMENT.md

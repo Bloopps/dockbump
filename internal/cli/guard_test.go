@@ -248,7 +248,7 @@ func TestLegacyChoicesNeverFollowOrInstallMore(t *testing.T) {
 	if legacyChoices(f, cands) == nil {
 		t.Fatal("ancien fichier non reconnu")
 	}
-	if got := initText(cands, "2026-12-22", "3d", ""); !strings.HasSuffix(got, "\n[duo]\nmode = \"notify\"\nignorer = [\"api\"]\n") {
+	if got := initText(cands, "2026-12-22", "3d", "", ""); !strings.HasSuffix(got, "\n[duo]\nmode = \"notify\"\nignorer = [\"api\"]\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
 }

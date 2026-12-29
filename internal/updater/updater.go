@@ -199,6 +199,8 @@ type Updater struct {
 	// nettoyage), pour sa ligne dans « Faites ».
 	view  *View
 	doing []string
+	// github : les requêtes faites à GitHub pendant cette vérification.
+	github *githubPass
 }
 
 func localMinutes() int {

@@ -47,7 +47,9 @@ type StackChoice struct {
 type Choices struct {
 	Root Rules
 	// Tool : ce que l'outil fait de sa propre nouvelle version (« maj_dockbump ») : auto, notify (défaut) ou manual.
-	Tool   string
+	Tool string
+	// Github : intervalle entre deux lectures de GitHub (« lecture_github »), en secondes.
+	Github int64
 	Stacks []*StackChoice // dans l'ordre du fichier
 }
 
@@ -84,6 +86,8 @@ const (
 	DefaultDelai         = 3 * 86400
 	DefaultDelaiSecurite = 6 * 3600
 	DefaultAttenteSante  = 180
+	DefaultGithub        = 3600
+	maxGithub            = 7 * 86400
 )
 
 // Resolve : réglages d'un service de la pile (service > pile > racine > défaut).
@@ -150,7 +154,7 @@ func (c *Choices) OwnMode(stack, service string) bool {
 // Clés permises à chaque niveau.
 var (
 	advancedKeys = []string{"delai_securite", "severite_min", "securite", "attente_sante"}
-	rootKeys     = append([]string{"delai", "fenetre", "maj_dockbump", "garder_ancienne_image", "notes"}, advancedKeys...)
+	rootKeys     = append([]string{"delai", "fenetre", "maj_dockbump", "garder_ancienne_image", "notes", "lecture_github"}, advancedKeys...)
 	stackKeys    = append([]string{"delai", "fenetre", "mode", "plugins", "garder_ancienne_image", "ignorer", "depot", "notes", "notes_ignorer"}, advancedKeys...)
 	serviceKeys2 = append([]string{"delai", "fenetre", "mode", "plugins", "garder_ancienne_image", "depot", "notes", "notes_ignorer",
 		"verifier_url", "codes_attendus"}, advancedKeys...)
@@ -177,7 +181,7 @@ func ParseChoices(doc *tomlmini.Document) (*Choices, error) {
 	if names := sortedKeys(doc.Arrays); len(names) > 0 {
 		return nil, errf("[[%s]] n'est pas accepté : une application s'écrit [nom], un service [application.service]", textutil.CleanText(names[0], 64))
 	}
-	c := &Choices{Tool: "notify"}
+	c := &Choices{Tool: "notify", Github: DefaultGithub}
 	if err := checkLevelKeys("Début du fichier", doc.Root, rootKeys, func(k string) string {
 		switch k {
 		case "mode", "plugins", "ignorer", "depot", "notes_ignorer":
@@ -196,6 +200,14 @@ func ParseChoices(doc *tomlmini.Document) (*Choices, error) {
 	if v, ok := doc.Root.Get("maj_dockbump"); ok {
 		if c.Tool = v.PyStr(); v.Kind != tomlmini.String || !slices.Contains(Modes, c.Tool) {
 			return nil, errf("Début du fichier : maj_dockbump doit valoir auto, notify ou manual")
+		}
+	}
+	if v, ok := doc.Root.Get("lecture_github"); ok {
+		if c.Github, err = duration(v); err != nil {
+			return nil, errf("Début du fichier : lecture_github : %s", err.Error())
+		}
+		if c.Github < DefaultGithub || c.Github > maxGithub {
+			return nil, errf("Début du fichier : lecture_github doit aller de 1h à 7d")
 		}
 	}
 	for _, t := range doc.Order {

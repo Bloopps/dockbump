@@ -585,3 +585,38 @@ func TestPluginFailuresAreKeptOnceBoundedAndDroppedWhenReached(t *testing.T) {
 		t.Fatalf("%d échecs gardés", len(s.PluginFailed))
 	}
 }
+
+func TestGithubCallsAreCountedOverTheLastHour(t *testing.T) {
+	s, err := Load(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.GithubCalled(0) != 0 || s.Github != nil {
+		t.Fatal("rien n'a été demandé")
+	}
+	const t0 = 1_800_000_000
+	for i := range int64(50) {
+		s.CountGithub(t0 + i)
+	}
+	if n := s.GithubCalled(t0 + 55*60); n != 50 {
+		t.Fatalf("55 min après : %d", n)
+	}
+	if n := s.GithubCalled(t0 + 59*60); n != 0 {
+		t.Fatalf("une heure après, à une minute près : %d", n)
+	}
+	s.CountGithub(t0 + 3600)
+	if n := len(s.Github.Calls); n != 1 {
+		t.Fatalf("les anciennes requêtes sont oubliées : %d entrées", n)
+	}
+	if n := s.GithubCalled(t0); n != 0 {
+		t.Fatalf("horloge reculée : %d", n)
+	}
+	s.Github.Late, s.Github.Lists = []string{"a/b/releases"}, 80
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(s.path)
+	if err != nil || r.Github == nil || r.Github.Lists != 80 || r.Github.Late[0] != "a/b/releases" || r.GithubCalled(t0+3600) != 1 {
+		t.Fatalf("relu : %+v, %v", r.Github, err)
+	}
+}

@@ -16,4 +16,4 @@ var PageService string
 
 // UnitVersion est la version des unités fournies (ligne « # dockbump-unit-version: N » en tête de chaque fichier).
 // À incrémenter quand une unité change d'une façon que `dockbump migrate` doit proposer d'appliquer.
-const UnitVersion = 4
+const UnitVersion = 5

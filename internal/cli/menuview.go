@@ -9,8 +9,10 @@ import (
 
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/plan"
 	"github.com/Bloopps/dockbump/internal/stacks"
+	"github.com/Bloopps/dockbump/internal/state"
 	"github.com/Bloopps/dockbump/internal/textutil"
 	"github.com/Bloopps/dockbump/internal/updater"
 )
@@ -183,8 +185,11 @@ func (m *menu) lines(p palette, width int) []string {
 				h += " (" + cur.set.key + " dans le fichier de réglages)"
 			}
 			wrap(h, p.dim)
-			if o := cur.set.optionHelp(m.value(m.cur, cur.t.scopes()[0], cur.set)); o != h {
+			if o := cur.set.optionHelp(m.value(m.cur, cur.t.scopes()[0], cur.set)); o != cur.set.help {
 				wrap("→ "+cur.value+" : "+lowerFirst(o), p.accent)
+			}
+			if cur.set.key == keyGithub && m.github != "" {
+				wrap(m.github, p.accent)
 			}
 			if why := m.blocked(cur.t, cur.set, "auto"); why != "" && m.msg != why {
 				wrap(why, p.dim)
@@ -276,6 +281,20 @@ func traefikInfos(env *Env, run dockerx.Runner, detected []*stacks.Stack) map[st
 	return out
 }
 
+// githubHint : le conseil pour « Lecture de GitHub », d'après la dernière vérification complète.
+func githubHint(p paths.Paths) string {
+	lists := 0
+	if st, err := state.Load(p.State); err == nil && st.Github != nil {
+		lists = st.Github.Lists
+	}
+	return updater.GithubHint(lists, hasGithubToken(p))
+}
+
+func hasGithubToken(p paths.Paths) bool {
+	b, err := os.ReadFile(p.GithubToken)
+	return err == nil && strings.TrimSpace(string(b)) != ""
+}
+
 // menuCmd : `edit` au terminal. Le menu, le résumé, la confirmation, puis la même écriture que les autres commandes
 // (sauvegarde, relecture, ancien fichier remis si elle échoue).
 func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
@@ -305,6 +324,7 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	m.github = githubHint(p)
 	if len(sub.names) > 0 {
 		if !m.openStack(sub.names[0]) {
 			name := textutil.CleanText(sub.names[0], 64)

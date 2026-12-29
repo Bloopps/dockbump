@@ -698,3 +698,45 @@ func TestListWithoutRightsSaysSudoNotToMoveTheState(t *testing.T) {
 		t.Fatalf("obtenu %v", err)
 	}
 }
+
+func TestMenuGithubIntervalShowsTheAdvice(t *testing.T) {
+	m := testMenu(t, menuFile, "")
+	m.github = "Conseillé : 2 h. Vos applications demandent 80 requêtes."
+	openRow(t, m, "Toutes les applications", "Réglages avancés")
+	goTo(t, m, "Lecture de GitHub")
+	mustHave(t, screenText(m), "Lecture de GitHub", "1 h", "Conseillé : 2 h. Vos applications demandent 80 requêtes.", "lecture_github dans le fichier de réglages")
+	if n := strings.Count(strings.ToLower(screenText(m)), "intervalle entre deux lectures"); n != 1 {
+		t.Errorf("explication écrite %d fois :\n%s", n, screenText(m))
+	}
+	press(m, keyRight)
+	if got := applied(t, m, menuFile); !strings.Contains(got, "\nlecture_github = \"2h\"\n") || strings.Index(got, "lecture_github") > strings.Index(got, "[app]") {
+		t.Fatalf("obtenu :\n%s", got)
+	}
+	goTo(t, m, "Gravité minimale")
+	if strings.Contains(screenText(m), "Conseillé") {
+		t.Error("le conseil ne concerne que son réglage")
+	}
+}
+
+func TestGithubHintComesFromTheLastCheck(t *testing.T) {
+	r := newRig(t, "lecture_github = \"3h\"\n[app]\n")
+	p := toolPaths(r.env, globals{config: r.cfg})
+	if got := githubHint(p); got != "" {
+		t.Fatalf("rien n'a été compté : %q", got)
+	}
+	st, err := state.Load(p.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Github = &state.GithubUse{Lists: 80}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := githubHint(p); !strings.HasPrefix(got, "Conseillé : 2 h. Vos applications demandent 80 requêtes") {
+		t.Fatalf("%q", got)
+	}
+	_, deps := r.record()
+	if code := r.run("check"); code != 0 || deps.Cfg.Settings.AdvisoryPoll != 3*3600 {
+		t.Fatalf("code %d, intervalle %d : %s", code, deps.Cfg.Settings.AdvisoryPoll, r.errOut)
+	}
+}
