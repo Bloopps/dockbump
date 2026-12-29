@@ -19,7 +19,7 @@ func has(t *testing.T, unit, line string) {
 // L'unité de la page : aucun droit, aucun secret, réseau local seulement (section 8 de la spécification).
 func TestPageUnitIsLockedDown(t *testing.T) {
 	u := PageService
-	if !strings.HasPrefix(u, "# dockbump-unit-version: 4\n") || UnitVersion != 4 {
+	if !strings.HasPrefix(u, "# dockbump-unit-version: 5\n") || UnitVersion != 5 {
 		t.Errorf("marqueur de version : %q (UnitVersion %d)", strings.SplitN(u, "\n", 2)[0], UnitVersion)
 	}
 	for _, l := range []string{
@@ -61,7 +61,7 @@ func TestPageUnitIsLockedDown(t *testing.T) {
 
 func TestUnitsCarryTheSameVersionMarker(t *testing.T) {
 	for name, u := range map[string]string{"service": Service, "minuteur": Timer, "page": PageService} {
-		if !strings.HasPrefix(u, "# dockbump-unit-version: 4\n") {
+		if !strings.HasPrefix(u, "# dockbump-unit-version: 5\n") {
 			t.Errorf("%s : marqueur absent ou d'une autre version", name)
 		}
 	}

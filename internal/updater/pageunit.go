@@ -8,6 +8,7 @@ import (
 
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/page"
+	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/registry"
 	"github.com/Bloopps/dockbump/internal/state"
 	"github.com/Bloopps/dockbump/internal/textutil"
@@ -34,8 +35,9 @@ type unit struct {
 	ver   page.Ver
 	say   [][]page.Part
 	halt  [][]page.Part // la même phrase quand l'outil ne tourne plus (nil : inchangée)
+	line  [][]page.Part // plugin : sa phrase dans la fiche, quand say n'en dit rien ; idle : la même quand l'outil ne tourne plus
+	idle  [][]page.Part
 	rows  []page.Row
-	acts  []page.Command
 	inst  *install // nouvelle version (nil : aucune)
 	image *install // nouvelle image à installer avec `now` (nil : aucune), même quand la phrase dit autre chose
 	flaws []Vuln   // failles que la nouvelle version corrige, ou celles qui attendent un correctif (open)
@@ -48,7 +50,9 @@ type unit struct {
 	done  int64    // heure d'une mise à jour réussie de moins de 24 h
 	fixed int      // failles qu'elle a corrigées
 	seen  int64    // hors auto : depuis quand la version est disponible
-	stamp []string // ce qui distingue cette annonce de la précédente (signature)
+	// saysMajor : la phrase annonce déjà la version majeure et sa date
+	saysMajor bool
+	stamp     []string // ce qui distingue cette annonce de la précédente (signature)
 }
 
 // kindOf : la nature que l'unité donne à l'application ; rank : son rang (0 : le plus pressant).
@@ -66,7 +70,6 @@ type install struct {
 	auto   bool
 	at     int64  // heure de l'installation automatique, ou début de la fenêtre horaire (0 : au prochain passage)
 	window string // « 02:00 et 05:00 » : installée dans la fenêtre horaire
-	now    bool   // le délai est écoulé
 	byHand string // étiquette ou version à changer à la main : ce que la ligne en dit
 }
 
@@ -117,19 +120,42 @@ func graveCount(vulns []Vuln) int {
 
 var sevWord = map[string]string{page.SevCritical: "critique", page.SevHigh: "grave", page.SevMedium: "moyenne", page.SevLow: "faible"}
 
-// flawWords : « 8 failles, dont 2 graves », « 1 faille moyenne ».
-func flawWords(vulns []Vuln) []page.Part {
+// flawWords : « 8 failles, dont 2 graves », « 1 faille moyenne » ; where : « dans redis » ("" : l'application elle-même).
+func flawWords(vulns []Vuln, where string) []page.Part {
 	n, grave := len(vulns), graveCount(vulns)
 	w := some(n, "faille", "failles")
+	if where != "" {
+		where = " " + where
+	}
+	var out []page.Part
 	switch {
 	case grave > 0 && grave == n:
-		return frag(red(w + " " + plural(n, "grave", "graves")))
+		out = frag(flawPart(red(w + " " + plural(n, "grave", "graves"))))
 	case grave > 0:
-		return frag(text(w+", "), red("dont "+some(grave, "grave", "graves")))
+		return frag(flawPart(text(w+where+", ")), flawPart(red("dont "+some(grave, "grave", "graves"))))
 	case n == 1 && sevWord[sevOf(vulns[0].Sev)] != "":
-		return frag(text(w + " " + sevWord[sevOf(vulns[0].Sev)]))
+		out = frag(flawPart(text(w + " " + sevWord[sevOf(vulns[0].Sev)])))
+	default:
+		out = frag(flawPart(text(w)))
 	}
-	return frag(text(w))
+	if where != "" {
+		out = append(out, text(where))
+	}
+	return out
+}
+
+// flawPart : ces mots annoncent des failles que la fiche connaît ; la page en fait un bouton qui ouvre leur liste.
+func flawPart(p page.Part) page.Part {
+	p.Flaws = true
+	return p
+}
+
+// fixWords : ce que la nouvelle version corrige ; sans avis publié, ce sont ses notes qui le disent.
+func fixWords(vulns []Vuln, where string) []page.Part {
+	if len(vulns) > 0 {
+		return append(frag(text("Corrige ")), flawWords(vulns, where)...)
+	}
+	return frag(text(strings.TrimSpace("Corrige 1 faille "+where) + " d'après ses notes"))
 }
 
 func secKind(vulns []Vuln) string {
@@ -147,7 +173,7 @@ func (c *composer) installs(svc *config.Service) bool { return scheduled(svc) &&
 // planned : quand l'outil installera une version prête à l'heure ready. urgent : la fenêtre horaire est ignorée.
 func (c *composer) planned(ready int64, w textutil.Window, urgent bool) *install {
 	now := c.u.now()
-	in := &install{auto: true, now: ready <= now, at: max(ready, c.next)}
+	in := &install{auto: true, at: max(ready, c.next)}
 	if in.at <= now {
 		in.at = 0
 	}
@@ -199,7 +225,7 @@ func (n *unit) how() []page.Part {
 func (n *unit) news() [][]page.Part {
 	switch {
 	case n.inst.byHand != "":
-		return say(frag(text("Étiquette à changer dans le compose")))
+		return say(frag(text("Tag à changer")))
 	case !n.inst.auto:
 		return say(frag(text("Disponible depuis "), livePart(page.PartSince, n.seen)))
 	case n.inst.at != 0 && n.inst.window == "":
@@ -211,7 +237,6 @@ func (n *unit) news() [][]page.Part {
 var (
 	halted     = text("Installation suspendue")
 	haltedToo  = text("installation suspendue")
-	byNotes    = text("Corrige 1 faille d'après ses notes")
 	noRelease  = text("rien, aucune version ne la corrige encore")
 	noReleases = text("rien, aucune version ne les corrige encore")
 )
@@ -231,10 +256,7 @@ func (n *unit) announce() {
 		return
 	}
 	n.kind = secKind(n.flaws)
-	what := frag(byNotes)
-	if len(n.flaws) > 0 {
-		what = append(frag(text("Corrige ")), flawWords(n.flaws)...)
-	}
+	what := fixWords(n.flaws, "")
 	n.say = say(what, n.how())
 	if n.inst.auto {
 		n.halt = say(what, frag(haltedToo))
@@ -249,9 +271,9 @@ func (n *unit) row(label string, parts ...page.Part) {
 	}
 }
 
-func (n *unit) act(label string, cmds ...string) {
-	n.acts = append(n.acts, page.Command{Label: label, Cmds: cmds})
-}
+// cmd : une commande à taper. La page ne montre que celles qui réparent, débloquent ou complètent le suivi : installer, mettre en
+// pause et reprendre sont dans le terminal (`check` donne la commande d'installation, `help` les autres).
+func cmd(line string) page.Part { return page.Part{K: page.PartCmd, T: line} }
 
 func (n *unit) mark(parts ...string) { n.stamp = append(n.stamp, parts...) }
 
@@ -267,15 +289,13 @@ func (c *composer) service(s *pageSvc) *unit {
 		n.mark("erreur")
 		if s.e.Kind == kindGone {
 			n.say = append(n.say, frag(text("conteneur absent")))
-			n.act("Le recréer", "sudo "+shownCmd(with(base(s.e.Svc), "up", "-d", s.short)))
-			n.act("Ne plus vérifier", "sudo dockbump hold "+s.full)
+			n.row("Recréer", cmd("sudo "+shownCmd(with(base(s.e.Svc), "up", "-d", s.short))))
 			break
 		}
 		n.row("Problème", red(textutil.CleanText(s.e.Detail, 200)))
 	case s.e.Kind == "hold":
 		n.kind = page.KindHold
 		n.say = say(frag(text("En pause")))
-		n.act("Reprendre", "sudo dockbump unhold "+c.u.holdKey(s))
 	case s.e.Kind == "absent":
 		n.kind = page.KindPart
 		n.say = say(frag(text("Aucun suivi : jeton d'accès à ajouter")))
@@ -283,24 +303,41 @@ func (c *composer) service(s *pageSvc) *unit {
 		host := registryHost(s.e.Ref)
 		n.row("Image", text("privée sur "+host))
 		if c.u.dockerConfig != "" {
-			n.act("Ajouter un jeton en lecture seule",
-				"sudo env DOCKER_CONFIG="+c.u.dockerConfig+" docker login "+host+" -u <compte> --password-stdin")
+			n.row("Accès", text("jeton en lecture seule : "), cmd(paths.LoginCmd(c.u.dockerConfig, host)))
 		}
 	default:
 		c.active(n, s)
 	}
-	if s.tag != "" && !slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label == "Étiquette" || namesTag(r, s.tag) }) {
-		n.row("Étiquette", tagPart(s.tag))
-	}
+	n.tagFirst(s.tag)
 	if k := modeKeyOf(s.e.Svc); k != c.common && c.runs && n.kind != page.KindHold {
 		n.row("Mode", text(modeWords(k)))
 	}
 	return n
 }
 
-// namesTag : la ligne « À faire » dit déjà l'étiquette à changer.
-func namesTag(r page.Row, tag string) bool {
-	return slices.ContainsFunc(r.Parts, func(p page.Part) bool { return p.K == page.PartTag && p.T == tag })
+// tagLabel : la ligne de fiche qui dit le tag du compose.
+const tagLabel = "Tag"
+
+// tagFirst : le tag ouvre la fiche, toujours à la même place ; celui en place quand rien n'est à changer.
+func (n *unit) tagFirst(tag string) {
+	i := slices.IndexFunc(n.rows, func(r page.Row) bool { return r.Label == tagLabel })
+	switch {
+	case i >= 0:
+		row := n.rows[i]
+		n.rows = slices.Insert(slices.Delete(n.rows, i, i+1), 0, row)
+	case tag != "":
+		n.rows = slices.Insert(n.rows, 0, page.Row{Label: tagLabel, Parts: frag(tagPart(tag))})
+	}
+}
+
+// moveTag : le tag à changer dans le compose. Le nouveau est dit quand le registre le connaît ("" : seulement l'actuel).
+func (n *unit) moveTag(from, to string) {
+	if to == "" {
+		n.row(tagLabel, tagPart(from))
+		return
+	}
+	n.row(tagLabel, tagPart(from), text(" → "), tagPart(to))
+	n.mark(to)
 }
 
 // failure : la dernière mise à jour, ou le dernier retour, a échoué.
@@ -310,13 +347,20 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 	n.kind = page.KindFail
 	n.mark("echec", fmt.Sprint(en.At))
 	what := orDefault(to, "nouvelle image")
+	held := s.e.Kind == "hold" // l'outil n'y touche plus : aucune commande
+	var fix []page.Row
+	add := func(label string, parts ...page.Part) {
+		if len(parts) > 0 && !held {
+			fix = append(fix, page.Row{Label: label, Parts: parts})
+		}
+	}
 	switch {
 	case en.Type == state.JournalBack:
 		n.back = true
 		n.ver = page.Ver{Cur: from}
 		n.say = say(frag(red("Échec"), text(" : retour à "+orDefault(to, "la version d'avant")+" impossible")))
 		if c.u.serviceOf(s.full) != nil {
-			n.act("Réessayer", "sudo dockbump revert "+strings.Join(c.u.unitNames(s.full), " "))
+			add("Réessayer", cmd("sudo dockbump revert "+strings.Join(c.u.unitNames(s.full), " ")))
 		}
 	case en.Intact:
 		n.ver = page.Ver{From: from, To: to, Img: to == ""}
@@ -324,14 +368,13 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 	default:
 		n.ver = page.Ver{From: from, To: to, Img: to == ""}
 		n.say = say(frag(red("Échec"), text(" : "+what+" ne repart pas")))
-		n.acts = append(n.acts, c.goBack(s)...)
+		add("Revenir", c.goBack(s)...)
 		if name := orDefault(en.Container, s.e.OldName); name != "" && textutil.CleanText(name, 80) == name {
-			n.act("Voir le journal", "sudo docker logs --tail 50 "+shownArg(name))
+			add("Journal", cmd("sudo docker logs --tail 50 "+shownArg(name)))
 		}
 	}
-	if s.e.Kind == "hold" {
+	if held {
 		n.say = append(n.say, frag(text("en pause")))
-		n.acts = []page.Command{{Label: "Reprendre", Cmds: []string{"sudo dockbump unhold " + c.u.holdKey(s)}}}
 	}
 	if en.Text != "" {
 		n.row("Problème", red(textutil.CleanText(en.Text, 200)))
@@ -339,29 +382,28 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 	if en.Intact && from != "" {
 		n.row("En place", text(from+", inchangée"))
 	}
+	n.rows = append(n.rows, fix...)
 	if !s.waiting {
 		return
 	}
 	again := s.e.Remote == en.ToDigest && en.Type != state.JournalBack // la même image, que l'échec n'a pas installée
-	label := "Installer"
-	switch {
-	case again:
-		label = "Réessayer"
-	case s.to != "":
+	if !again && s.to != "" {
 		n.row("Disponible", text(s.to))
 	}
 	if c.installs(s.e.Svc) {
 		in := c.planned(c.u.readyTime(s.e), s.e.Svc.Window, s.e.Urgent)
 		n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text(map[bool]string{true: "nouvel essai ", false: ""}[again]), in.when())})
 	}
-	n.act(label, "sudo dockbump now "+c.target([]*pageSvc{s})+" --yes")
+	if again {
+		n.row("Réessayer", cmd("sudo dockbump now "+orDefault(s.e.Svc.Group, s.full)+" --yes"))
+	}
 	if len(s.vulns) > 0 {
 		n.vulnRows(c, s, s.fixed, vulnsWithout(s.vulns, s.fixed))
 	}
 }
 
 // goBack : le retour à la version d'avant, seulement quand `revert` accepte de le faire (rien n'est modifié ici).
-func (c *composer) goBack(s *pageSvc) []page.Command {
+func (c *composer) goBack(s *pageSvc) []page.Part {
 	svc := c.u.serviceOf(s.full)
 	if svc == nil {
 		return nil
@@ -370,8 +412,15 @@ func (c *composer) goBack(s *pageSvc) []page.Command {
 	if err != nil || item == nil {
 		return nil
 	}
-	return []page.Command{{Label: "Revenir à " + stripV(orDefault(versionIn(item.back, item.entry.FromDigest), "la version d'avant")),
-		Cmds: []string{"sudo dockbump revert " + strings.Join(c.u.unitNames(s.full), " ")}}}
+	return backParts(stripV(versionIn(item.back, item.entry.FromDigest)), "sudo dockbump revert "+strings.Join(c.u.unitNames(s.full), " "))
+}
+
+// backParts : « à la 1.8.1 : commande ».
+func backParts(to, line string) []page.Part {
+	if to == "" {
+		return frag(text("à la version d'avant : "), cmd(line))
+	}
+	return frag(text("à la "+to+" : "), cmd(line))
 }
 
 // active : service en marche et vérifié pendant cette vérification.
@@ -393,7 +442,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		n.flaws, n.words = s.fixed, len(s.fixed) == 0
 		n.announce()
 	case s.bump != nil && (len(s.bump.fixed) > 0 || len(s.bump.words) > 0):
-		n.inst = &install{byHand: "étiquette à changer"}
+		n.inst = &install{byHand: "tag à changer"}
 		if s.bump.major {
 			n.inst.byHand = "version majeure"
 		}
@@ -405,10 +454,10 @@ func (c *composer) active(n *unit, s *pageSvc) {
 	case s.waiting:
 		n.announce()
 		if unsure && len(s.vulns) > 0 {
-			n.say = append(n.say, frag(text("faille à confirmer")))
+			n.say = append(n.say, frag(flawPart(text("faille à confirmer"))))
 		}
 	case s.bump != nil:
-		n.inst = &install{byHand: "étiquette à changer"}
+		n.inst = &install{byHand: "tag à changer"}
 		n.ver = page.Ver{From: s.cur, To: s.bump.to}
 		n.announce()
 		if s.bump.major {
@@ -416,11 +465,15 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		}
 	case s.gap != "":
 		n.kind = page.KindPart
-		n.say = say(frag(text(gapSay(s))))
+		if unsure && len(s.vulns) > 0 {
+			n.kind = page.KindAsk
+		}
+		n.say = say(gapWords(s))
 	case c.u.doneRecently(s.last):
 		c.justDone(n, s)
 	case s.major != nil:
 		n.say = say(frag(text("Version majeure "+stripV(s.major.Tag))), frag(text("sortie le "+dayMonth(s.major.Pub))))
+		n.saysMajor = true
 		n.mark("majeure", s.major.Tag)
 	}
 	c.activeRows(n, s, left)
@@ -432,10 +485,10 @@ func (c *composer) openFlaws(n *unit, s *pageSvc) {
 	n.open = true
 	if s.waiting {
 		n.todo = !n.inst.auto
-		n.say = say(flawWords(s.vulns), frag(text("non "+plural(len(s.vulns), "corrigée", "corrigées")+" par la nouvelle version")))
+		n.say = say(flawWords(s.vulns, ""), frag(text("non "+plural(len(s.vulns), "corrigée", "corrigées")+" par la nouvelle version")))
 		return
 	}
-	n.say = say(flawWords(s.vulns), frag(text("pas encore de correctif")))
+	n.say = say(flawWords(s.vulns, ""), frag(text("pas encore de correctif")))
 	fix := highestFix(s.vulns)
 	switch {
 	case fix == "":
@@ -445,10 +498,11 @@ func (c *composer) openFlaws(n *unit, s *pageSvc) {
 			n.row("À faire", noRelease)
 		}
 	case registry.TagForm(s.tag) == registry.TagFull && s.bump == nil: // étiquette complète, dépôt pas confirmé : elle ne bougera pas
-		n.open, n.inst, n.flaws = false, &install{byHand: "étiquette à changer"}, fixedUpTo(s.vulns, fix)
+		n.open, n.inst, n.flaws = false, &install{byHand: "tag à changer"}, fixedUpTo(s.vulns, fix)
 		n.ver = page.Ver{From: s.cur, To: fix}
 		n.announce()
-		n.row("À faire", text("changer l'étiquette "), tagPart(s.tag), text(" dans le compose"))
+		next, _ := c.u.nextTag(s.e, fix)
+		n.moveTag(s.tag, next)
 	default:
 		n.say[1] = frag(text("image corrigée à venir"))
 		n.row("À faire", text("rien, l'image "+fix+" n'est pas encore publiée"))
@@ -477,7 +531,7 @@ func (c *composer) justDone(n *unit, s *pageSvc) {
 	}
 	n.say = doneSay(en.At, en.Fixed)
 	n.mark("faite", fmt.Sprint(en.At))
-	n.acts = append(n.acts, c.goBack(s)...)
+	n.row("Revenir", c.goBack(s)...)
 }
 
 // doneSay : « Mise à jour faite à 09:04 », « 8 failles corrigées à 09:04 ».
@@ -489,20 +543,20 @@ func doneSay(at int64, fixed int) [][]page.Part {
 	return say(frag(green(what), text(" "), livePart(page.PartClock, at)))
 }
 
-func gapSay(s *pageSvc) string {
+func gapWords(s *pageSvc) []page.Part {
 	switch s.gap {
 	case gapVersion:
-		return "Failles non suivies : version illisible"
+		return frag(text("Failles non suivies : version illisible"))
 	case gapShort:
-		return "Failles non suivies : version incomplète"
+		return frag(text("Failles non suivies : version incomplète"))
 	case gapNoRepo:
-		return "Failles non suivies : dépôt à indiquer"
+		return frag(text("Failles non suivies : dépôt à indiquer"))
 	case gapAmbiguous:
 		if len(s.vulns) > 0 {
-			return plural(len(s.vulns), "Faille", "Failles") + " à confirmer : " + reposCount(s)
+			return frag(flawPart(text(plural(len(s.vulns), "Faille", "Failles")+" à confirmer")), text(" : "+reposCount(s)))
 		}
 	}
-	return "Dépôt à confirmer"
+	return frag(text("Dépôt à confirmer"))
 }
 
 func reposCount(s *pageSvc) string {
@@ -518,12 +572,16 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 	if s.bump != nil {
 		switch {
 		case n.inst != nil && n.inst.byHand != "" && s.tag != "":
-			n.row("À faire", text("changer l'étiquette "), tagPart(s.tag), text(" dans le compose"))
+			n.moveTag(s.tag, s.bump.tag)
 			if s.waiting {
 				n.row("Disponible", text(orDefault(s.to, "nouvelle image")+", sans ce correctif"))
 			}
 		case s.tag != "":
-			n.row("Étiquette", tagPart(s.tag), text(" à changer pour "+s.bump.to))
+			if s.bump.tag != "" {
+				n.row(tagLabel, tagPart(s.tag), text(" à remplacer par "), tagPart(s.bump.tag), text(" pour la "+s.bump.to))
+			} else {
+				n.row(tagLabel, tagPart(s.tag), text(" à changer pour la "+s.bump.to))
+			}
 		}
 	}
 	if n.inst != nil && n.inst.auto && n.inst.at != 0 && n.inst.window == "" && n.kind != page.KindAuto {
@@ -545,11 +603,17 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 		n.row("Version", text("non indiquée par l'image"))
 	}
 	if m := s.major; m != nil {
-		if l := stripV(m.Tag); page.ValidReleaseURL(m.URL) {
-			n.row("Majeure", append(linkPart(l, m.URL), text(", sortie le "+dayMonth(m.Pub)))...)
-		} else {
-			n.row("Majeure", text(l+", sortie le "+dayMonth(m.Pub)))
+		parts := frag(text(stripV(m.Tag)))
+		if page.ValidReleaseURL(m.URL) {
+			parts = linkPart(stripV(m.Tag), m.URL)
 		}
+		if !n.saysMajor { // la ligne ne l'a pas déjà dit
+			parts = append(parts, text(", sortie le "+dayMonth(m.Pub)))
+		}
+		if s.majorTag != "" {
+			parts = append(parts, text(", avec le tag "), tagPart(s.majorTag))
+		}
+		n.row("Majeure", parts...)
 	}
 	c.gapRows(n, s)
 	if s.waiting {
@@ -559,7 +623,7 @@ func (c *composer) activeRows(n *unit, s *pageSvc, left []Vuln) {
 		n.row("Non retenue", text(orDefault(stripV(textutil.CleanText(c.u.remoteVersion(e, false), 40)), "la nouvelle image")+", dockbump attend la suivante"))
 	}
 	if n.done == 0 && c.u.doneRecently(s.last) {
-		n.acts = append(n.acts, c.goBack(s)...)
+		n.row("Revenir", c.goBack(s)...)
 	}
 }
 
@@ -568,7 +632,7 @@ func (c *composer) gapRows(n *unit, s *pageSvc) {
 	n.mark(s.gap)
 	main := n.kind == page.KindPart // c'est ce que dit la ligne : la fiche ne le répète pas
 	edit := func(label string) {
-		n.acts = append(n.acts, page.Command{Label: label, Cmds: []string{"sudo dockbump edit"}, Then: c.editPath(s)})
+		n.row(label, cmd("sudo dockbump edit"), text(" puis "+strings.Join(c.editPath(s), " › ")))
 	}
 	switch s.gap {
 	case gapVersion:
@@ -587,23 +651,23 @@ func (c *composer) gapRows(n *unit, s *pageSvc) {
 		if !main {
 			n.row("Failles", text("non suivies, dépôt à indiquer"))
 		}
-		edit("Indiquer le dépôt")
+		edit("Dépôt")
 	case gapGuessed:
 		n.row("Deviné", text(s.repo))
-		edit("Confirmer le dépôt")
+		edit("Confirmer")
 	case gapAmbiguous:
 		parts := frag(text(s.repo))
 		for _, o := range s.others {
 			parts = append(parts, page.Part{K: page.PartBreak}, text(o))
 		}
 		n.row("Possibles", parts...)
-		edit("Choisir le bon dépôt")
+		edit("Choisir")
 	}
 }
 
-// editPath : où aller dans le menu de `dockbump edit` pour donner le dépôt d'un service.
+// editPath : où aller dans le menu de `dockbump edit`, une fois l'application choisie, pour donner le dépôt d'un service.
 func (c *composer) editPath(s *pageSvc) []string {
-	path := []string{appName(s.e)}
+	var path []string
 	followed := 0
 	for _, o := range c.u.cfg.Services {
 		if o.Stack == s.e.Svc.Stack {
@@ -611,12 +675,12 @@ func (c *composer) editPath(s *pageSvc) []string {
 		}
 	}
 	if followed > 1 {
-		path = append(path, "Services", s.short)
+		path = []string{"Services", s.short}
 	}
 	return append(path, "Réglages avancés", "Dépôt GitHub")
 }
 
-// vulnRows : les failles, en deux lignes quand la nouvelle version n'en corrige qu'une partie.
+// vulnRows : les failles du service. Pas sûr que ce soient les siennes : elles ne sont ni corrigées, ni restantes.
 func (n *unit) vulnRows(c *composer, s *pageSvc, fixed, left []Vuln) {
 	of := ""
 	if s.gap == gapAmbiguous {
@@ -631,13 +695,21 @@ func (n *unit) vulnRows(c *composer, s *pageSvc, fixed, left []Vuln) {
 			}
 		}
 	}
-	if len(fixed) > 0 && len(left) > 0 {
-		add(plural(len(fixed), "Corrigée", "Corrigées"), fixed)
+	if s.gap == gapAmbiguous {
+		fixed, left = nil, append(slices.Clone(fixed), left...)
+	}
+	n.split(fixed, left, add)
+}
+
+// split : ce que la nouvelle version corrige, puis ce qui reste. Un correctif que seules les notes annoncent n'est celui d'aucune
+// faille connue : elles restent.
+func (n *unit) split(fixed, left []Vuln, add func(label string, list []Vuln)) {
+	add(plural(len(fixed), "Corrigée", "Corrigées"), fixed)
+	if len(fixed) > 0 || n.words {
 		add(plural(len(left), "Restante", "Restantes"), left)
 		return
 	}
-	all := append(slices.Clone(fixed), left...)
-	add(plural(len(all), "Faille", "Failles"), all)
+	add(plural(len(left), "Faille", "Failles"), left)
 }
 
 // notesRow : le lien des notes de la version proposée, avec les mots qui annoncent un correctif quand aucun avis ne le dit.
@@ -658,7 +730,7 @@ func (n *unit) notesRow(c *composer, s *pageSvc) {
 	if link == "" && !n.words {
 		return
 	}
-	var parts []page.Part
+	parts := linkPart(version, link)
 	if n.words {
 		var quoted []string
 		for _, w := range words {
@@ -666,11 +738,11 @@ func (n *unit) notesRow(c *composer, s *pageSvc) {
 		}
 		t := strings.Join(quoted, ", ")
 		if link != "" {
-			t += " · "
+			t = " · " + t
 		}
 		parts = append(parts, text(t))
 	}
-	n.row("Notes", append(parts, linkPart(version, link)...)...)
+	n.row("Notes", parts...)
 }
 
 // ── réglages et noms ────────────────────────────────────────────────────────
@@ -709,59 +781,6 @@ func delayWords(sec int64) string {
 		return fmt.Sprintf("%d h", sec/3600)
 	}
 	return fmt.Sprintf("%d min", (sec+59)/60)
-}
-
-// target : ce que `now` doit nommer pour installer ces services et rien d'autre. `now` installe tout ce qui attend dans ce
-// qu'on lui nomme, y compris une image déjà tentée sans succès : la pile entière n'est nommée que si tout ce qui y attend
-// fait partie de ces services.
-func (c *composer) target(svcs []*pageSvc) string {
-	if len(svcs) == 1 {
-		return orDefault(svcs[0].e.Svc.Group, svcs[0].full)
-	}
-	in := map[string]bool{}
-	var names []string
-	group := svcs[0].e.Svc.Group
-	for _, s := range svcs {
-		in[s.full] = true
-		names = append(names, s.full)
-		if s.e.Svc.Group != group {
-			group = ""
-		}
-	}
-	if group != "" {
-		return group
-	}
-	stack := svcs[0].e.Svc.Stack
-	for _, e := range c.u.lastEvals {
-		if e.Svc.Stack == stack && e.Status == "pending" && !in[e.Svc.Name] && !(e.Applied && c.u.doneRecently(c.u.lastEvent(e.Svc.Name))) {
-			stack = ""
-			break
-		}
-	}
-	if stack != "" {
-		return stack
-	}
-	return strings.Join(names, " ")
-}
-
-// installActs : installer, ou ne pas installer.
-func (c *composer) installActs(svcs []*pageSvc, in *install) []page.Command {
-	label := "Installer"
-	if in.auto && !in.now {
-		label = "Installer sans attendre"
-	}
-	return []page.Command{{Label: label, Cmds: []string{"sudo dockbump now " + c.target(svcs) + " --yes"}},
-		{Label: "Mettre en pause", Cmds: []string{"sudo dockbump hold " + appName(svcs[0].e)}}}
-}
-
-// holdKey : le nom à donner à `unhold` : ce qui est vraiment en pause (la pile, le service ou son groupe).
-func (u *Updater) holdKey(s *pageSvc) string {
-	for _, k := range []string{appName(s.e), s.full, s.e.Svc.Group} {
-		if k != "" && slices.Contains(u.state.Holds, k) {
-			return k
-		}
-	}
-	return s.full
 }
 
 // unitNames : les services de la même unité de mise à jour (le groupe, ou le service seul).

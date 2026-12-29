@@ -9,30 +9,58 @@ import (
 	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
-// pollFeed lit la liste GitHub d'un dépôt, en cache (ETag) : au plus une requête par `advisory_poll`.
+// pollFeed lit la liste GitHub d'un dépôt, en cache (ETag) : une requête par intervalle (readEvery), si la limite de GitHub le
+// permet (quota.go). Une lecture manquée est reprise à la vérification suivante ; d'ici là, l'ancien contenu est gardé.
 //
-// empty : codes qui signifient « rien à lire » (liste vide valide). backoff : codes après lesquels on attend aussi
-// tout l'intervalle (limite de débit) au lieu de réessayer à chaque passage. meta : champs ajoutés à l'entrée de
-// cache quand la lecture réussit.
+// empty : codes qui signifient « rien à lire » (liste vide valide). meta : champs ajoutés à l'entrée de cache quand la lecture
+// réussit.
 func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path string, compact func(any) (T, bool),
-	label string, empty, backoff []int, meta func(*state.Feed[T])) []T {
-	st := u.cfg.Settings
+	label string, empty []int, meta func(*state.Feed[T])) []T {
 	rec := cache[repo]
 	if rec == nil {
 		rec = &state.Feed[T]{}
 	}
-	now := u.now()
-	if now-rec.Fetched < st.AdvisoryPoll && (rec.Ok || contains(backoff, rec.Err)) {
+	now, q := u.now(), u.quota()
+	kind, _, _ := strings.Cut(path, "?")
+	key := repo + "/" + kind
+	if q.lists[key] && (cache[repo] != nil || kind != kindIssues) {
+		return rec.Items // déjà vue pendant cette vérification (des issues demandées pour une autre période sont relues)
+	}
+	q.lists[key] = true
+	missed := func(code int) []T { // rien de lu : l'ancien contenu reste, avec sa date
+		cp := *rec
+		cp.Err, cp.Tried = code, now
+		if !cp.Ok || cp.Items == nil {
+			cp.Items = []T{}
+		}
+		cache[repo] = &cp
+		return cp.Items
+	}
+	switch {
+	case rec.Ok && !rec.Failed() && now-rec.Fetched < u.readEvery():
+		return rec.Items
+	case rec.Err == 429 && now-rec.Tried < githubRetry:
+		q.code = rec.Err
+		q.miss(rec.Fetched, rec.Ok)
+		return rec.Items
+	case q.down:
+		q.late = append(q.late, key)
+		q.miss(rec.Fetched, rec.Ok)
+		return missed(q.code)
+	case !u.mayRead(key, kind):
+		if !rec.Ok {
+			q.unread++
+		}
 		return rec.Items
 	}
-	code, body, etag := u.ghGet(fmt.Sprintf("%s/repos/%s/%s", st.GithubAPI, repo, path), readTokenFile(st.GithubTokenFile), rec.Etag)
+	code, body, etag := u.askGithub("/repos/"+repo+"/"+path, rec.Etag)
 	list, isList := body.([]any)
 	switch {
 	case code == 304 && rec.Ok:
 		if meta != nil {
 			meta(rec)
 		}
-		rec.Fetched, rec.Err = now, 0
+		rec.Fetched, rec.Err, rec.Tried = now, 0, 0
 	case code == 200 && isList:
 		items := make([]T, 0, len(list))
 		for _, a := range list {
@@ -51,16 +79,15 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 		}
 	default:
 		// échec (réseau, limite de débit, dépôt sans avis publics) : on garde l'ancien contenu, on réessaie plus tard
-		if rec.Err == 0 {
+		if !rec.Failed() {
 			u.log(fmt.Sprintf("  %s : %s injoignable (HTTP %d) ; réessai plus tard", label, repo, code))
 		}
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: repo, Text: githubDown(code) + " (" + label + "). Nouvel essai à la prochaine vérification"})
-		cp := *rec
-		cp.Fetched, cp.Err = now, code
-		if !cp.Ok || cp.Items == nil {
-			cp.Items = []T{}
+		if throttled(code) { // dit en une ligne pour toutes les listes (githubFacts)
+			q.miss(rec.Fetched, rec.Ok)
+		} else {
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: repo, Text: githubDown(code) + " (" + label + "). Nouvel essai à la prochaine vérification"})
 		}
-		rec = &cp
+		return missed(code)
 	}
 	cache[repo] = rec
 	return rec.Items
@@ -70,7 +97,7 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 // (TrimContradictions), d'après la dernière release déjà en cache : aucune requête de plus.
 func (u *Updater) advisories(repo string) []textutil.Advisory {
 	list := pollFeed(u, u.state.Advisories, repo, "security-advisories?per_page=50", textutil.CompactAdvisory,
-		"failles de sécurité", nil, nil, nil)
+		"failles de sécurité", nil, nil)
 	latest := u.latestCachedRelease(repo)
 	if latest == "" {
 		return list
@@ -118,7 +145,7 @@ func (u *Updater) releases(repo string) []textutil.Release {
 	}
 	lastFull := rec.Full
 	return pollFeed(u, u.state.Releases, repo, fmt.Sprintf("releases?per_page=%d", n), textutil.CompactRelease,
-		"notes de version", []int{404}, []int{403, 429}, func(f *state.Feed[textutil.Release]) {
+		"notes de version", []int{404}, func(f *state.Feed[textutil.Release]) {
 			if full {
 				f.Full = now
 			} else {
@@ -171,7 +198,9 @@ func githubDown(code int) string {
 	switch code {
 	case 0:
 		return "GitHub ne répond pas"
-	case 403, 429:
+	case 403:
+		return "GitHub refuse l'accès (HTTP 403)"
+	case 429:
 		return "limite de requêtes de GitHub atteinte"
 	}
 	return fmt.Sprintf("GitHub a répondu HTTP %d", code)

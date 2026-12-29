@@ -16,6 +16,7 @@ import (
 	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/stacks"
 	"github.com/Bloopps/dockbump/internal/textutil"
+	"github.com/Bloopps/dockbump/internal/updater"
 )
 
 // Le déroulé d'init. Première fois (ou --force) : quelques questions numérotées, un récapitulatif, une confirmation ; rien n'est
@@ -45,6 +46,12 @@ type setup struct {
 	alert *webhookAnswer // nil : plus tard, ou déjà réglé
 	timer bool
 	page  bool
+	// github : intervalle de lecture de GitHub ("" : celui par défaut, qui suffit presque toujours)
+	github string
+	// readable : les images lisibles ou non au départ ; logins : les connexions à enregistrer ; unread : celles laissées pour plus tard
+	readable map[string]bool
+	logins   []login
+	unread   []*loginNeed
 	// état
 	auto    bool // une application est en auto
 	started bool // premier passage lancé
@@ -65,6 +72,14 @@ func (s *setup) step() progress {
 		return progress{}
 	}
 	return progress{s.asked, s.total}
+}
+
+// under : le numéro d'une question posée à la suite d'une autre, sans compter en plus ; il n'est montré qu'au terminal.
+func (s *setup) under() progress {
+	if !s.pal.tty {
+		return progress{}
+	}
+	return s.step()
 }
 
 // gap sépare deux questions ; au terminal, le cadre le fait déjà.
@@ -139,7 +154,7 @@ func (s *setup) wantsPage() bool {
 func (s *setup) askAlert() error {
 	const title, what, then = "Notifications", "Adresse du webhook qui recevra les messages : Discord, ntfy ou autre.", "Un message de test est envoyé aussitôt."
 	if s.pal.tty && s.env.AskSecret != nil {
-		return s.askAlertScreen(&secretInput{step: s.next(), label: "Notifications", title: title, empty: "configurer plus tard",
+		return s.askAlertScreen(&secretInput{step: s.next(), label: "Notifications", title: title, hint: "adresse du webhook", empty: "configurer plus tard",
 			text: []string{what, then + " La saisie est masquée."}})
 	}
 	p, log := s.pal, s.log
@@ -316,6 +331,37 @@ func (s *setup) askDelay(delay string) (string, error) {
 	return values[c.cur], nil
 }
 
+// askGithub : rien à demander tant qu'une lecture par heure tient dans la limite de GitHub. Au-delà, la question propose les
+// intervalles qui conviennent, le plus court d'abord.
+func (s *setup) askGithub(chosen []*candidate) error {
+	lists := githubLists(chosen)
+	advice := updater.GithubAdvice(lists)
+	if advice <= config.DefaultGithub || hasGithubToken(s.p) {
+		return nil
+	}
+	c := &choice{title: "Lecture de GitHub", label: "Lecture de GitHub",
+		text: []string{"dockbump y lit les failles et les notes de version. " + updater.GithubNeed(lists, "environ ") + "."}}
+	var values []string
+	for _, h := range updater.GithubSteps {
+		if h*3600 < advice || len(values) == 4 {
+			continue
+		}
+		v := fmt.Sprintf("%dh", h)
+		values = append(values, v)
+		c.opts = append(c.opts, reply{"Toutes les " + strings.Replace(durationText(v), "1 jour", "24 h", 1), map[bool]string{true: "recommandé"}[h*3600 == advice]})
+	}
+	if s.yes {
+		s.github = values[0]
+		return nil
+	}
+	c.step = s.under()
+	if err := s.ask(c); err != nil {
+		return err
+	}
+	s.github = values[c.cur]
+	return nil
+}
+
 // askTimer, quand init est relancé : le passage de chaque heure, laissé pour plus tard ou en observation seulement.
 func (s *setup) askTimer() error {
 	if !s.wantsTimer() {
@@ -355,7 +401,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	for _, c := range chosen {
 		m := cmp.Or(c.mode, "notify")
 		all, byMode[m] = append(all, c.st.Name), append(byMode[m], c.st.Name)
-		if d := stackDelay(c, def); d != def {
+		if d := stackDelay(c, def); d != def && c.hasAuto() {
 			byDelay[d] = append(byDelay[d], c.st.Name)
 		}
 		for _, sr := range c.subs {
@@ -368,7 +414,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 				if own := effective(c, sr); own != m {
 					byMode[own] = append(byMode[own], name)
 				}
-				if sr.delay != "" && sr.delay != stackDelay(c, def) {
+				if sr.delay != "" && sr.delay != stackDelay(c, def) && effective(c, sr) == "auto" {
 					byDelay[sr.delay] = append(byDelay[sr.delay], name)
 				}
 			}
@@ -395,6 +441,15 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	}
 	if len(skipped) > 0 {
 		row("Services non suivis", strings.Join(skipped, ", "))
+	}
+	for _, l := range s.logins {
+		row("Connexion", l.host+", compte "+textutil.CleanText(l.user, 60))
+	}
+	for _, n := range s.unread {
+		row("Connexion", n.host+", à configurer plus tard")
+	}
+	if s.github != "" {
+		row("Lecture de GitHub", "toutes les "+durationText(s.github))
 	}
 	if !s.yes {
 		if s.has(timerUnit) {
@@ -523,6 +578,13 @@ func (s *setup) install() bool {
 // activate applique les réponses : alertes, passage automatique, page, premier passage. Un échec est dit et n'arrête pas la suite.
 func (s *setup) activate() (int, error) {
 	p, log := s.pal, s.log
+	for _, l := range s.logins { // avant la première vérification, qui en a besoin
+		if err := saveLogin(s.p, l); err != nil {
+			p.para(p.warn("⚠")+" ", err.Error(), nil, log)
+		} else {
+			log(p.answer("Connexion à " + l.host + " enregistrée"))
+		}
+	}
 	if s.alert != nil {
 		if err := notify.SaveWebhook(s.p.Webhook, s.p.WebhookFmt, s.alert.url, s.alert.format); err != nil {
 			log(p.bar(p.warn("⚠") + " Les notifications n'ont pas pu être enregistrées : " + textutil.CleanText(err.Error(), 200)))
@@ -635,6 +697,10 @@ func (s *setup) done(title string) {
 	if !alerts && !page && !s.observes() {
 		notes = append(notes, [2]string{"Sans notifications ni page web, les nouvelles versions ne vous seront pas signalées."})
 	}
+	for _, n := range s.unread {
+		text, command := n.later(s.p)
+		notes = append(notes, [2]string{text, command})
+	}
 	if w := stacks.Watchtowers(s.run); len(w) > 0 {
 		notes = append(notes, [2]string{"Watchtower est également actif sur ce serveur. Deux outils ne doivent pas mettre à jour les mêmes conteneurs. Pour l'arrêter :",
 			"sudo docker stop " + strings.Join(w, " ")})
@@ -675,11 +741,20 @@ func (p palette) command(label, c string, log func(string)) {
 // first : première installation, ou --force. Les questions, le récapitulatif, l'accord, puis tout le reste.
 func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error) {
 	p, log := s.pal, s.log
+	if p.tty {
+		log(" " + p.dim("Détection des applications…"))
+	}
 	detected, err := s.env.Detect(s.run, nil)
+	cands := describeCandidates(detected)
+	if err == nil {
+		s.findLogins(cands)
+	}
+	if p.tty {
+		s.connector(progress{}).erase()
+	}
 	if err != nil {
 		return 0, err
 	}
-	cands := describeCandidates(detected)
 	if len(cands) == 0 {
 		log("")
 		log(" Aucune application Docker Compose n'a été trouvée sur ce serveur. Rien n'a été installé.")
@@ -702,6 +777,8 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		stacksTable(f, cands, log)
 		f.close(log)
 		s.pickByFlags(cands)
+		apps := followedApps(cands)
+		_ = s.askLogins(needsOf(s.readable, apps), apps, s.under) // --yes : aucune question, donc aucune erreur
 	} else {
 		s.total = 2
 		for _, more := range []bool{s.wantsAlert(), s.wantsPage()} {
@@ -711,6 +788,9 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		}
 		s.gap()
 		if err := s.askStacks(cands, delay); err != nil {
+			return s.cancelled()
+		}
+		if apps := followedApps(cands); s.askLogins(needsOf(s.readable, apps), apps, s.under) != nil {
 			return s.cancelled()
 		}
 		if slices.ContainsFunc(cands, (*candidate).following) {
@@ -731,6 +811,9 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		log(" Aucune application n'est sélectionnée. Rien n'a été installé.")
 		return 1, nil
 	}
+	if err := s.askGithub(chosen); err != nil {
+		return s.cancelled()
+	}
 	if !s.yes {
 		if s.wantsAlert() {
 			if err := s.askAlert(); err != nil {
@@ -744,7 +827,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		}
 		s.timer = s.wantsTimer()
 	}
-	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, window))
+	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, window, s.github))
 	if _, err := checkChoices(text); err != nil {
 		log("✗ Erreur interne : les réglages produits ne sont pas valides. Rien n'a été enregistré.\n  " + err.Error())
 		return 1, nil
@@ -836,12 +919,14 @@ func (s *setup) again() (int, error) {
 		return scheduleStep(s.env, p, s.run, s.passage, s.yes, false, s.auto, log)
 	}
 	if !s.yes && !s.g.dryRun {
+		apps, needs := s.missingLogins(ch)
+		s.total += len(needs)
 		for _, more := range []bool{s.wantsAlert(), s.wantsTimer(), s.wantsPage()} {
 			if more {
 				s.total++
 			}
 		}
-		if s.wantsAlert() {
+		if err = s.askLogins(needs, apps, s.next); err == nil && s.wantsAlert() {
 			err = s.askAlert()
 		}
 		if err == nil {
@@ -851,13 +936,13 @@ func (s *setup) again() (int, error) {
 			err = s.askPage()
 		}
 		if err != nil { // q : aucune réponse n'est appliquée
-			s.alert, s.timer, s.page = nil, false, false
+			s.alert, s.timer, s.page, s.logins = nil, false, false, nil
 			if !installed && !s.fresh {
 				return s.cancelled()
 			}
 		}
 	}
-	if s.alert != nil || s.timer || s.page || s.fresh {
+	if s.alert != nil || s.timer || s.page || s.fresh || len(s.logins) > 0 {
 		log("")
 		code, err := s.activate()
 		if err != nil {

@@ -77,7 +77,7 @@ func TestView_FailedUpdateIsDoneWithItsReason(t *testing.T) {
 	b.eq(len(v.New), 0)
 }
 
-// Ce qui empêche de surveiller : image inconnue du registre (avec le registre, pour la commande docker login), service
+// Ce qui empêche de surveiller : image inconnue du registre (avec le registre, pour la commande login), service
 // arrêté, en pause ; et ce qui est écarté d'office.
 func TestView_UnwatchedServices(t *testing.T) {
 	b := newBase(t)

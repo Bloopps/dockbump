@@ -126,3 +126,23 @@ func TestReleasesEndpointAcceptsLargeBodies(t *testing.T) {
 		t.Errorf("au-delà de 8 Mio : %d", code)
 	}
 }
+
+// GitHub annonce la limite par un 429, ou par un 403 que seuls ses en-têtes distinguent d'un accès refusé.
+func TestGetTellsTheLimitFromARefusal(t *testing.T) {
+	for name, c := range map[string]struct {
+		header, value string
+		code, want    int
+	}{"limite": {"X-RateLimit-Remaining", "0", 403, 429}, "limite passagère": {"Retry-After", "60", 403, 429}, "accès refusé": {"X-RateLimit-Remaining", "42", 403, 403},
+		"429": {"", "", 429, 429}, "autre": {"X-RateLimit-Remaining", "0", 404, 404}} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if c.header != "" {
+				w.Header().Set(c.header, c.value)
+			}
+			w.WriteHeader(c.code)
+		}))
+		if code, _, _ := Get(srv.URL+"/repos/a/b/releases", "", ""); code != c.want {
+			t.Errorf("%s : %d, attendu %d", name, code, c.want)
+		}
+		srv.Close()
+	}
+}

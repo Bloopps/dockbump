@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 )
 
-// secretInput : une saisie au terminal dont le contenu n'est jamais montré, seulement sa longueur.
+// secretInput : une saisie au terminal dont le contenu n'est jamais montré, seulement sa longueur (sauf shown : un nom de compte).
 type secretInput struct {
 	step  progress
 	title string
@@ -13,6 +13,8 @@ type secretInput struct {
 	text  []string
 	warn  string // pourquoi la réponse précédente n'a pas convenu
 	empty string // ce que fait Entrée sans rien saisir
+	hint  string // ce qui est attendu, en gris tant que rien n'est saisi
+	shown bool
 	buf   string
 	done  bool
 	low   bool
@@ -46,6 +48,9 @@ func (in *secretInput) lines(p palette, width int) []string {
 		if strings.TrimSpace(in.buf) == "" {
 			return nil
 		}
+		if in.shown {
+			return p.answered(in.label, strings.TrimSpace(in.buf))
+		}
 		return []string{" " + p.dim("· "+padRight(in.label, labelWidth)+"vérification…")}
 	}
 	out := p.banner(in.step, in.title, in.low)
@@ -57,9 +62,15 @@ func (in *secretInput) lines(p palette, width int) []string {
 	out = append(out, p.gap())
 	n := utf8.RuneCountInString(in.buf)
 	dots := strings.Repeat("•", min(n, p.inner()-12))
+	if in.shown {
+		dots = in.buf
+		if r := []rune(in.buf); n > p.inner()-12 { // la fin, là où l'on écrit
+			dots = "…" + string(r[n-(p.inner()-13):])
+		}
+	}
 	line := p.accent("▌") + " " + dots + p.wrap("7", " ")
 	if n == 0 {
-		line += p.dim(" adresse du webhook")
+		line += p.dim(" " + in.hint)
 	}
 	out = append(out, p.bar(line))
 	if in.warn != "" {

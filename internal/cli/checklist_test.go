@@ -12,9 +12,9 @@ import (
 
 func pickCands() []*candidate {
 	db := stackSvc("app", "db", "postgres")
-	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	db.Excluded = "base de données sans version précise : avec le tag « latest »"
 	only := stackSvc("dbonly", "db", "postgres")
-	only.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	only.Excluded = "base de données sans version précise : avec le tag « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "dbonly", Services: []*stacks.Service{only}},
@@ -95,7 +95,7 @@ func TestPickListScreen(t *testing.T) {
 	got := strings.Join(l.lines(palette{}, 0), "\n")
 	for _, want := range []string{
 		" │  ↑↓ naviguer · Espace cocher · → services · m mode · d délai",
-		" │    [x] app        1 service    Prévenir    3 j    non suivi : db (base sans version précise)",
+		" │    [x] app        1 service    Prévenir           non suivi : db (base sans version précise)",
 		" │  > [x] edge       1 service    Installer   3 j",
 		" │  Ne peuvent pas être suivies :\n │        dbonly     base sans version précise",
 		" │  2 applications sélectionnées · 1 en installation automatique",
@@ -255,7 +255,7 @@ func groupedCands() []*candidate {
 	web, admin, migrate := stackSvc("boutique", "web", "ghcr.io/x/t:main"), stackSvc("boutique", "admin", "ghcr.io/x/t:main"), stackSvc("boutique", "migrate", "ghcr.io/x/m:1")
 	web.Group, admin.Group = "g1", "g1"
 	db := stackSvc("boutique", "db", "postgres:18")
-	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	db.Excluded = "base de données sans version précise : avec le tag « latest »"
 	return describeCandidates([]*stacks.Stack{
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
 		{Name: "boutique", Services: []*stacks.Service{db, migrate, web, admin}},
@@ -372,11 +372,20 @@ func TestSplitKeys(t *testing.T) {
 }
 
 // d fait tourner le délai de la ligne (3 j → 7 j → 14 j → 1 j) ; revenu à celui du dessus, plus de réglage à part.
-// Sur une ligne non cochée, d la coche d'abord (comme m).
+// Sans installation automatique, le délai n'est ni montré ni réglable.
 func TestPickListDelay(t *testing.T) {
 	cands := groupedCands()
 	edge, tl := cands[0], cands[1]
 	l := newPickList(cands, "3d")
+	screen := func() string { return strings.Join(l.lines(palette{}, 100), "\n") }
+	keys(l, "d")
+	if s := screen(); edge.delay != "" || strings.Contains(s, "3 j") || strings.Contains(s, "d délai") {
+		t.Fatalf("« Prévenir » : aucun délai (%q)\n%s", edge.delay, s)
+	}
+	keys(l, "m")
+	if s := screen(); strings.Count(s, "3 j") != 1 || !strings.Contains(s, "d délai") {
+		t.Fatalf("en automatique :\n%s", s)
+	}
 	keys(l, "d")
 	if edge.delay != "7d" {
 		t.Fatalf("d : %q", edge.delay)
@@ -390,10 +399,10 @@ func TestPickListDelay(t *testing.T) {
 		t.Fatalf("revenu au délai commun : %q", edge.delay)
 	}
 	keys(l, " ", "d")
-	if !edge.chosen || edge.delay != "" {
-		t.Fatalf("d sur une ligne décochée la coche seulement : %v %q", edge.chosen, edge.delay)
+	if edge.chosen || edge.delay != "" {
+		t.Fatalf("d sur une ligne décochée ne fait rien : %v %q", edge.chosen, edge.delay)
 	}
-	keys(l, "\x1b[B", "d", "\x1b[C", "\x1b[B", "d")
+	keys(l, " ", "\x1b[B", "m", "d", "\x1b[C", "\x1b[B", "d")
 	if tl.delay != "7d" || tl.subs[0].delay != "14d" {
 		t.Fatalf("pile %q, service %q", tl.delay, tl.subs[0].delay)
 	}
@@ -417,13 +426,13 @@ func TestInitWritesDelays(t *testing.T) {
 		if l.def != "7d" {
 			t.Errorf("délai commun de la liste : %q", l.def)
 		}
-		keys(l, "d", "\x1b[B", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d")
+		keys(l, "m", "d", "\x1b[B", "m", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d")
 	}, 2, 1)
 	if code := r.run("init", "--delai", "7d"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	got := r.read()
-	want := "[edge]\nmode = \"notify\"\ndelai = \"14d\"\n\n[boutique]\nmode = \"notify\"\n\n[boutique.migrate]\ndelai = \"14d\"\n\n[boutique.web]\ndelai = \"1d\"\n\n[boutique.admin]\ndelai = \"1d\"\n"
+	want := "[edge]\nmode = \"auto\"\ndelai = \"14d\"\n\n[boutique]\nmode = \"auto\"\n\n[boutique.migrate]\ndelai = \"14d\"\n\n[boutique.web]\ndelai = \"1d\"\n\n[boutique.admin]\ndelai = \"1d\"\n"
 	if !strings.Contains(got, "\ndelai = \"7d\"\n") || !strings.HasSuffix(got, want) {
 		t.Fatalf("fichier :\n%s", got)
 	}

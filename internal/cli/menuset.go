@@ -47,6 +47,11 @@ const (
 	keyURL     = "verifier_url"
 	keyCodes   = "codes_attendus"
 	keyTool    = "maj_dockbump"
+	keyGithub  = "lecture_github"
+	keyDelay   = "delai"
+	keyHours   = "fenetre"
+	keySecure  = "securite"
+	keyFast    = "delai_securite"
 )
 
 var modeOptions = []option{
@@ -58,11 +63,11 @@ var modeOptions = []option{
 var settingsList = []*setting{
 	{key: keyMode, label: "Mode", kind: kindEnum, def: "notify", stack: true, service: true, opts: modeOptions,
 		help: "Que faire quand une nouvelle version sort ?"},
-	{key: "delai", label: "Délai", kind: kindDuration, def: "3d", root: true, stack: true, service: true,
+	{key: keyDelay, label: "Délai", kind: kindDuration, def: "3d", root: true, stack: true, service: true,
 		opts: []option{{val: "1d"}, {val: "3d"}, {val: "7d"}, {val: "14d"}},
 		ask:  "Durée (exemples : 12h, 2d, 1w)",
 		help: "Temps d'attente avant une installation automatique. Si la version change entre-temps, l'attente recommence."},
-	{key: "fenetre", label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
+	{key: keyHours, label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
 		opts: []option{{"", "À toute heure", ""}, {val: "02:00-05:00"}},
 		ask:  "Plage horaire (exemple : 02:00-05:00)",
 		help: "Les installations automatiques ont lieu pendant cette plage seulement, à l'heure du serveur."},
@@ -82,11 +87,11 @@ var settingsList = []*setting{
 		help: "Que faire quand une nouvelle version de dockbump sort ?"},
 	{key: "garder_ancienne_image", label: "Conserver l'ancienne image", kind: kindBool, def: "false", root: true, stack: true, service: true,
 		help: "L'image précédente reste sur le disque après une mise à jour réussie."},
-	{key: "securite", label: "Correctifs de sécurité", kind: kindEnum, def: "rapide", root: true, stack: true, service: true, adv: true,
+	{key: keySecure, label: "Correctifs de sécurité", kind: kindEnum, def: "rapide", root: true, stack: true, service: true, adv: true,
 		opts: []option{{"alerte", "Délai normal", "le correctif attend aussi longtemps que les autres versions"},
 			{"rapide", "Délai réduit", "un correctif confirmé attend seulement le délai de sécurité"}},
 		help: "Délai appliqué quand une nouvelle version corrige une faille connue."},
-	{key: "delai_securite", label: "Délai de sécurité", kind: kindDuration, def: "6h", root: true, stack: true, service: true, adv: true,
+	{key: keyFast, label: "Délai de sécurité", kind: kindDuration, def: "6h", root: true, stack: true, service: true, adv: true,
 		opts: []option{{val: "1h"}, {val: "6h"}, {val: "12h"}, {val: "1d"}},
 		ask:  "Durée (exemples : 6h, 1d)",
 		help: "Temps d'attente avant l'installation automatique d'un correctif de sécurité."},
@@ -99,6 +104,9 @@ var settingsList = []*setting{
 		help: "Temps laissé au service pour redémarrer. Au-delà, la mise à jour est signalée en échec."},
 	{key: "notes", label: "Lire les notes de version", kind: kindBool, def: "true", root: true, stack: true, service: true, adv: true,
 		help: "Signale les notes de version qui parlent de sécurité."},
+	{key: keyGithub, label: "Lecture de GitHub", kind: kindDuration, def: "1h", root: true, adv: true,
+		opts: []option{{val: "1h"}, {val: "2h"}, {val: "3h"}, {val: "4h"}, {val: "6h"}, {val: "8h"}, {val: "12h"}, {val: "1d"}},
+		help: "Intervalle entre deux lectures des failles et des notes de version. La recherche des nouvelles versions reste faite toutes les heures."},
 	{key: "notes_ignorer", label: "Notes à ignorer", kind: kindList, stack: true, service: true, adv: true, none: "Aucune",
 		ask:  "Expression régulière (exemple : ^chore)",
 		help: "Les phrases qui correspondent à ces expressions ne sont pas signalées."},

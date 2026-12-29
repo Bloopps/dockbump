@@ -85,7 +85,7 @@ func TestMissingFileGivesAnEmptyState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "{\n \"advisories\": {},\n \"alerts\": {},\n \"errors\": {},\n \"holds\": [],\n \"images\": {},\n \"releases\": {},\n \"schema\": 5\n}"
+	const want = "{\n \"advisories\": {},\n \"alerts\": {},\n \"errors\": {},\n \"holds\": [],\n \"images\": {},\n \"releases\": {},\n \"schema\": 6\n}"
 	if string(data) != want {
 		t.Errorf("JSON d'un état vide :\n%s", data)
 	}
@@ -126,7 +126,7 @@ func TestOldStateKeepsImageAndFeedDataButForgetsNameKeyedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"schema": 5`) || !strings.Contains(string(data), `"traefik:v3.6"`) || len(want) == 0 {
+	if !strings.Contains(string(data), `"schema": 6`) || !strings.Contains(string(data), `"traefik:v3.6"`) || len(want) == 0 {
 		t.Errorf("réécriture :\n%s", data)
 	}
 }
@@ -243,7 +243,7 @@ func TestOldStateIsMigratedAndBackedUpOnFirstSave(t *testing.T) {
 	if b, err := os.ReadFile(p + ".v0.bak"); err != nil || string(b) != old {
 		t.Fatalf("sauvegarde : %q %v", b, err)
 	}
-	if b, _ := os.ReadFile(p); !strings.Contains(string(b), `"schema": 5`) {
+	if b, _ := os.ReadFile(p); !strings.Contains(string(b), `"schema": 6`) {
 		t.Fatalf("schema non écrit : %s", b)
 	}
 	// deuxième écriture : plus de sauvegarde, celle d'origine reste intacte
@@ -387,13 +387,13 @@ func TestJournalIsOmittedWhenEmptyAndRoundTrips(t *testing.T) {
 		t.Errorf("images vues : %v", r.Seen)
 	}
 	// un état écrit avant le journal se lit tel quel
-	if err := os.WriteFile(p, []byte(`{"schema": 5, "holds": []}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"schema": 6, "holds": []}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if o, err := Load(p); err != nil || len(o.Journal) != 0 || o.migratedFrom != -1 {
 		t.Errorf("état sans journal : %v %+v", err, o)
 	}
-	for _, bad := range []string{`{"schema": 5, "journal": null}`, `{"schema": 5, "journal": {"a": 1}}`, `{"schema": 5, "seen_images": []}`, `{"schema": 5, "issues": null}`, `{"schema": 5, "issues": {"a/b": null}}`} {
+	for _, bad := range []string{`{"schema": 6, "journal": null}`, `{"schema": 6, "journal": {"a": 1}}`, `{"schema": 6, "seen_images": []}`, `{"schema": 6, "issues": null}`, `{"schema": 6, "issues": {"a/b": null}}`} {
 		os.WriteFile(p, []byte(bad), 0o600)
 		if _, err := Load(p); err == nil {
 			t.Errorf("%s accepté", bad)
@@ -444,7 +444,7 @@ func TestMigration3To4ForgetsAdvisoryETags(t *testing.T) {
 }
 
 // Migration 4 -> 5 : les releases gardent désormais la ligne de rupture ; celles en cache ne l'ont pas : ETag et dates
-// oubliés (relecture complète), contenu gardé. Les avis ne sont pas concernés.
+// oubliés (relecture complète), contenu gardé.
 func TestMigration4To5ForgetsReleaseETags(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "state.json")
 	old := `{"schema": 4, "advisories": {"a/b": {"etag": "W/\"x\"", "fetched": 123, "ok": true, "items": []}},
@@ -459,8 +459,29 @@ func TestMigration4To5ForgetsReleaseETags(t *testing.T) {
 	if r := s.Releases["a/b"]; r.Etag != "" || r.Fetched != 0 || r.Full != 0 || !r.Ok || len(r.Items) != 1 {
 		t.Errorf("releases après migration : %+v", r)
 	}
-	if a := s.Advisories["a/b"]; a.Etag != `W/"x"` || a.Fetched != 123 {
-		t.Errorf("les avis ne sont pas concernés : %+v", a)
+	if a := s.Advisories["a/b"]; a.Etag != "" || a.Fetched != 0 || !a.Ok {
+		t.Errorf("avis : relus en entier par la migration 5 -> 6 : %+v", a)
+	}
+}
+
+// Migration 5 -> 6 : les avis sont découpés par branche à la lecture ; ceux en cache ne le sont pas : ETag et date oubliés
+// (relecture complète), contenu gardé. Les releases ne sont pas concernées.
+func TestMigration5To6ForgetsAdvisoryETags(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	old := `{"schema": 5, "advisories": {"a/b": {"etag": "W/\"x\"", "fetched": 123, "ok": true, "items": [{"cve": "", "id": "GHSA-2222-3333-4444", "pub": 1, "ranges": ["<= 9.0.1"], "sev": "high", "summary": "s", "withdrawn": false}]}},
+ "releases": {"a/b": {"etag": "W/\"r\"", "fetched": 124, "full": 120, "ok": true, "items": []}}}`
+	if err := os.WriteFile(p, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := s.Advisories["a/b"]; a.Etag != "" || a.Fetched != 0 || !a.Ok || len(a.Items) != 1 {
+		t.Errorf("avis après migration : %+v", a)
+	}
+	if r := s.Releases["a/b"]; r.Etag != `W/"r"` || r.Fetched != 124 || r.Full != 120 {
+		t.Errorf("les releases ne sont pas concernées : %+v", r)
 	}
 }
 
@@ -562,5 +583,40 @@ func TestPluginFailuresAreKeptOnceBoundedAndDroppedWhenReached(t *testing.T) {
 	}
 	if len(s.PluginFailed) != PluginFailMax || s.PluginFailedAt("x", "p", fmt.Sprint(PluginFailMax+2)) == 0 {
 		t.Fatalf("%d échecs gardés", len(s.PluginFailed))
+	}
+}
+
+func TestGithubCallsAreCountedOverTheLastHour(t *testing.T) {
+	s, err := Load(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.GithubCalled(0) != 0 || s.Github != nil {
+		t.Fatal("rien n'a été demandé")
+	}
+	const t0 = 1_800_000_000
+	for i := range int64(50) {
+		s.CountGithub(t0 + i)
+	}
+	if n := s.GithubCalled(t0 + 55*60); n != 50 {
+		t.Fatalf("55 min après : %d", n)
+	}
+	if n := s.GithubCalled(t0 + 59*60); n != 0 {
+		t.Fatalf("une heure après, à une minute près : %d", n)
+	}
+	s.CountGithub(t0 + 3600)
+	if n := len(s.Github.Calls); n != 1 {
+		t.Fatalf("les anciennes requêtes sont oubliées : %d entrées", n)
+	}
+	if n := s.GithubCalled(t0); n != 0 {
+		t.Fatalf("horloge reculée : %d", n)
+	}
+	s.Github.Late, s.Github.Lists = []string{"a/b/releases"}, 80
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(s.path)
+	if err != nil || r.Github == nil || r.Github.Lists != 80 || r.Github.Late[0] != "a/b/releases" || r.GithubCalled(t0+3600) != 1 {
+		t.Fatalf("relu : %+v, %v", r.Github, err)
 	}
 }

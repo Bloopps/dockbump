@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 3, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 7, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -19,7 +19,7 @@ const ICONS = {
   up: ["M12 19V5", "M6 11l6-6 6 6"], check: ["M5 12.500l4.500 4.500L19 7.500"], x: ["M6.500 6.500l11 11", "M17.500 6.500l-11 11"], pause: ["M9 6.500v11", "M15 6.500v11"], minus: ["M6.500 12h11"],
   warn: ["M12 4.500l8.500 14.500H3.500z", "M12 10.500v3.500", "M12 16.500v.01"], clock: ["M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M12 8v4.300l2.800 1.700"],
   eye: ["M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6z", "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z", "M4.500 4.500l15 15"],
-  power: ["M12 4v8", "M7.200 7.200a6.800 6.800 0 1 0 9.600 0"], copy: ["M9 9h11v11H9z", "M5 15V5h10"], out: ["M9 6h9v9", "M18 6L6.500 17.500"], chev: ["M6 9.500l6 6 6-6"],
+  power: ["M12 4v8", "M7.200 7.200a6.800 6.800 0 1 0 9.600 0"], out: ["M9 6h9v9", "M18 6L6.500 17.500"], chev: ["M6 9.500l6 6 6-6"],
 };
 function svg(tag, attrs) { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
 function icon(name, cls) {
@@ -73,11 +73,15 @@ function tick() {
 }
 
 // ── morceaux de texte ──────────────────────────────────────────────────────
+// une commande : un mot ne se coupe que s'il est plus long que la ligne ; un chemin, après « / » ou « = »
+const command = t => el("code", "tag cmd", t.split(" ").flatMap((w, i) => [i ? " " : null,
+  /[/=]/.test(w) ? el("span", "", w.split(/([/=])/).flatMap((x, k) => k % 2 ? [x, el("wbr")] : [x])) : el("span", "word", w)]));
 function parts(list) {
   const soon = (list.find(p => p.k === "in") || {}).at;
   return list.map(p => {
     switch (p.k) {
       case "tag": return el("span", "tag", p.t);
+      case "cmd": return command(p.t);
       case "link": return anchor(p.t, p.url);
       case "red": case "amber": case "green": return el("span", "c-" + p.k, tidy(p.t));
       case "br": return el("br");
@@ -89,106 +93,97 @@ function parts(list) {
 }
 // l'heure d'une installation n'a plus de sens une fois passée : « au prochain passage » suffit
 function until(e, sec) { e.dataset.until = sec * 1000; e.hidden = sec * 1000 <= now(); return e; }
-function sayLine(list, cls) {
+// un bouton qui ouvre la liste des failles d'une application, sur un de ses services et une de ses lignes
+function opens(b, id, app, who, label) { b.id = id; b.dataset.flaws = app; b.dataset.who = who || ""; b.dataset.label = label || ""; b.setAttribute("aria-haspopup", "dialog"); return b; }
+const hasFlaws = a => !!a.sheet && [a.sheet, ...(a.sheet.items || [])].some(x => (x.rows || []).some(r => r.vulns));
+// « Corrige 5 failles graves dans redis » : les mots qui annoncent des failles ouvrent leur liste
+function words(f, app, who) {
+  const i = f.findIndex(p => p.flaws), n = f.filter(p => p.flaws).length;
+  return i < 0 || !app ? parts(f) : [parts(f.slice(0, i)), opens(btn("words", parts(f.slice(i, i + n))), `f-${app}-${who || ""}`, app, who), parts(f.slice(i + n))].flat();
+}
+function sayLine(list, cls, app, who) {
   const soon = (list.flat().find(p => p.k === "in") || {}).at;
-  return el("span", cls || "say", list.map(f => { const s = el("span", "", parts(f)); return soon && f.every(p => p.k === "clock") ? until(s, soon) : s; }));
+  return el("span", cls || "say", list.map(f => { const s = el("span", "", words(f, app, who)); return soon && f.every(p => p.k === "clock") ? until(s, soon) : s; }));
 }
 // un lien ne sort que vers https, dans un nouvel onglet, sans rien dire d'où il vient
 function anchor(t, u) {
   if (!String(u || "").startsWith("https://")) return el("span", "", t);
   const a = el("a", "", el("span", "", t), icon("out")); a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer"; return a;
 }
+const chip = t => t ? [el("span", "tag", t), " "] : null;
 function version(a) {
   if (a.img) return el("span", "ver", "nouvelle image");
   if (a.to) return el("span", "ver", el("span", "nw", (a.from || "?") + " →"), " ", el("b", "nw", a.to));
-  return a.cur ? el("span", "ver", a.cur) : null;
+  return a.cur ? el("span", "ver", chip(a.tag), a.cur) : null;
 }
 
 // ── composants ─────────────────────────────────────────────────────────────
 const KIND = { fail: ["Problèmes", "x", "échec"], issue: ["Problèmes", "warn", "issue signalée"], grave: ["Sécurité", "shield", "faille grave"], sec: ["Sécurité", "shield", "faille"],
   new: ["Nouvelles versions", "up", "nouvelle version"], auto: ["Nouvelles versions", "clock", "installation prévue"], part: ["Suivi incomplet", "eye", "suivi incomplet"],
-  hold: ["Suivi incomplet", "pause", "en pause"], ok: ["À jour", "check", "à jour"] };
+  ask: ["Suivi incomplet", "eye", "failles à confirmer"], hold: ["Suivi incomplet", "pause", "en pause"], ok: ["À jour", "check", "à jour"] };
 const GROUPS = ["Problèmes", "Sécurité", "Nouvelles versions", "Suivi incomplet", "À jour"];
 const SEV = { critical: ["critique", "critiques"], high: ["grave", "graves"], medium: ["moyenne", "moyennes"], low: ["faible", "faibles"], unknown: ["non publiée", "non publiées"] };
-const sev = s => SEV[s] ? s : "unknown";
+const sev = s => SEV[s] ? s : "unknown", ORDER = Object.keys(SEV);
 
-function copyBox(c) {
-  const b = btn("", icon("copy", "i-copy"), icon("check", "i-ok")); b.id = nextId(); b.dataset.copy = c; b.setAttribute("aria-label", "Copier la commande");
-  return el("div", "cmd", el("code", "", c.split(/( )/).map(w => w !== " " && w.length < 25 ? el("span", "nw", w) : w)), b);
+// un titre de GitHub : ce qui est entre accents graves est du code
+function title(t) {
+  const d = el("div", "", String(t).split("`").map((s, i, all) => i % 2 ? (i < all.length - 1 ? el("code", "", s) : "`" + s) : s));
+  d.lang = "en"; return d;
 }
-function actBody(a) {
-  const out = a.cmds.map(copyBox);
-  if (a.then) out.push(el("div", "then", "puis ", a.then.flatMap((p, i) => i ? [el("i", "", "›"), " ", el("b", "nw", p), " "] : [el("b", "nw", p), " "])));
-  return out;
-}
-function actions(list) {
-  if (list.length === 1) return el("div", "", el("div", "do", tidy(list[0].label)), actBody(list[0]));
-  const id = nextId(), tabs = el("div", "tabs"), box = el("div", "", tabs); tabs.setAttribute("role", "tablist");
-  list.forEach((a, i) => {
-    const t = btn("", tidy(a.label)), p = el("div", "", actBody(a));
-    t.id = `${id}-${i}`; t.setAttribute("role", "tab"); t.setAttribute("aria-selected", String(!i)); t.setAttribute("aria-controls", `${id}-p${i}`); t.tabIndex = i ? -1 : 0;
-    p.id = `${id}-p${i}`; p.setAttribute("role", "tabpanel"); p.setAttribute("aria-labelledby", t.id); p.hidden = i > 0;
-    tabs.append(t); box.append(p);
-  });
-  return box;
-}
-function vulnPanel(v) {
-  const box = el("div", "panel");
-  for (const g of v.groups) {
-    const items = g.items || [], cited = g.cited || [];
-    if (g.version) box.append(el("div", "ph", (items.length + cited.length > 1 ? "Corrigées en " : "Corrigée en ") + g.version + (v.of ? " de " + v.of : ""), g.notes ? anchor("Notes", g.notes) : null));
-    for (const i of items) {
-      const title = el("div", "", i.title); title.lang = "en";
-      box.append(el("div", "vr", el("span", "sev s-" + sev(i.sev), SEV[sev(i.sev)][0]), el("div", "", title, i.dep ? el("div", "dep", "dans la dépendance " + i.dep) : null,
-        el("div", "ids", i.cve ? anchor(i.cve, i.cve_url) : null, i.ghsa ? anchor(i.ghsa, i.url) : null))));
-    }
-    if (cited.length) box.append(el("div", "vr", el("span", "sev s-unknown", SEV.unknown[cited.length > 1 ? 1 : 0]),
-      el("div", "", cited.length > 1 ? "Citées dans les notes, détail pas encore publié" : "Citée dans les notes, détail pas encore publié", el("div", "ids", cited.map(i => el("span", "", i))))));
-  }
-  return box;
-}
-function issuePanel(list) {
-  return el("div", "panel", list.map(i => {
-    const title = el("div", "", i.title); title.lang = "en";
-    return el("div", "vr", el("span", "sev s-issue", i.after ? "bug" : "ouverte"), el("div", "", title, el("div", "ids", anchor("#" + i.n, i.url), i.after ? el("span", "", "corrigé après " + i.after) : null)));
-  }));
-}
-function facts(rows) {
+// une faille ou une issue : son titre, puis « gravité · où · référence »
+const entry = (kind, head, word, ...refs) => el("li", "s-" + kind, head, el("div", "say", [el("b", "", word), ...refs].filter(Boolean).map(x => el("span", "", x))));
+// ses deux numéros ouvrent chacun leur page : cve.org et GitHub
+const num = (t, u) => { if (!t) return null; const a = anchor(t, u), s = a.querySelector("svg"); if (s) s.remove(); return a; };
+const flaw = (i, fix) => entry(sev(i.sev), title(i.title), SEV[sev(i.sev)][0], i.dep ? "dans " + i.dep : null, fix, num(i.cve, i.cve_url), num(i.ghsa, i.url));
+const cited = l => entry("unknown", el("div", "", (l.length > 1 ? "Citées" : "Citée") + " dans les notes, détail pas encore publié"), SEV.unknown[l.length > 1 ? 1 : 0], ...l);
+const issue = i => entry("issue", title(i.title), i.after ? "bug" : "ouverte", i.after ? "corrigé après " + i.after : null, anchor("#" + i.n, i.url));
+const size = g => (g.items || []).length + (g.cited || []).length, release = (v, g) => g.version + (v.of ? " de " + v.of : "");
+// les plus graves d'abord, avec la version qui les corrige
+const worst = v => v.groups.flatMap(g => (g.items || []).map(i => ({ i, fix: g.version ? "corrigée en " + release(v, g) : null })))
+  .sort((a, b) => ORDER.indexOf(sev(a.i.sev)) - ORDER.indexOf(sev(b.i.sev)));
+function facts(rows, app, who) {
   const dl = el("dl", "facts");
   for (const r of rows) {
-    if (r.issues) { dl.append(el("dd", "wide", issuePanel(r.issues))); continue; }
-    if (r.hist) { dl.append(el("dt", "", r.label), el("dd", "hist", r.hist.flatMap(h => [el("span", "", stamp(h.at * 1000, now())), el("span", "", tidy(h.text))]))); continue; }
-    if (!r.vulns) { dl.append(el("dt", "", r.label), el("dd", "", parts(r.parts || []))); continue; }
-    const by = {};
-    for (const g of r.vulns.groups) { for (const i of g.items || []) by[sev(i.sev)] = (by[sev(i.sev)] || 0) + 1; if (g.cited) by.unknown = (by.unknown || 0) + g.cited.length; }
-    const id = nextId(), sevs = Object.keys(SEV).filter(s => by[s]), chip = s => el("span", "sev s-" + s, by[s] + NB + SEV[s][by[s] > 1 ? 1 : 0]);
-    const b = btn("chips", sevs.slice(0, -1).map(chip), el("span", "last", chip(sevs.at(-1)), icon("chev", "chev")));
-    b.id = id + "-b"; b.setAttribute("aria-expanded", "false"); b.setAttribute("aria-controls", id); b.dataset.open = id;
-    const p = el("dd", "wide", vulnPanel(r.vulns)); p.id = id; p.hidden = true;
-    dl.append(el("dt", "", r.label), el("dd", "", b), p);
+    const answer = (cls, ...kids) => dl.append(el("dt", "", r.label), el("dd", cls, ...kids));
+    if (r.issues) { answer("", el("ul", "list", r.issues.map(issue))); continue; }
+    if (r.hist) { answer("hist", r.hist.flatMap(h => [el("span", "", stamp(h.at * 1000, now())), el("span", "", tidy(h.text))])); continue; }
+    if (!r.vulns) { answer("", parts(r.parts || [])); continue; }
+    const full = r.vulns.groups.filter(size), by = {}, add = (s, n) => { if (n) by[s] = (by[s] || 0) + n; };
+    if (full.length === 1 && size(full[0]) === 1) {                     // une seule faille : elle se lit tout de suite
+      const g = full[0], i = (g.items || [])[0]; answer("", el("ul", "list", i ? flaw(i, g.version ? "corrigée en " + release(r.vulns, g) : null) : cited(g.cited))); continue;
+    }
+    for (const g of full) { for (const i of g.items || []) add(sev(i.sev), 1); add("unknown", (g.cited || []).length); }
+    const id = nextId(), sevs = ORDER.filter(s => by[s]), count = s => el("span", "s-" + s, by[s] + NB + SEV[s][by[s] > 1 ? 1 : 0]);
+    const b = btn("count", sevs.slice(0, -1).map(count), el("span", "last", count(sevs.at(-1)), icon("chev", "chev")));
+    answer("", opens(b, id, app, who, r.label));
   }
   return dl;
 }
 function rest(list, plain) {
   return el("div", "rest", el("div", "rk", plain ? null : icon("check"), plain ? "Services" : "À jour"),
-    list.flatMap(s => [el("span", "rn", s.name), el("span", "ver", s.ver ? el("span", "nw", s.ver) : null, s.tag ? [" ", el("span", "tag", s.tag)] : null)]));
+    list.flatMap(s => [el("span", "rn", s.name), el("span", "ver", chip(s.tag), s.ver ? el("span", "nw", s.ver) : null)]));
 }
-function sheet(d, down) {
-  const keep = rows => (rows || []).filter(r => !(down && r.plan)), dl = rows => { const l = keep(rows); return l.length ? facts(l) : null; };
-  return el("div", "detail", d.acts ? actions(d.acts) : null,
-    d.items ? el("ul", "items", d.items.map(i => { const say = down && i.halt || i.say;
-      return el("li", "k-" + i.kind, el("div", "head", el("span", "it-n", icon(KIND[i.kind][1]), i.name), version(i)), say ? sayLine(say) : null, dl(i.rows), i.acts ? actions(i.acts) : null); })) : null,
-    dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
+// un service ou un plugin parmi plusieurs : une ligne, et le détail au toucher ; seul, son détail est déjà ouvert
+function item(i, alone, down, dl, app) {
+  const say = down && i.halt || i.say, more = dl(i.rows, i.name), fold = !alone && more;
+  const line = [icon(KIND[i.kind][1]), el("span", "head", el("span", "it-n", i.name), version(i)), say ? sayLine(say, "", app, i.name) : null, fold ? icon("chev", "chev") : null];
+  const body = more ? el("div", "it-d", more) : null, li = (...kids) => el("li", "k-" + i.kind, kids);
+  if (!fold) return li(el("div", "it", line), body);
+  const s = el("summary", "it", line), d = el("details", "", s, body); d.id = `${scope}-i-${i.name}`; s.id = d.id + "-s"; return li(d);
+}
+function sheet(d, down, app) {
+  const keep = rows => (rows || []).filter(r => !(down && r.plan)), dl = (rows, who) => { const l = keep(rows); return l.length ? facts(l, app, who) : null; };
+  return el("div", d.items ? "detail multi" : "detail", d.items ? el("ul", "items", d.items.map(i => item(i, d.items.length === 1, down, dl, app))) : null, dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
 }
 function row(a, down) {
   const [, ic, word] = KIND[a.kind], badge = el("span", "badge", icon(ic)), say = down && a.halt || a.say;
   if (isNew.has(a.name)) {
     const dot = el("span", "fresh"); dot.setAttribute("role", "img"); dot.setAttribute("aria-label", "nouveau depuis la dernière visite"); badge.append(el("span", "sr", word), dot);
   } else { badge.setAttribute("role", "img"); badge.setAttribute("aria-label", word); }
-  const line = [badge, el("span", "head", el("span", "name", a.name), version(a)), say ? sayLine(say) : null], cls = "row" + (say ? "" : " solo");
+  const line = [badge, el("span", "head", el("span", "name", a.name), version(a)), say ? sayLine(say, "", hasFlaws(a) ? a.name : null) : null], cls = "row" + (say ? "" : " solo");
   if (!a.sheet) return el("div", `app ${cls} k-${a.kind}`, line);
   scope = "app-" + a.name; uid = 0;
-  const sum = el("summary", cls, line, icon("chev", "chev")), d = el("details", "app k-" + a.kind, sum, sheet(a.sheet, down)); d.id = scope; sum.id = scope + "-s"; d.dataset.app = a.name;
+  const sum = el("summary", cls, line, icon("chev", "chev")), d = el("details", "app k-" + a.kind, sum, sheet(a.sheet, down, a.name)); d.id = scope; sum.id = scope + "-s"; d.dataset.app = a.name;
   return d;
 }
 function fold(list, alone, down) {
@@ -277,14 +272,16 @@ function plan(events, onCount) {
 }
 
 // ── page ───────────────────────────────────────────────────────────────────
-const app = document.getElementById("app"), says = document.getElementById("live"), fav = document.querySelector("link[rel=icon]");
+const app = document.getElementById("app"), fav = document.querySelector("link[rel=icon]");
 let data = null, raw = "", drawPlan = null, planCard = null, offline = 0, isNew = new Set(), opened = (Q.get("ouvert") || Q.get("open") || "").split(",").filter(Boolean);
 const FAV = { red: "#bd3028", sec: "#bd3028", amber: "#a86a0c", blue: "#1a55bf", green: "#1a7a43", grey: "#535d69" };
 function tab(title, tone, ic) {
   document.title = title;
   fav.setAttribute("href", "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="${SVG}" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="${FAV[tone] || FAV.grey}"/><g transform="translate(4 4)" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${(ICONS[ic] || []).map(d => `<path d="${d}"/>`).join("")}</g></svg>`));
 }
-const screen = (s, act) => { tab(s.title, s.tone, s.icon); scope = "ecran"; uid = 0; return [header({ ...s, parts: s.text ? [{ k: "text", t: s.text }] : null }), act ? el("div", "urgent", actions([act])) : null]; };
+// la commande utile quand il n'y a rien d'autre à faire : relancer, redémarrer, comprendre
+const order = c => el("p", "order", tidy(c.label + " :"), " ", parts([{ k: "cmd", t: c.cmd }]));
+const screen = (s, act) => { tab(s.title, s.tone, s.icon); scope = "ecran"; uid = 0; return [header({ ...s, parts: s.text ? [{ k: "text", t: s.text }] : null }), act ? order(act) : null]; };
 
 function draw() {
   drawPlan = planCard = null;
@@ -297,7 +294,7 @@ function draw() {
   const v = down ? { count: 1, tone: "red", icon: "power", title: "dockbump ne tourne plus" } : s.verdict;
   tab((v.count ? `(${v.count}) ` : "") + "Mises à jour", v.tone, v.icon);
   const h = header(v, down ? null : live("fresh", s.end));
-  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucune vérification depuis ", live("stale", s.end))); out.push(h, el("div", "urgent", actions([down])), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
+  if (down) { scope = "arret"; uid = 0; h.lastChild.append(el("p", "v-p", "Aucune vérification depuis ", live("stale", s.end))); out.push(h, order(down), el("p", "known", "Dernier état connu, ", live("clock", s.end))); } else out.push(h);
   for (const g of GROUPS) {
     if (g === "Sécurité" && s.plan && !down) {
       const n = el("span", "n"), sec = el("section", "", el("h2", "", "Installations prévues", n));
@@ -312,20 +309,17 @@ function draw() {
   return out;
 }
 
-// Redessine sans rien fermer : lignes ouvertes, onglets, failles dépliées, focus et position de lecture sont gardés.
+// Redessine sans rien fermer : lignes ouvertes, focus et position de lecture sont gardés.
 function render() {
-  const open = [...document.querySelectorAll("details[open][id]")].map(d => d.id), shown = [...document.querySelectorAll("[data-open][aria-expanded=true]")].map(b => b.id);
-  const tabs = [...document.querySelectorAll("[role=tab][aria-selected=true]")].map(t => [t.id, t.textContent]), focus = document.activeElement && document.activeElement.id;
+  const open = [...document.querySelectorAll("details[open][id]")].map(d => d.id);
+  const focus = document.activeElement && document.activeElement.id;
   const mark = scrollY > 0 && [...document.querySelectorAll(".app[id], .fold[id]")].find(e => e.offsetParent && e.getBoundingClientRect().bottom > 0), top = mark && mark.getBoundingClientRect().top;
   app.replaceChildren(...draw().filter(Boolean));
   const get = id => document.getElementById(id);
   for (const id of open) { const d = get(id); if (d && d.tagName === "DETAILS") d.open = true; }
-  for (const id of shown) { const b = get(id); if (b && b.dataset.open) toggle(b, true); }
-  for (const [id, text] of tabs) { const t = get(id); if (t && t.textContent === text) select(t); }
   if (opened.length) {
     const all = opened.includes("tout");
     document.querySelectorAll(all ? "details" : "details.app").forEach(d => { if (all || opened.includes(d.dataset.app)) { d.open = true; const f = d.closest(".fold"); if (f) f.open = true; } });
-    if (all) { document.querySelectorAll("[data-open]").forEach(b => toggle(b, true)); }
     opened = [];
   }
   if (drawPlan) drawPlan();
@@ -369,18 +363,32 @@ async function load() {
 }
 
 // ── gestes ─────────────────────────────────────────────────────────────────
-function copy(b) {
-  const done = () => { b.classList.add("ok"); says.textContent = "Commande copiée"; clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("ok"); says.textContent = ""; }, 1800); };
-  // en http sur le réseau local, la page n'est pas un « contexte sécurisé » : l'API moderne manque, l'ancienne suffit
-  const old = () => {
-    const t = document.createElement("textarea"); t.value = b.dataset.copy; t.style.position = "fixed"; t.style.opacity = "0"; document.body.append(t); t.select();
-    try { if (document.execCommand("copy")) done(); } catch (e) { /* rien copié : pas de coche */ }
-    t.remove(); b.focus({ preventScroll: true });
-  };
-  if (navigator.clipboard && isSecureContext) navigator.clipboard.writeText(b.dataset.copy).then(done, old); else old();
+// Le volet : toutes les failles d'une application, sur le côté, ou en bas sur téléphone. La page garde sa taille, quel que soit leur nombre.
+function openFlaws({ flaws: name, who, label }, from) {
+  const a = data.snapshot && data.snapshot.apps.find(x => x.name === name); if (!a || !hasFlaws(a) || document.querySelector(".flaws")) return;
+  const body = el("div", "f-body"); let total = 0, aim = null;
+  for (const u of [a.sheet, ...(a.sheet.items || [])]) {
+    const rows = (u.rows || []).filter(r => r.vulns), here = u !== a.sheet && u.name === who; if (!rows.length) continue;
+    if (u !== a.sheet) { const h = el("div", "f-who", el("h3", "", u.name), version(u)); body.append(h); if (here && !label) aim = h; }
+    for (const r of rows) {
+      const list = worst(r.vulns), noted = r.vulns.groups.flatMap(g => g.cited || []), n = list.length + noted.length, h = el("h4", "", r.label, el("span", "n", n));
+      if (label === r.label && (here || !who)) aim = h;
+      total += n; body.append(h, el("ul", "list", list.map(x => flaw(x.i, r.label.startsWith("Corrigée") ? null : x.fix)), noted.length ? cited(noted) : null));
+    }
+  }
+  const h = el("h2", "", name, el("small", "", plural(total, "faille"))), x = btn("f-x", icon("x")), d = el("dialog", "flaws", el("header", "", h, x), body);
+  h.id = "flaws-h"; d.setAttribute("aria-labelledby", h.id); x.setAttribute("aria-label", "Fermer");
+  x.addEventListener("click", () => d.close());
+  d.addEventListener("click", e => { if (e.target === d) d.close(); });   // un toucher à côté
+  d.addEventListener("close", () => {
+    d.remove(); if (history.state && history.state.flaws) history.back();
+    const b = document.getElementById(from); if (b) b.focus({ preventScroll: true });          // la page a pu être redessinée entre-temps
+  });
+  document.body.append(d); d.showModal(); history.pushState({ flaws: 1 }, "");                 // « retour » ferme le volet, pas la page
+  if (aim && aim !== body.firstChild) aim.scrollIntoView({ block: "start" });
 }
-function toggle(b, on) { b.setAttribute("aria-expanded", String(on)); document.getElementById(b.dataset.open).hidden = !on; }
-function select(t) { for (const b of t.parentElement.children) { const on = b === t; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; document.getElementById(b.getAttribute("aria-controls")).hidden = !on; } }
+if (history.state && history.state.flaws) history.replaceState(null, "");
+addEventListener("popstate", () => { const d = document.querySelector(".flaws"); if (d) d.close(); });
 const motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 function go(name) {                                          // de la frise à la ligne de l'application
   const d = document.getElementById("app-" + name); closePick(); if (!d) return;
@@ -389,9 +397,7 @@ function go(name) {                                          // de la frise à l
 }
 document.addEventListener("click", e => {
   const q = s => e.target.closest(s); let b;
-  if (b = q("[data-copy]")) return copy(b);
-  if (b = q("[role=tab]")) return select(b);
-  if (b = q("[data-open]")) return toggle(b, b.getAttribute("aria-expanded") !== "true");
+  if (b = q("[data-flaws]")) { e.preventDefault(); return openFlaws(b.dataset, b.id); }       // dans la ligne : sans ouvrir la fiche
   if (b = q("[data-go]")) return go(b.dataset.go);
   if (b = q(".app[open] > summary")) { const d = b.parentElement; if (d.getBoundingClientRect().top < 0) requestAnimationFrame(() => d.scrollIntoView({ block: "start" })); return; }   // fermée d'en bas : on reste sur elle
   if (!q(".pick")) closePick();
@@ -399,9 +405,7 @@ document.addEventListener("click", e => {
 app.addEventListener("click", () => {});                     // Safari sur iPhone : un toucher hors d'un bouton n'arrive à document que si un parent écoute
 function closePick() { document.querySelectorAll(".pick").forEach(p => { p.hidden = true; }); document.querySelectorAll(".slot").forEach(s => s.setAttribute("aria-expanded", "false")); }
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") return closePick();
-  const t = e.target.closest && e.target.closest("[role=tab]"), step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-  if (t && step) { const l = [...t.parentElement.children], n = l[(l.indexOf(t) + step + l.length) % l.length]; select(n); n.focus(); e.preventDefault(); }
+  if (e.key === "Escape") closePick();
 });
 let rz, minute = 0;
 addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => drawPlan && drawPlan(), 80); });

@@ -33,11 +33,40 @@ func (p palette) styled(log func(string)) func(string) {
 	}
 }
 
+// edge : la marge de tout ce qui s'écrit au terminal, celle du bord gauche des cadres.
+func (p palette) edge() string {
+	if p.tty {
+		return " "
+	}
+	return ""
+}
+
+// indented donne cette marge à chaque ligne d'un texte.
+func (p palette) indented(s string) string {
+	lines := strings.SplitAfter(s, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			lines[i] = p.edge() + l
+		}
+	}
+	return strings.Join(lines, "")
+}
+
+// aligned donne cette marge à ce qui est écrit tel quel. Un texte qui en a déjà une n'est pas décalé.
+func (p palette) aligned(log func(string)) func(string) {
+	return func(s string) {
+		if !strings.HasPrefix(ansi.ReplaceAllString(s, ""), " ") {
+			s = p.indented(s)
+		}
+		log(s)
+	}
+}
+
 func (p palette) message(mark, msg string) string {
 	var out []string
-	first, margin := mark+" ", "  "
+	first, margin := p.edge()+mark+" ", p.edge()+"  "
 	if mark == "" {
-		first, margin = "", ""
+		first, margin = p.edge(), p.edge()
 	}
 	for _, line := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
 		if cmd, ok := strings.CutPrefix(line, "  "); ok {
@@ -46,7 +75,7 @@ func (p palette) message(mark, msg string) string {
 		}
 		width := 0
 		if p.width > 0 {
-			width = max(20, min(p.width-1, wideFrame)-2)
+			width = max(20, min(p.width-1, wideFrame)-2-len(p.edge()))
 		}
 		for _, l := range wrapWords(line, width) {
 			out = append(out, first+l)

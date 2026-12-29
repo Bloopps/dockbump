@@ -36,6 +36,7 @@ type removal struct {
 	what  string
 	paths []string // fichiers, liens, ou dossiers entiers de l'outil
 	dirs  []string // dossiers supprimés seulement s'ils sont vides à la fin
+	data  bool     // réglages et historique : la question permet de les garder
 }
 
 type uninstallPlan struct {
@@ -95,6 +96,16 @@ func matchAny(patterns []string, name string) bool {
 // planUninstall relève ce qui est installé. Rien n'est modifié ici.
 func planUninstall(env *Env, p paths.Paths, keepData bool) (uninstallPlan, error) {
 	var pl uninstallPlan
+	copies := removal{what: "anciennes copies du programme"} // faites à la main avant d'en installer une autre version
+	baks, _ := filepath.Glob(env.InstallBin + ".bak-*")
+	for _, b := range baks {
+		if fi, err := os.Lstat(b); err == nil && fi.Mode().IsRegular() {
+			copies.paths = append(copies.paths, b)
+		} else {
+			pl.kept = append(pl.kept, b)
+		}
+	}
+	pl.add(copies)
 	units := removal{what: "services systemd"}
 	for _, u := range providedUnits() {
 		path := filepath.Join(env.UnitDir, u.name)
@@ -136,7 +147,7 @@ func planUninstall(env *Env, p paths.Paths, keepData bool) (uninstallPlan, error
 		if err != nil {
 			return pl, err
 		}
-		grp := removal{what: d.what, paths: own}
+		grp := removal{what: d.what, paths: own, data: true}
 		if present(d.dir) && len(other) == 0 {
 			grp.dirs = []string{d.dir}
 		}
@@ -159,12 +170,53 @@ func (pl *uninstallPlan) add(r removal) {
 
 func (pl *uninstallPlan) empty() bool { return len(pl.groups)+len(pl.binary) == 0 }
 
-func (pl *uninstallPlan) show(pal palette, log func(string)) {
-	pal = pal.screen(pal.width, wideFrame)
+// optional : l'aperçu contient des réglages ou un historique que l'on peut encore choisir de garder.
+func (pl *uninstallPlan) optional() bool {
+	return slices.ContainsFunc(pl.groups, func(r removal) bool { return r.data })
+}
+
+// agreed demande l'accord, et au terminal s'il faut garder les réglages et l'historique. Sans réponse claire, rien n'est supprimé.
+// Hors terminal, un simple oui ou non : --keep-data fait le choix.
+func (pl *uninstallPlan) agreed(env *Env, pal palette, keepData bool, log func(string)) (ok, keep bool) {
+	pr := newPrompter(env)
+	if !env.IsTerminal(env.Stdin) {
+		question := "Supprimer définitivement dockbump, ses réglages et son historique ?"
+		if keepData {
+			question = "Supprimer dockbump en conservant les réglages et l'historique ?"
+		}
+		return pr.yes(question), keepData
+	}
+	pal.flat, pal.task = true, "désinstallation"
+	all, keeping, cancel := reply{label: "Désinstaller"}, reply{"Garder les réglages et l'historique", "un prochain init les reprend"}, reply{label: "Annuler"}
+	c := &choice{title: "Désinstaller dockbump", opts: []reply{all, cancel}}
+	switch {
+	case keepData:
+		c.text = []string{"Les réglages et l'historique sont gardés. Un prochain init les reprend."}
+	case pl.optional():
+		c.text = []string{"Les réglages comprennent l'adresse de notification et les jetons enregistrés."}
+		c.opts = []reply{{"Tout supprimer", "réglages et historique compris"}, keeping, cancel}
+	}
+	c.cur = len(c.opts) - 1
+	if !pal.tty {
+		log("")
+	}
+	err := c.ask(env, pal, pr, log)
+	log("") // sépare l'aperçu du résultat
+	if err != nil || c.cur == len(c.opts)-1 {
+		return false, keepData
+	}
+	return true, keepData || c.cur == 1
+}
+
+// show montre ce qui sera supprimé. choose : une question suivra, qui permet de garder les réglages et l'historique.
+func (pl *uninstallPlan) show(pal palette, choose bool, log func(string)) {
+	pal = pal.screen(pal.width, frameWidth) // comme la question, juste en dessous
 	log(pal.titled(pal.amber(), "À supprimer", ""))
 	log(pal.bar(""))
 	section := func(what string, paths, dirs []string) {
-		log(pal.bar(textutil.UpperFirst(what)))
+		for _, l := range wrapWords(textutil.UpperFirst(what), pal.text()) {
+			log(pal.bar(l))
+		}
 		for _, l := range append(append([]string{}, paths...), dirs...) {
 			log(pal.bar("  " + pal.dim(l)))
 		}
@@ -173,7 +225,11 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 		section("programme dockbump", pl.binary, nil)
 	}
 	for _, g := range pl.groups {
-		section(g.what, g.paths, g.dirs)
+		what := g.what
+		if g.data && choose {
+			what += " (au choix)"
+		}
+		section(what, g.paths, g.dirs)
 	}
 	if len(pl.cache) > 0 {
 		section("certificat de la page web", pl.cache, nil)
@@ -186,19 +242,9 @@ func (pl *uninstallPlan) show(pal palette, log func(string)) {
 		}
 		log(pal.end(""))
 	}
-	margin := ""
-	if pal.frame {
-		margin = " " // aligné sur les cadres
-	}
-	for _, l := range wrapWords("Vos conteneurs, vos images et vos fichiers compose ne sont pas modifiés.", less(pal.width, 2)) {
-		log(margin + l)
-	}
+	log(pal.message("", "Vos conteneurs, vos images et vos fichiers compose ne sont pas modifiés."))
 	if len(pl.binary) > 0 {
-		first := pal.warn("⚠") + " "
-		for _, l := range wrapWords("La commande « dockbump » n'existera plus. Pour l'utiliser de nouveau, il faudra la réinstaller.", less(pal.width, 4)) {
-			log(margin + first + l)
-			first = "  "
-		}
+		log(pal.caution("La commande « dockbump » n'existera plus. Pour l'utiliser de nouveau, il faudra la réinstaller."))
 	}
 }
 
@@ -252,18 +298,17 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 		log("dockbump n'est pas installé. Il n'y a rien à supprimer.")
 		return 0, nil
 	}
-	pl.show(pal, plain)
+	pl.show(pal, !sub.flags["--yes"] && env.IsTerminal(env.Stdin), plain)
 	if g.dryRun {
 		log("Simulation : rien n'a été supprimé.")
 		return 0, nil
 	}
-	question := "Supprimer définitivement dockbump, ses réglages et son historique ?"
-	if keepData {
-		question = "Supprimer dockbump en conservant les réglages et l'historique ?"
-	}
-	if !sub.flags["--yes"] && !newPrompter(env).yes(question) {
-		log("Rien n'a été supprimé.")
-		return 0, nil
+	if !sub.flags["--yes"] {
+		var ok bool
+		if ok, keepData = pl.agreed(env, pal, keepData, plain); !ok {
+			log("Rien n'a été supprimé.")
+			return 0, nil
+		}
 	}
 	if present(p.StateDir) {
 		unlock, err := lock(p.Lock) // une mise à jour en cours ne doit pas être coupée
@@ -275,9 +320,9 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 			return 0, err
 		}
 		defer unlock()
-		if pl, err = planUninstall(env, p, keepData); err != nil { // le verrou vient peut-être d'être créé
-			return 0, err
-		}
+	}
+	if pl, err = planUninstall(env, p, keepData); err != nil { // selon la réponse ; et le verrou vient peut-être d'être créé
+		return 0, err
 	}
 	run := env.NewRunner(false, func(string) {})
 	if err := stopUnits(run, pl.units, log); err != nil {
@@ -320,10 +365,10 @@ func uninstallCmd(env *Env, g globals, sub subArgs, log func(string)) (int, erro
 	if env.Binary != "" && env.Binary != env.InstallBin && present(env.Binary) {
 		log("Le fichier que vous venez de lancer n'a pas été supprimé : " + env.Binary)
 	}
-	log("✓ dockbump est désinstallé. Vos applications ne sont plus vérifiées ni mises à jour.")
+	done := "✓ dockbump est désinstallé. Vos applications ne sont plus vérifiées ni mises à jour."
 	if len(pl.kept) > 0 {
-		log("Conservé : " + strings.Join(pl.kept, ", "))
+		done += "\nConservé : " + strings.Join(pl.kept, ", ")
 	}
-	log("Pour le réinstaller :\n  https://github.com/" + selfupdate.Repo + "#installation")
+	log(done + "\nPour le réinstaller :\n  https://github.com/" + selfupdate.Repo + "#installation")
 	return 0, nil
 }

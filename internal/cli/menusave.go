@@ -172,7 +172,7 @@ func (m *menu) autoServices(key string, before bool) map[string]string {
 			if len(names) > 1 {
 				label += "/" + n
 			}
-			d, h := settingOf("delai"), settingOf("fenetre")
+			d, h := settingOf(keyDelay), settingOf(keyHours)
 			out[label] = "après " + d.show(m.value(vs, sc, d)) + ", " + lowerFirst(h.show(m.value(vs, sc, h)))
 		}
 	}
@@ -205,7 +205,7 @@ func (m *menu) summary(p palette) []string {
 	for _, c := range m.changesOf(target{}) {
 		root = append(root, c.String())
 	}
-	section("Toutes les applications", root)
+	section(commonLabel, root)
 	for _, st := range m.stacks {
 		section(st.name, m.stackChanges(st))
 	}
@@ -239,6 +239,17 @@ func (m *menu) removed() []string {
 	var out []string
 	for _, st := range m.stacks {
 		if st.orig && !st.on {
+			out = append(out, st.name)
+		}
+	}
+	return out
+}
+
+// added : les piles que ce menu commence à suivre.
+func (m *menu) added() []string {
+	var out []string
+	for _, st := range m.stacks {
+		if st.on && !st.orig {
 			out = append(out, st.name)
 		}
 	}

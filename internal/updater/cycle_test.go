@@ -3,11 +3,13 @@ package updater
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Bloopps/dockbump/internal/dockerx"
 	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/page"
 )
 
 // ── TestCycle ───────────────────────────────────────────────────────────────
@@ -373,6 +375,28 @@ func TestModes_Skips(t *testing.T) {
 	b.eq(len(b.world.Ups), 0)
 }
 
+// Avec le stockage containerd, une image construite sur le serveur porte une empreinte, comme une image privée : Docker dit laquelle des deux.
+func TestModes_AnImageBuiltHereIsNotTakenForAPrivateOne(t *testing.T) {
+	for _, built := range []bool{true, false} {
+		b := newBase(t)
+		b.traefik()
+		b.world.FailRegistry["traefik:v3.6"] = true
+		b.absent = map[string]bool{"traefik:v3.6": true}
+		b.world.Built = map[string]bool{"traefik:v3.6": built}
+		u := b.make([]M{svc(nil)}, mk{Tool: "regctl", PageDir: b.pageDir(), DockerConfig: "/var/lib/dockbump/docker"})
+		b.eq(b.cycle(u, true), 0)
+		v := u.View()
+		b.eq(len(v.Check), map[bool]int{true: 0, false: 1}[built], "connexion conseillée")
+		b.eq(facts(v.Excluded), map[bool]string{true: "|traefik|image locale, absente des registres", false: ""}[built])
+		b.eq(strings.Contains(b.logtext(), "Service non vérifié"), !built, "signalée")
+		s := b.snap(u, false)
+		b.eq(len(s.Apps), map[bool]int{true: 0, false: 1}[built])
+		if built {
+			b.eq(s.Off.Items, []page.OffItem{{Name: "traefik", Why: "Image locale, absente des registres"}})
+		}
+	}
+}
+
 // Un service suivi qui n'a plus de conteneur, même arrêté (down partiel) : erreur signalée une fois, pas « ignoré ».
 func TestModes_MissingContainerIsAnErrorReportedOnce(t *testing.T) {
 	b := newBase(t)
@@ -397,7 +421,7 @@ func TestModes_FloatingTagWarning(t *testing.T) {
 	b.world.Add("x", "/s/x", "x", "app:latest", 1)
 	u := b.make([]M{svcN("x", "/s/x", "x", nil)})
 	b.cycle(u, true)
-	b.in("flottante", b.logtext())
+	b.in("flottant", b.logtext())
 }
 
 func TestModes_RegctlBackend(t *testing.T) {

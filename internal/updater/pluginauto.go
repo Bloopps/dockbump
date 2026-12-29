@@ -241,8 +241,8 @@ func (u *Updater) issuesPeriod(repo string, since int64) int64 {
 	return since
 }
 
-// pluginIssues lit les issues du dépôt mises à jour depuis since (cache, ETag, au plus une lecture par
-// advisory_poll). ok : liste lue pour cette période ; more : la page était pleine, il peut en manquer.
+// pluginIssues lit les issues du dépôt mises à jour depuis since (cache, ETag, une lecture par
+// intervalle). ok : liste lue pour cette période ; more : la page était pleine, il peut en manquer.
 func (u *Updater) pluginIssues(repo string, since int64) (items []textutil.Issue, ok, more bool) {
 	if rec := u.state.Issues[repo]; rec != nil && rec.Since != since {
 		delete(u.state.Issues, repo) // autre période : relue en entier
@@ -250,14 +250,14 @@ func (u *Updater) pluginIssues(repo string, since int64) (items []textutil.Issue
 	raw := 0
 	count := func(v any) (textutil.Issue, bool) { raw++; return textutil.CompactIssue(v) }
 	path := "issues?state=all&per_page=" + fmt.Sprint(maxIssuesPage) + "&since=" + url.QueryEscape(time.Unix(since, 0).UTC().Format(issueTimeFmt))
-	items = pollFeed(u, u.state.Issues, repo, path, count, "lecture des issues", nil, []int{403, 429}, func(f *state.Feed[textutil.Issue]) {
+	items = pollFeed(u, u.state.Issues, repo, path, count, "lecture des issues", nil, func(f *state.Feed[textutil.Issue]) {
 		f.Since = since
 		if raw > 0 { // réponse complète (pas « inchangée ») : la page était-elle pleine ?
 			f.More = raw >= maxIssuesPage
 		}
 	})
 	rec := u.state.Issues[repo]
-	if rec == nil || !rec.Ok || rec.Err != 0 || rec.Since != since {
+	if rec == nil || !rec.Ok || rec.Failed() || rec.Since != since {
 		return nil, false, false
 	}
 	return items, true, rec.More

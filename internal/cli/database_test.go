@@ -52,7 +52,7 @@ func TestPickListPutsADatabaseInAutoByName(t *testing.T) {
 	if effective(notes, notes.subs[0]) != "auto" {
 		t.Fatal("m sur la base")
 	}
-	if got := initText(l.rows, "2026-01-01", "3d", ""); !strings.Contains(got, "[notes.db]\nmode = \"auto\"\n") {
+	if got := initText(l.rows, "2026-01-01", "3d", "", ""); !strings.Contains(got, "[notes.db]\nmode = \"auto\"\n") {
 		t.Fatalf("à son nom :\n%s", got)
 	}
 	keys(l, "m", "m") // ne rien faire, puis prévenir : comme sans réglage
@@ -63,7 +63,7 @@ func TestPickListPutsADatabaseInAutoByName(t *testing.T) {
 		t.Fatal("rien en auto")
 	}
 	keys(l, "\x1b[B", "\x1b[B", "m") // une pile faite d'une seule base
-	if !alone.hasAuto() || !strings.Contains(initText(l.rows, "2026-01-01", "3d", ""), "[seule.db]\nmode = \"auto\"\n") {
+	if !alone.hasAuto() || !strings.Contains(initText(l.rows, "2026-01-01", "3d", "", ""), "[seule.db]\nmode = \"auto\"\n") {
 		t.Fatalf("m vaut pour la base, à son nom : %+v", *alone.subs[0])
 	}
 	keys(l, "m")

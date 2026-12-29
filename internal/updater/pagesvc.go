@@ -156,6 +156,7 @@ type pageSvc struct {
 	words       []string // motifs forts des notes que la nouvelle image prendra
 	bump        *tagBump // version que l'étiquette du compose ne prendra jamais (nil : rien à changer)
 	major       *NewerRelease
+	majorTag    string // tag qui donne cette majeure ("" : inconnu)
 	last        *state.JournalEntry
 	gap, repo   string // ce qui manque pour un suivi complet, et le dépôt concerné
 	others      []string
@@ -164,6 +165,7 @@ type pageSvc struct {
 // tagBump : une version à prendre en changeant l'étiquette du compose.
 type tagBump struct {
 	to, url string
+	tag     string   // tag à écrire dans le compose, vérifié sur le registre ("" : rien de sûr à proposer)
 	major   bool     // autre version majeure
 	fixed   []Vuln   // failles que cette version corrige et que l'étiquette ne corrigera pas
 	words   []string // motifs forts des notes entre les deux
@@ -264,6 +266,13 @@ func (u *Updater) pageFacts(e *Eval) *pageSvc {
 	}
 	s.major = e.TagWatch.Major
 	s.bump = u.tagBumpOf(s, loose)
+	if s.major != nil {
+		if s.bump != nil && s.bump.to == stripV(s.major.Tag) {
+			s.major = nil // le changement de tag proposé la donne déjà
+		} else {
+			s.majorTag, _ = u.nextTag(e, s.major.Tag)
+		}
+	}
 	return s
 }
 
@@ -313,6 +322,18 @@ func (u *Updater) tagBumpOf(s *pageSvc, current string) *tagBump {
 		}
 		return b
 	}
+	// withTag complète avec le tag à écrire : il peut donner une version plus récente que celle qui suffisait (« 9 » donne la 9.2)
+	withTag := func(b *tagBump) *tagBump {
+		tag, version := u.nextTag(s.e, b.to)
+		if tag == "" {
+			return b
+		}
+		if version != b.to {
+			b = bump(version, u.releaseLink(s.e, version))
+		}
+		b.tag = tag
+		return b
+	}
 	if st := s.e.TagWatch.Stale; st != nil {
 		b := bump(st.Tag, st.URL)
 		if b.major { // la dernière de la même majeure suffit, si elle corrige autant de failles
@@ -322,12 +343,12 @@ func (u *Updater) tagBumpOf(s *pageSvc, current string) *tagBump {
 				}
 				if near := bump(r.r.Tag, page.ReleaseURL(r.repo, r.r.Tag)); len(near.fixed) == len(b.fixed) {
 					s.major = st
-					return near
+					return withTag(near)
 				}
 				break
 			}
 		}
-		return b
+		return withTag(b)
 	}
 	form := registry.TagForm(s.tag)
 	if form != registry.TagMinor && form != registry.TagMajor {
@@ -337,7 +358,7 @@ func (u *Updater) tagBumpOf(s *pageSvc, current string) *tagBump {
 	for _, v := range left {
 		ver := vulnFixVersion(v)
 		fix, ok := textutil.ParseReleaseVersion(ver)
-		if !ok || (fix[0] == cur[0] && (form == registry.TagMajor || fix[1] == cur[1])) {
+		if !ok || tagGives(s.tag, cur, fix) {
 			continue // corrigée dans la branche suivie : l'étiquette la prendra
 		}
 		if fix.Compare(need) > 0 {
@@ -345,12 +366,13 @@ func (u *Updater) tagBumpOf(s *pageSvc, current string) *tagBump {
 		}
 	}
 	if needed != "" {
-		return bump(needed, u.releaseLink(s.e, needed))
+		return withTag(bump(needed, u.releaseLink(s.e, needed)))
 	}
 	if m := s.e.TagWatch.Major; m != nil && len(left) == 0 {
 		words := strongWords(s.rels, func(r relRef) bool { return r.v[0] > cur[0] })
 		if b := bump(m.Tag, m.URL); len(words) > 0 {
 			b.words = words
+			b.tag, _ = u.nextTag(s.e, m.Tag)
 			return b
 		}
 	}

@@ -38,25 +38,31 @@ func (u *Updater) detectRepos(evals []*Eval) {
 			continue
 		}
 		prev := u.state.Repos[svc.Name]
-		if halted || prev != nil && prev.Digest == e.OldDigest && u.now()-prev.At < repoKeep(prev.Level) {
+		fresh := prev != nil && prev.Digest == e.OldDigest && u.now()-prev.At < repoKeep(prev.Level)
+		if halted || fresh || !u.mayAsk() { // la recherche s'étale aussi : le reste à la prochaine vérification
 			if prev != nil {
 				e.useRepo(prev)
+			}
+			if !fresh {
+				u.quota().repos++
 			}
 			continue
 		}
 		res, err := u.resolveRepo(e)
 		if err != nil {
 			u.log(fmt.Sprintf("  %s : dépôt GitHub non vérifié (%s), nouvel essai à la prochaine vérification", svc.Name, textutil.CleanText(err.Error(), 150)))
-			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "dépôt GitHub non vérifié (" + textutil.CleanText(err.Error(), 150) + "). Nouvel essai à la prochaine vérification"})
 			if prev != nil {
 				e.useRepo(prev)
 			}
 			var ge *sources.GitHubError
-			if errors.As(err, &ge) && ge.Throttled() {
+			if errors.As(err, &ge) && ge.Throttled() { // dit en une ligne (githubFacts)
 				halted = true
+				u.quota().repos++
+				u.quota().stopped = true
 				u.log("  détection des dépôts GitHub suspendue jusqu'à la prochaine vérification (un jeton GitHub relève la limite de débit)")
-				u.add(secCheck, Fact{Mark: MarkWarn, Who: "GitHub", Text: "limite de requêtes atteinte. La recherche des dépôts reprendra à la prochaine vérification"})
+				continue
 			}
+			u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "dépôt GitHub non vérifié (" + textutil.CleanText(err.Error(), 150) + "). Nouvel essai à la prochaine vérification"})
 			continue
 		}
 		rec := &state.Repo{At: u.now(), Digest: e.OldDigest, Level: string(res.Level), Repo: res.Repo, Source: res.Source, Others: res.Others}
@@ -89,13 +95,12 @@ func (u *Updater) resolveRepo(e *Eval) (sources.Result, error) {
 	if len(cands) == 0 {
 		return sources.Result{Level: sources.None}, nil
 	}
-	return sources.Resolve(u.ghPath, cands, u.currentVersion(e, false))
+	return sources.Resolve(u.ghPath, e.Ref, cands, u.currentVersion(e, false))
 }
 
 // ghPath lit l'API GitHub (même adresse et même jeton que les avis).
 func (u *Updater) ghPath(path string) (int, any) {
-	st := u.cfg.Settings
-	code, body, _ := u.ghGet(st.GithubAPI+path, readTokenFile(st.GithubTokenFile), "")
+	code, body, _ := u.askGithub(path, "")
 	return code, body
 }
 

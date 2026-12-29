@@ -16,7 +16,7 @@ const (
 // cause (minuteur arrêté, service en échec avant d'écrire, machine éteinte) : la commande donnée la montre. Sans heure prévue
 // (minuteur arrêté ou illisible à ce moment-là), c'est l'âge de l'instantané qui décide, au-delà de 2 h. Le code de sortie 1
 // d'un passage est un service en erreur, dit dans la liste. snap nil : aucun passage encore, l'écran le dit.
-func downFor(now int64, snap *page.Snapshot) *page.Command {
+func downFor(now int64, snap *page.Snapshot) *Command {
 	if snap == nil {
 		return nil
 	}
@@ -27,5 +27,5 @@ func downFor(now int64, snap *page.Snapshot) *page.Command {
 	} else if now-snap.End <= staleAfter {
 		return nil
 	}
-	return &page.Command{Label: "Voir pourquoi", Cmds: []string{cmdStatus}}
+	return &Command{"Voir pourquoi", cmdStatus}
 }

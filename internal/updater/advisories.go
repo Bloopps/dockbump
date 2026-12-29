@@ -16,6 +16,7 @@ import (
 
 // Délais de la mémoire des avis de la base globale.
 const (
+	globalReread    = 86400
 	globalMissRetry = 86400 // avis non publié (404) : redemandé au plus une fois par jour
 	globalKeep      = 30 * 86400
 	// maxGlobalLookups borne les requêtes de la base globale par passage : un identifiant au-delà reste « cité »,
@@ -82,13 +83,12 @@ const (
 )
 
 // globalAdvisory cherche un avis (GHSA) dans la base globale de GitHub : `GET /advisories/<GHSA>`. Mémorisé comme
-// les flux : ETag, relu au plus une fois par `advisory_poll` ; un 404 est gardé un jour. Un échec garde l'ancien
+// les flux : ETag, relu une fois par jour (un avis publié change peu) ; un 404 est gardé un jour. Un échec garde l'ancien
 // contenu et réessaie plus tard. Seul un identifiant de forme valide entre dans l'adresse.
 func (u *Updater) globalAdvisory(id string) (textutil.Advisory, globalStatus) {
 	if id = ghsaKey(id); id == "" {
 		return textutil.Advisory{}, globalUnknown
 	}
-	st := u.cfg.Settings
 	cache := u.state.GlobalAdvisories
 	rec := cache[id]
 	if rec == nil {
@@ -106,21 +106,23 @@ func (u *Updater) globalAdvisory(id string) (textutil.Advisory, globalStatus) {
 	}
 	age := now - rec.Fetched
 	switch {
-	case rec.Ok && age < st.AdvisoryPoll:
+	case rec.Ok && age < globalReread:
 		return result(rec)
 	case rec.Err == 404 && age < globalMissRetry:
 		return result(rec)
-	case !rec.Ok && (rec.Err == 403 || rec.Err == 429) && age < st.AdvisoryPoll:
-		return result(rec) // limite de débit : on attend aussi l'intervalle
+	case rec.Tried != 0 && now-rec.Tried < githubRetry:
+		return result(rec) // limite de débit : on n'insiste pas
+	case !u.mayAsk():
+		return result(rec) // à la prochaine vérification
 	}
 	etag := ""
 	if rec.Ok {
 		etag = rec.Etag
 	}
-	code, body, newEtag := u.ghGet(fmt.Sprintf("%s/advisories/%s", st.GithubAPI, id), readTokenFile(st.GithubTokenFile), etag)
+	code, body, newEtag := u.askGithub("/advisories/"+id, etag)
 	switch {
 	case code == 304 && rec.Ok:
-		rec.Fetched = now
+		rec.Fetched, rec.Tried = now, 0
 	case code == 200:
 		adv, ok := textutil.CompactGlobalAdvisory(body)
 		if ok && adv.ID == id {
@@ -139,12 +141,15 @@ func (u *Updater) globalAdvisory(id string) (textutil.Advisory, globalStatus) {
 			u.log(fmt.Sprintf("  base globale d'avis : %s injoignable (HTTP %d) ; réessai plus tard", id, code))
 		}
 		cp := *rec
-		cp.Fetched = now
+		cp.Tried = now
 		if cp.Items == nil {
 			cp.Items = []textutil.Advisory{}
 		}
-		if !cp.Ok && cp.Err != 404 {
-			cp.Err = code
+		if !cp.Ok {
+			cp.Fetched = now // jamais lu : la date sert à l'oubli (pruneGlobal)
+			if cp.Err != 404 {
+				cp.Err = code
+			}
 		}
 		rec = &cp
 	}

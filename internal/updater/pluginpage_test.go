@@ -59,14 +59,13 @@ func TestPluginPage_AWaitingPluginInAutoHasItsCountdownAndIsOnTheTimeline(t *tes
 	w.eq(sayText(s.End, a.Halt), "1 plugin en retard · installation suspendue")
 	w.eq(planText(s), "bouncer 1.8.1 → 1.8.5 dans 86400", "3 jours après la publication, avec le nom du plugin")
 	w.eq(s.Plan[0].App, "traefik", "la ligne à ouvrir")
-	w.eq(s.Settings, []string{"Installation : à la main", "Plugins Traefik : automatiques après 3 jours", "Alertes : Discord"})
+	w.eq(s.Settings, []string{"Installation : à la main", "Plugins Traefik : automatiques après 3 jours", "Notifications : Discord"})
 
 	// à prévenir : rien ne s'installera tout seul, donc ni décompte ni frise
 	s = w.passage(true, "notify")
 	w.voit(s, "traefik", `
 		new |  | 1 plugin en retard · à changer dans traefik.yml
 		* new bouncer | 1.8.1 → 1.8.5
-		  À faire : changer la version dans traefik.yml
 		  Issues : vérifiées {dans 86400}`+plugNotes+plugRest)
 	w.eq(planText(s), "")
 	w.eq(verdictText(s), "blue | 1 application à mettre à jour")
@@ -91,7 +90,6 @@ func TestPluginPage_AReadyPluginSaysWhenItWillBeInstalled(t *testing.T) {
 	w.voit(w.passage(false, "notify"), "traefik", `
 		new |  | 1 plugin en retard · à changer dans traefik.yml
 		* new bouncer | 1.8.1 → 1.8.5
-		  À faire : changer la version dans traefik.yml
 		  Issues : +aucune ne bloque+`+plugNotes+plugRest)
 }
 
@@ -105,13 +103,14 @@ func TestPluginPage_TheImageAndThePluginAreBothSaid(t *testing.T) {
 	w.voit(s, "traefik", `
 		auto | 3.6.2 → 3.6.3 | S'installe {dans 259200} · 1 plugin en retard
 		* auto traefik | 3.6.2 → 3.6.3 | S'installe {dans 259200} · {heure 259200}
-		  Étiquette : [v3.6]
-		  ! Installer sans attendre : sudo dockbump now traefik --yes
-		  ! Mettre en pause : sudo dockbump hold traefik
-		* auto bouncer | 1.8.1 → 1.8.5
+		  Tag : [v3.6]
+		* auto bouncer | 1.8.1 → 1.8.5 | S'installe {dans 86400}
 		  Installation : {dans 86400}, sauf issue bloquante`+plugNotes+`
 		= geo 1.2.1`)
 	w.eq(planText(s), "bouncer 1.8.1 → 1.8.5 dans 86400 ; traefik 3.6.2 → 3.6.3 dans 259200")
+	for _, i := range appNamed(t, s, "traefik").Sheet.Items {
+		w.eq(sayText(s.End, i.Halt), "Installation suspendue", i.Name+" : outil arrêté, plus de décompte dans la fiche non plus")
+	}
 }
 
 func TestPluginPage_ABlockedPluginShowsEveryIssueAndHowToIgnoreEach(t *testing.T) {
@@ -123,8 +122,8 @@ func TestPluginPage_ABlockedPluginShowsEveryIssueAndHowToIgnoreEach(t *testing.T
 		new |  | 1 plugin en retard · ~1 issue bloque un plugin~
 		* issue bouncer | 1.8.1 → 1.8.5
 		  Installation : ~bloquée~ par 1 issue
-		  : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>`+plugNotes+`
-		  ! Ignorer cette issue : sudo dockbump ignore-issue example/bouncer#444`+plugRest)
+		  Issue : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>
+		  Ignorer : $sudo dockbump ignore-issue example/bouncer#444$`+plugNotes+plugRest)
 	w.eq(planText(s), "")
 	w.eq(verdictText(s), "green | Rien à faire | 1 mise à jour bloquée", "attendre n'est pas une tâche")
 
@@ -136,22 +135,20 @@ func TestPluginPage_ABlockedPluginShowsEveryIssueAndHowToIgnoreEach(t *testing.T
 	a := appNamed(t, s, "traefik")
 	w.eq(len(a.Sheet.Items[0].Rows[1].Issues), 2, dump(a))
 	w.eq(a.Sheet.Items[0].Rows[1].Issues[1].After, "1.8.5", "corrigé seulement après la version visée")
-	w.eq([]string{a.Sheet.Items[0].Acts[0].Label, a.Sheet.Items[0].Acts[1].Label}, []string{"Ignorer #444", "Ignorer #470"})
+	w.eq(partsAt(s.End, rowOf(t, a, "Ignorer").Parts), "$sudo dockbump ignore-issue example/bouncer#444$ / $sudo dockbump ignore-issue example/bouncer#470$")
 
-	// en notify, l'issue ne retient rien : elle dit d'attendre
+	// en notify, l'issue ne retient rien : la phrase du plugin dit d'attendre, une seule fois
 	w.ghIssues[plugRepo] = ghReply{200, []any{one}, "i4"}
 	w.clock.t += 7200
 	w.voit(w.passage(true, "notify"), "traefik", `
 		new |  | 1 plugin en retard · ~1 issue bloque un plugin~
-		* issue bouncer | 1.8.1 → 1.8.5
-		  À faire : ~attendre~, une issue est ouverte
-		  : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>`+plugNotes+`
-		  ! Ignorer cette issue : sudo dockbump ignore-issue example/bouncer#444`+plugRest)
+		* issue bouncer | 1.8.1 → 1.8.5 | ~Attendre~ : 1 issue ouverte
+		  Issue : #444 Send Retry-After <https://github.com/example/bouncer/issues/444>
+		  Ignorer : $sudo dockbump ignore-issue example/bouncer#444$`+plugNotes+plugRest)
 }
 
 // Chaque raison de ne pas installer un plugin a sa phrase, et dit s'il y a quelque chose à faire.
 func TestPluginPage_EveryReasonToWaitSaysWhatToDo(t *testing.T) {
-	change := "changer la version dans traefik.yml"
 	for name, c := range map[string]struct {
 		check         PluginCheck
 		auto, notify  string // lignes de la fiche, sans les notes
@@ -159,19 +156,19 @@ func TestPluginPage_EveryReasonToWaitSaysWhatToDo(t *testing.T) {
 		kindA, kindN  string
 		autoInstalled bool
 	}{
-		"majeure": {PluginCheck{State: CheckManual, key: whyMajor}, "Installation : jamais automatique, version majeure\nÀ faire : " + change,
-			"Attention : ~version majeure~\nÀ faire : " + change, true, true, page.KindNew, page.KindNew, false},
-		"rupture": {PluginCheck{State: CheckBlocked, key: whyBreaking + ":v1.8.3", broken: "v1.8.3"}, "Installation : ~bloquée~, rupture annoncée\nÀ faire : lire les notes, puis " + change,
-			"Attention : ~rupture annoncée~\nÀ faire : lire les notes, puis " + change, true, true, page.KindIssue, page.KindIssue, false},
+		"majeure": {PluginCheck{State: CheckManual, key: whyMajor}, "Installation : jamais automatique, version majeure",
+			"Attention : ~version majeure~", true, true, page.KindNew, page.KindNew, false},
+		"rupture": {PluginCheck{State: CheckBlocked, key: whyBreaking + ":v1.8.3", broken: "v1.8.3"}, "Installation : ~bloquée~, rupture annoncée\nÀ faire : lire les notes avant de changer la version",
+			"Attention : ~rupture annoncée~\nÀ faire : lire les notes avant de changer la version", true, true, page.KindIssue, page.KindIssue, false},
 		"faille visée": {PluginCheck{State: CheckBlocked, key: whyVuln + ":v1.8.5", vulns: []Vuln{{ID: ghsaB, Sev: "medium", Source: VulnRepo, Repo: plugRepo}}},
 			"Installation : ~bloquée~, la 1.8.5 a 1 faille connue\nÀ faire : rien, attendre la version suivante\nDans la 1.8.5 : ? : medium/" + ghsaB,
 			"Attention : ~la 1.8.5 a 1 faille connue~\nÀ faire : rien, attendre la version suivante\nDans la 1.8.5 : ? : medium/" + ghsaB, false, false, page.KindIssue, page.KindIssue, false},
-		"sans date": {PluginCheck{State: CheckBlocked, key: whyDate + ":v1.8.5"}, "Installation : ~bloquée~, date de publication inconnue\nÀ faire : " + change,
-			"Attention : ~date de publication inconnue~\nÀ faire : " + change, true, true, page.KindIssue, page.KindIssue, false},
-		"déjà en échec": {PluginCheck{State: CheckBlocked, key: whyFailed, failed: 1_000_000}, "Installation : ~bloquée~, déjà en échec le " + dayMonth(1_000_000) + "\nÀ faire : " + change,
-			"Attention : ~déjà en échec le " + dayMonth(1_000_000) + "~\nÀ faire : " + change, true, true, page.KindIssue, page.KindIssue, false},
-		"trop d'issues": {PluginCheck{State: CheckBlocked, key: whyManyIssue}, "Installation : ~bloquée~, plus de 100 issues\nÀ faire : lire les issues, puis " + change + "\nIssues : ouvrir la liste<example/bouncer/issues>",
-			"Attention : ~plus de 100 issues~\nÀ faire : lire les issues, puis " + change + "\nIssues : ouvrir la liste<example/bouncer/issues>", true, true, page.KindIssue, page.KindIssue, false},
+		"sans date": {PluginCheck{State: CheckBlocked, key: whyDate + ":v1.8.5"}, "Installation : ~bloquée~, date de publication inconnue",
+			"Attention : ~date de publication inconnue~", true, true, page.KindIssue, page.KindIssue, false},
+		"déjà en échec": {PluginCheck{State: CheckBlocked, key: whyFailed, failed: 1_000_000}, "Installation : ~bloquée~, déjà en échec le " + dayMonth(1_000_000),
+			"Attention : ~déjà en échec le " + dayMonth(1_000_000) + "~", true, true, page.KindIssue, page.KindIssue, false},
+		"trop d'issues": {PluginCheck{State: CheckBlocked, key: whyManyIssue}, "Installation : ~bloquée~, plus de 100 issues\nÀ faire : lire les issues avant de changer la version\nIssues : ouvrir la liste<example/bouncer/issues>",
+			"Attention : ~plus de 100 issues~\nÀ faire : lire les issues avant de changer la version\nIssues : ouvrir la liste<example/bouncer/issues>", true, true, page.KindIssue, page.KindIssue, false},
 		"API": {PluginCheck{State: CheckBlocked, key: whyAPI}, "Installation : ~bloquée~, API de Traefik injoignable\nÀ faire : ajouter l'entrée locale [127.0.0.1:8080] dans traefik.yml",
 			"", true, true, page.KindIssue, "", false},
 		"absent du catalogue": {PluginCheck{State: CheckBlocked, key: whyCatalog + ":bouncer:v1.8.5"}, "Installation : ~bloquée~, version absente du catalogue Traefik\nÀ faire : rien, attendre sa publication",
@@ -179,10 +176,10 @@ func TestPluginPage_EveryReasonToWaitSaysWhatToDo(t *testing.T) {
 		"autre plugin absent": {PluginCheck{State: CheckBlocked, key: whyCatalog + ":geo:v1.2.1", other: "geo v1.2.1"}, "Installation : ~bloquée~, geo v1.2.1 est absent du catalogue Traefik\nÀ faire : rien, attendre sa publication",
 			"", false, false, page.KindIssue, "", false},
 		"catalogue muet": {PluginCheck{State: CheckBlocked, key: whyCatalog}, "Installation : reportée à la prochaine vérification\nProblème : catalogue des plugins injoignable",
-			"Attention : ~catalogue des plugins injoignable~\nÀ faire : " + change, false, true, page.KindAuto, page.KindNew, true},
+			"Attention : ~catalogue des plugins injoignable~", false, true, page.KindAuto, page.KindNew, true},
 		"GitHub muet": {PluginCheck{State: CheckBlocked, key: whyNoIssues}, "Installation : reportée à la prochaine vérification\nProblème : issues GitHub illisibles",
-			"Attention : ~issues GitHub illisibles~\nÀ faire : " + change, false, true, page.KindAuto, page.KindNew, true},
-		"montage": {PluginCheck{State: CheckBlocked, key: whyMount, Why: "fichier monté seul"}, "Installation : ~bloquée~\nProblème : !fichier monté seul!\nÀ faire : " + change,
+			"Attention : ~issues GitHub illisibles~", false, true, page.KindAuto, page.KindNew, true},
+		"montage": {PluginCheck{State: CheckBlocked, key: whyMount, Why: "fichier monté seul"}, "Installation : ~bloquée~\nProblème : !fichier monté seul!",
 			"", true, true, page.KindIssue, "", false},
 	} {
 		w := newPluginPage(t)
@@ -226,7 +223,7 @@ func TestPluginPage_AnInstalledPluginIsDoneFor24HoursThenWatchedForSevenDays(t *
 	w.voit(s, "traefik", `
 		ok | 3.6.2 | +Plugin mis à jour+ {heure 0}
 		* ok bouncer | 1.8.5
-		  ! Revenir à 1.8.1 : sudo dockbump revert traefik --plugin bouncer`+plugRest)
+		  Revenir : à la 1.8.1 : $sudo dockbump revert traefik --plugin bouncer$`+plugRest)
 	w.eq(verdictText(s), "green | Tout est à jour")
 	watched := `
 		  Installé : le ` + w.day(at) + `, surveillé jusqu'au ` + w.day(at+7*86400) + `
@@ -235,7 +232,7 @@ func TestPluginPage_AnInstalledPluginIsDoneFor24HoursThenWatchedForSevenDays(t *
 	w.voit(w.passage(true, "auto"), "traefik", `
 		ok | 3.6.2 | +Plugin mis à jour+ {heure -86400}
 		* ok bouncer | 1.8.1 → 1.8.5`+watched+`
-		  ! Revenir à 1.8.1 : sudo dockbump revert traefik --plugin bouncer`+plugRest)
+		  Revenir : à la 1.8.1 : $sudo dockbump revert traefik --plugin bouncer$`+plugRest)
 	w.clock.t = at + 24*3600 + 1
 	s = w.passage(true, "auto")
 	w.voit(s, "traefik", `
@@ -243,9 +240,9 @@ func TestPluginPage_AnInstalledPluginIsDoneFor24HoursThenWatchedForSevenDays(t *
 		* ok bouncer | 1.8.1 → 1.8.5`+watched+plugRest)
 	w.clock.t = at + 8*86400
 	w.voit(w.passage(true, "auto"), "traefik", `
-		ok | 3.6.2
+		ok | 3.6.2 [v3.6]
 		Historique : bouncer : 1.8.1 → 1.8.5
-		= bouncer 1.8.5`+plugRest)
+		= bouncer 1.8.5`+strings.TrimSuffix(plugRest, " [v3.6]"))
 }
 
 func TestPluginPage_AnIssueFoundByTheWatchIsAProblem(t *testing.T) {
@@ -258,18 +255,18 @@ func TestPluginPage_AnIssueFoundByTheWatchIsAProblem(t *testing.T) {
 	installed := `
 		  Installé : le ` + w.day(at) + `, surveillé jusqu'au ` + w.day(at+7*86400)
 	back := `
-		  ! Revenir à 1.8.1 : sudo dockbump revert traefik --plugin bouncer`
+		  Revenir : à la 1.8.1 : $sudo dockbump revert traefik --plugin bouncer$`
 	w.voit(s, "traefik", `
 		issue |  | ~1 issue~ depuis l'installation d'un plugin
 		* issue bouncer | 1.8.1 → 1.8.5`+installed+`
-		  : #500 Bans no longer applied <https://github.com/example/bouncer/issues/500>`+back+`
-		  ! Ignorer cette issue : sudo dockbump ignore-issue example/bouncer#500`+plugRest)
+		  Issue : #500 Bans no longer applied <https://github.com/example/bouncer/issues/500>`+back+`
+		  Ignorer : $sudo dockbump ignore-issue example/bouncer#500$`+plugRest)
 	w.eq(verdictText(s), "amber | 1 issue depuis une installation | bouncer")
 
 	w.later(2*time.Hour, first, issueAt(501, "open", at+7200, 0, "", "Crash"))
 	s = w.passage(true, "auto")
 	w.eq(sayText(s.End, appNamed(t, s, "traefik").Say), "~2 issues~ depuis l'installation d'un plugin")
-	w.eq(len(appNamed(t, s, "traefik").Sheet.Items[0].Acts), 3, "revenir, ignorer l'une, ignorer l'autre")
+	w.eq(strings.Count(dump(appNamed(t, s, "traefik")), `"k": "cmd"`), 3, "revenir, ignorer l'une, ignorer l'autre")
 
 	// liste pleine : impossible de conclure, à regarder soi-même
 	var many []any
@@ -304,8 +301,7 @@ func TestPluginPage_AFailedInstallIsAFailureFor24HoursThenByHand(t *testing.T) {
 	w.voit(w.passage(true, "auto"), "traefik", `
 		new |  | 1 plugin en retard · ~1 plugin bloqué~
 		* issue bouncer | 1.8.1 → 1.8.5
-		  Installation : ~bloquée~, déjà en échec le `+day+`
-		  À faire : changer la version dans traefik.yml`+plugNotes+plugRest)
+		  Installation : ~bloquée~, déjà en échec le `+day+``+plugNotes+plugRest)
 }
 
 func TestPluginPage_AFailedRollbackGivesTheManualCommands(t *testing.T) {
@@ -315,8 +311,7 @@ func TestPluginPage_AFailedRollbackGivesTheManualCommands(t *testing.T) {
 	a := appNamed(t, s, "traefik")
 	w.eq(sayText(s.End, a.Say), "!Échec! : plugin non installé · configuration à remettre")
 	w.in("!impossible, configuration d'avant remise, mais Traefik ne revient pas comme avant", partsAt(s.End, rowOf(t, a, "Retour").Parts))
-	w.eq(a.Sheet.Items[0].Acts, []page.Command{{Label: "Remettre la configuration d'avant", Cmds: []string{
-		"sudo cp " + w.events()[0].Backup + " " + w.cfg, "sudo docker compose --project-directory /stack/traefik restart traefik"}}})
+	w.eq(partsAt(s.End, rowOf(t, a, "Remettre").Parts), "$sudo cp "+w.events()[0].Backup+" "+w.cfg+"$ puis $sudo docker compose --project-directory /stack/traefik restart traefik$")
 	w.notIn("SECRET", dump(a))
 }
 
@@ -332,8 +327,7 @@ func TestPluginPage_ARevertIsNeverReinstalledAndAFailedOneIsAFailure(t *testing.
 	w.voit(s, "traefik", `
 		new |  | 1 plugin en retard · ~1 plugin bloqué~
 		* issue bouncer | 1.8.1 → 1.8.5
-		  Installation : ~bloquée~, déjà en échec le `+day+`
-		  À faire : changer la version dans traefik.yml`+plugNotes+`
+		  Installation : ~bloquée~, déjà en échec le `+day+``+plugNotes+`
 		Historique : bouncer : retour à 1.8.1 ; bouncer : 1.8.1 → 1.8.5`+plugRest)
 
 	w = newPluginPage(t)
@@ -393,9 +387,31 @@ func TestPluginPage_ABlockedSecurityFixSaysWhatHoldsIt(t *testing.T) {
 	s := w.passage(true, "auto")
 	a := appNamed(t, s, "traefik")
 	w.eq(a.Kind, page.KindSec)
-	w.eq(sayText(s.End, a.Say), "Corrige 1 faille moyenne · ~1 issue bloque un plugin~")
+	w.eq(sayText(s.End, a.Say), "Corrige 1 faille moyenne dans bouncer · ~1 issue bloque un plugin~")
 	w.eq(a.Sheet.Items[0].Kind, page.KindIssue, "dans la fiche : bloqué")
 	w.eq(verdictText(s), "sec | 1 faille en attente de correctif | Rien à installer pour l'instant")
+}
+
+// Une faille que la nouvelle version du plugin ne corrige pas : la ligne de l'application le dit, elle aussi.
+func TestPluginPage_AFlawTheNewVersionDoesNotFixIsSaidOnTheLine(t *testing.T) {
+	w := newPluginPage(t)
+	adv := w.adv(advGHSA(ghsaA), advSev("medium"), advRange("< 9.0.0"))
+	adv["vulnerabilities"] = []any{M{"package": M{"ecosystem": "go", "name": "x"}, "vulnerable_version_range": "< 9.0.0", "patched_versions": ""}}
+	w.gh[plugRepo] = ghReply{200, []any{adv}, "a2"}
+	s := w.passage(true, "notify")
+	a := appNamed(t, s, "traefik")
+	w.eq(a.Kind, page.KindSec)
+	w.eq(sayText(s.End, a.Say), "1 faille moyenne dans bouncer · non corrigée par la nouvelle version")
+	w.eq(rowOf(t, a, "Faille").Vulns.Groups[0].Items[0].GHSA, ghsaA)
+
+	// elle en corrige une autre : la fiche dit laquelle, et laquelle reste
+	fix := w.adv(advGHSA(ghsaB), advSev("high"), advRange("< 1.8.3"))
+	fix["vulnerabilities"] = []any{M{"package": M{"ecosystem": "go", "name": "x"}, "vulnerable_version_range": "< 1.8.3", "patched_versions": "1.8.3"}}
+	w.gh[plugRepo] = ghReply{200, []any{adv, fix}, "a3"}
+	w.clock.t += 7200
+	a = appNamed(t, w.passage(true, "notify"), "traefik")
+	w.eq(rowOf(t, a, "Corrigée").Vulns.Groups[0].Items[0].GHSA, ghsaB)
+	w.eq(rowOf(t, a, "Restante").Vulns.Groups[0].Items[0].GHSA, ghsaA)
 }
 
 func TestPluginPage_TheHistoryMixesImagesAndPluginsAndKeepsThree(t *testing.T) {
@@ -431,8 +447,8 @@ func TestPage_ThePlannedTimeFollowsTheWindow(t *testing.T) {
 	}
 	b.clock.t = at(12, 0, 0)
 	in := c.planned(b.clock.t-60, win, false)
-	b.eq(*in, install{auto: true, now: true, at: at(2, 0, 1), window: "02:00 et 05:00"}, "prête : la nuit prochaine")
-	b.eq(*c.planned(b.clock.t-60, win, true), install{auto: true, now: true}, "critique : à la prochaine vérification")
+	b.eq(*in, install{auto: true, at: at(2, 0, 1), window: "02:00 et 05:00"}, "prête : la nuit prochaine")
+	b.eq(*c.planned(b.clock.t-60, win, true), install{auto: true}, "critique : à la prochaine vérification")
 	b.eq(*c.planned(at(3, 0, 3), win, false), install{auto: true, at: at(3, 0, 3)}, "prête pendant la fenêtre")
 	b.eq(*c.planned(at(6, 0, 3), win, false), install{auto: true, at: at(2, 0, 4)}, "dans plus d'un jour : un décompte")
 	c.next = b.clock.t + 900

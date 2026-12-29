@@ -125,6 +125,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 	}
 	start := u.now()
 	u.startOfPass = start
+	u.github = nil
 	u.view = &View{Apply: apply && !u.run.DryRun(), Services: len(services)}
 	if len(names) > 0 {
 		list := make([]string, len(services))
@@ -155,7 +156,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 				if v := u.currentVersion(e, true); v != "" {
 					u.log(fmt.Sprintf("  veille de sécurité %s: version détectée %s", e.Svc.Name, v))
 				} else {
-					u.log(fmt.Sprintf("  veille de sécurité %s: version NON détectée (étiquette %s absente, aucune étiquette versionnée de même empreinte) — aucun avis ne pourra être évalué",
+					u.log(fmt.Sprintf("  veille de sécurité %s: version NON détectée (étiquette %s absente, aucun tag versionné de même empreinte) — aucun avis ne pourra être évalué",
 						e.Svc.Name, u.cfg.Settings.VersionLabel))
 				}
 			}
@@ -172,7 +173,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 				if v := u.currentVersion(e, false); v != "" {
 					u.log(fmt.Sprintf("  notes de release %s: version détectée %s", e.Svc.Name, v))
 				} else {
-					u.log(fmt.Sprintf("  notes de release %s: version NON détectée (étiquette %s absente ou illisible, aucune étiquette versionnée de même empreinte) — aucune note ne pourra être comparée",
+					u.log(fmt.Sprintf("  notes de release %s: version NON détectée (étiquette %s absente ou illisible, aucun tag versionné de même empreinte) — aucune note ne pourra être comparée",
 						e.Svc.Name, u.cfg.Settings.VersionLabel))
 				}
 			}
@@ -314,6 +315,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 			u.report.AddRow("etat", a, b, c)
 		}
 	}
+	u.githubFacts()
 	u.viewServices(evals)
 	u.flush()
 	code := 0
@@ -322,6 +324,7 @@ func (u *Updater) Cycle(apply bool, names []string, notifyReport bool) (int, err
 	}
 	if !partial { // l'instantané décrit toujours tout le serveur : un passage limité à quelques piles n'en écrit pas
 		u.writePage(apply, start, code, evals) // avant l'état : la page peut compléter ses caches (base globale)
+		u.keepGithub()
 	}
 	if err := u.saveState(); err != nil {
 		return 0, err

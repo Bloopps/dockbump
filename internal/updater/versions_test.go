@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// newDigestSec : Traefik en `v3.6` (étiquette flottante), image SANS étiquette de version ; un avis touche < 3.6.3.
+// newDigestSec : Traefik en `v3.6` (tag flottant), image SANS étiquette de version ; un avis touche < 3.6.3.
 func newDigestSec(t *testing.T) *env {
 	b := newBase(t)
 	b.traefik()
@@ -64,7 +64,7 @@ func TestDigestVersion_TagNameGivesCurrentVersionOnlyWhenUpToDate(t *testing.T) 
 		b.world.Add("traefik", "/stack/traefik", "traefik", "traefik:v3.6.2", 1)
 		b.gh["traefik/traefik"] = ghReply{200, b.advs(), "etag-1"}
 		b.cycle(b.mkSec(nil), true)
-		b.in("Faille de sécurité sans correctif : traefik 3.6.2", b.posted())
+		b.in("Faille de sécurité, tag à changer : traefik 3.6.2", b.posted())
 	})
 	t.Run("compose passé à v3.6.3, conteneur pas encore recréé", func(t *testing.T) {
 		b := newBase(t)

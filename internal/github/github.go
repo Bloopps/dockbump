@@ -23,7 +23,13 @@ type GetFunc func(url, token, etag string) (code int, body any, newEtag string)
 
 var client = &http.Client{Timeout: 15 * time.Second}
 
-// Get fait un GET JSON sur l'API GitHub.
+// limited : la limite de requêtes est atteinte. GitHub l'annonce par un 429, ou par un 403 dont les en-têtes disent qu'il ne reste
+// rien ou quand revenir. Un autre 403 est un accès refusé à ce dépôt : il ne dit rien des autres.
+func limited(r *http.Response) bool {
+	return r.StatusCode == http.StatusForbidden && (r.Header.Get("X-RateLimit-Remaining") == "0" || r.Header.Get("Retry-After") != "")
+}
+
+// Get fait un GET JSON sur l'API GitHub. Une limite de requêtes atteinte donne toujours 429.
 func Get(url, token, etag string) (int, any, string) {
 	limit := int64(MaxAPIBody)
 	if strings.HasSuffix(strings.SplitN(url, "?", 2)[0], "/releases") {
@@ -48,6 +54,9 @@ func Get(url, token, etag string) (int, any, string) {
 	}
 	defer resp.Body.Close()
 	newEtag := resp.Header.Get("ETag")
+	if limited(resp) {
+		return http.StatusTooManyRequests, nil, newEtag
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return resp.StatusCode, nil, newEtag
 	}

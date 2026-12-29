@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -107,7 +108,7 @@ func (p palette) banner(g progress, title string, low bool) []string {
 	if g.total > 1 {
 		aside = p.dim(g.String())
 	}
-	top := p.top(p.badge()+" "+p.dim("installation"), aside)
+	top := p.top(p.badge()+" "+p.dim(cmp.Or(p.task, "installation")), aside)
 	head := p.bar(p.wrap("1", cut(title, p.inner())))
 	if low {
 		return []string{top, head}

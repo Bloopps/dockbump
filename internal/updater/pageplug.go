@@ -3,6 +3,7 @@ package updater
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Bloopps/dockbump/internal/page"
@@ -70,13 +71,13 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 		c.pluginLate(n)
 	case len(p.Vulns) > 0:
 		n.kind, n.open, n.flaws = secKind(p.Vulns), true, p.Vulns
-		n.say = say(flawWords(p.Vulns), frag(text("pas encore de correctif")))
+		n.say = say(flawWords(p.Vulns, ""), frag(text("pas encore de correctif")))
 		if len(p.Vulns) > 1 {
 			n.row("À faire", noReleases)
 		} else {
 			n.row("À faire", noRelease)
 		}
-		n.pluginVulns(c, p.Vulns)
+		n.pluginVulns(c, p.Vulns, nil)
 	case !p.UpToDate:
 		n.kind = page.KindPart
 		why, do := "versions GitHub illisibles", "nouvel essai à la prochaine vérification"
@@ -87,9 +88,8 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 			why, do = "version illisible dans "+p.file, ""
 		}
 		n.say = say(frag(text("Plugin non suivi : " + why)))
-		n.row("Suivi", text("aucun, "+why))
 		if do != "" {
-			n.rows[len(n.rows)-1].Parts = frag(text(why + ", " + do))
+			n.row("Suivi", text(do))
 		}
 		n.mark(why)
 	}
@@ -121,7 +121,7 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 func (c *composer) pluginBack(n *unit) {
 	p, svc := n.plug, n.plug.svc.e.Svc
 	if done, why := c.u.pluginToRevert(svc, traefik.Plugin{Name: p.Name, Version: p.Version}); why == "" {
-		n.act("Revenir à "+stripV(done.From), revertPluginCmd(svc.Name, p.Name))
+		n.row("Revenir", backParts(stripV(done.From), revertPluginCmd(svc.Name, p.Name))...)
 	}
 }
 
@@ -144,8 +144,8 @@ func (c *composer) pluginFailure(n *unit) {
 	n.say = append(n.say, frag(text("configuration à remettre")))
 	n.row("Retour", red(textutil.CleanText("impossible, "+ev.Back, 200)))
 	if ev.Backup != "" && p.svc.e.Svc.TraefikConfig != "" {
-		n.act("Remettre la configuration d'avant", "sudo cp "+shownArg(ev.Backup)+" "+shownArg(svc.TraefikConfig),
-			"sudo "+shownCmd(with(base(svc), "restart", svc.Service)))
+		n.row("Remettre", cmd("sudo cp "+shownArg(ev.Backup)+" "+shownArg(svc.TraefikConfig)), text(" puis "),
+			cmd("sudo "+shownCmd(with(base(svc), "restart", svc.Service))))
 	}
 }
 
@@ -160,10 +160,14 @@ func (c *composer) pluginWatched(n *unit) {
 		n.mark("issues-trop")
 		n.row("Issues", append(frag(amber(fmt.Sprintf("plus de %d", maxIssuesPage)), text(" · ")), linkPart("ouvrir la liste", w.List)...)...)
 	}
+	n.line = say(frag(amber(fmt.Sprintf("Plus de %d issues", maxIssuesPage)), text(" depuis l'installation")))
+	if n.many > 0 {
+		n.line = say(frag(amber(some(n.many, "issue", "issues")), text(" depuis l'installation")))
+	}
 	n.issueRow(w.Issues)
-	n.pluginVulns(c, p.Vulns)
+	n.pluginVulns(c, p.Vulns, nil)
 	c.pluginBack(n)
-	n.ignoreActs(p.Repo, w.Issues)
+	n.ignoreRow(p.Repo, w.Issues)
 	if p.Latest != "" && p.Latest != w.To {
 		n.row("Disponible", text(stripV(p.Latest)))
 	}
@@ -173,7 +177,7 @@ func (n *unit) issueRow(list []WatchIssue) {
 	if len(list) == 0 {
 		return
 	}
-	row := page.Row{}
+	row := page.Row{Label: plural(len(list), "Issue", "Issues")}
 	for _, is := range list {
 		row.Issues = append(row.Issues, page.Issue{N: is.N, Title: is.Title, URL: is.URL, After: stripV(is.After)})
 		n.mark(fmt.Sprintf("#%d", is.N))
@@ -181,23 +185,28 @@ func (n *unit) issueRow(list []WatchIssue) {
 	n.rows = append(n.rows, row)
 }
 
-func (n *unit) ignoreActs(repo string, list []WatchIssue) {
-	for _, is := range list {
-		label := "Ignorer cette issue"
-		if len(list) > 1 {
-			label = fmt.Sprintf("Ignorer #%d", is.N)
+// ignoreRow : de quoi ignorer ces issues, une commande chacune.
+func (n *unit) ignoreRow(repo string, list []WatchIssue) {
+	var parts []page.Part
+	for i, is := range list {
+		if i > 0 {
+			parts = append(parts, page.Part{K: page.PartBreak})
 		}
-		n.act(label, ignoreCmd(repo, is.N))
+		parts = append(parts, cmd(ignoreCmd(repo, is.N)))
 	}
+	n.row("Ignorer", parts...)
 }
 
-func (n *unit) pluginVulns(c *composer, list []Vuln) {
-	if v := c.u.groupVulns(list, []string{n.plug.Repo}); v != nil {
-		n.rows = append(n.rows, page.Row{Label: plural(len(list), "Faille", "Failles"), Vulns: v})
-		for _, x := range list {
-			n.mark(orDefault(x.ID, x.CVE))
+// pluginVulns : les failles de la version en place ; fixed : celles que la nouvelle version corrige.
+func (n *unit) pluginVulns(c *composer, list, fixed []Vuln) {
+	n.split(fixed, vulnsWithout(list, fixed), func(label string, list []Vuln) {
+		if v := c.u.groupVulns(list, []string{n.plug.Repo}); v != nil {
+			n.rows = append(n.rows, page.Row{Label: label, Vulns: v})
+			for _, x := range list {
+				n.mark(orDefault(x.ID, x.CVE))
+			}
 		}
-	}
+	})
 }
 
 // pluginLate : une version plus récente existe.
@@ -208,9 +217,8 @@ func (c *composer) pluginLate(n *unit) {
 	n.mark(to)
 	n.flaws = fixedUpTo(p.Vulns, p.Latest)
 	n.inst = &install{byHand: "version à changer"}
-	change := text("changer la version dans " + p.file)
 	n.todo = true
-	var hint []page.Part // ce qu'il y a à faire
+	var hint []page.Part // ce qu'il y a à faire d'autre
 	state := CheckReady
 	if k != nil {
 		state = k.State
@@ -224,14 +232,13 @@ func (c *composer) pluginLate(n *unit) {
 		}
 	}
 	wait := func(parts ...page.Part) { hint, n.todo = parts, false }
-	hint = frag(change)
 	switch {
 	case k == nil:
 	case state == CheckReady || state == CheckWait:
 		if !p.auto {
 			break
 		}
-		n.inst, n.todo, hint = c.planned(k.Ready, p.svc.e.Svc.Window, false), false, nil
+		n.inst, n.todo = c.planned(k.Ready, p.svc.e.Svc.Window, false), false
 		after := ", contrôles passés"
 		if state == CheckWait {
 			after = ", sauf issue bloquante"
@@ -245,7 +252,7 @@ func (c *composer) pluginLate(n *unit) {
 		}
 	case k.reason() == whyBreaking:
 		blocked(", rupture annoncée")
-		hint = frag(text("lire les notes, puis "), change)
+		hint = frag(text("lire les notes avant de changer la version"))
 	case k.reason() == whyVuln:
 		blocked(", la " + to + " a " + some(len(k.vulns), "faille connue", "failles connues"))
 		wait(text("rien, attendre la version suivante"))
@@ -255,17 +262,13 @@ func (c *composer) pluginLate(n *unit) {
 		blocked(", date de publication inconnue")
 	case k.reason() == whyManyIssue:
 		blocked(fmt.Sprintf(", plus de %d issues", maxIssuesPage))
-		hint = frag(text("lire les issues, puis "), change)
+		hint = frag(text("lire les issues avant de changer la version"))
 	case k.reason() == whyIssue:
 		if p.auto {
 			blocked(" par " + some(len(k.issues), "issue", "issues"))
-			hint, n.todo = nil, false
+			n.todo = false
 		} else {
-			n.block = true
-			wait(amber("attendre"), text(", "+plural(len(k.issues), "une issue est ouverte", fmt.Sprintf("%d issues à lire", len(k.issues)))))
-			if len(k.issues) == 1 && k.issues[0].After != "" {
-				hint[1] = text(", un bug a été corrigé après la " + stripV(k.issues[0].After))
-			}
+			n.block, n.todo = true, false // « Attendre » : sa phrase le dit, et la ligne des issues dit pourquoi
 		}
 	case k.reason() == whyNoIssues, k.key == whyCatalog: // passager : un nouvel essai suffit
 		why := "issues GitHub illisibles"
@@ -273,7 +276,7 @@ func (c *composer) pluginLate(n *unit) {
 			why = "catalogue des plugins injoignable"
 		}
 		if p.auto {
-			n.inst, n.todo, hint = &install{auto: true}, false, nil
+			n.inst, n.todo = &install{auto: true}, false
 			n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text("reportée à la prochaine vérification"))})
 			n.row("Problème", text(why))
 		} else {
@@ -303,12 +306,12 @@ func (c *composer) pluginLate(n *unit) {
 			n.rows = append(n.rows, page.Row{Label: "Dans la " + to, Vulns: v})
 		}
 	}
-	n.pluginVulns(c, p.Vulns)
+	n.pluginVulns(c, p.Vulns, n.flaws)
 	switch {
 	case k == nil:
 	case len(k.issues) > 0:
 		n.issueRow(k.issues)
-		n.ignoreActs(p.Repo, k.issues)
+		n.ignoreRow(p.Repo, k.issues)
 	case k.reason() == whyManyIssue:
 		n.row("Issues", linkPart("ouvrir la liste", page.IssuesURL(p.Repo))...)
 	case p.auto:
@@ -337,6 +340,42 @@ func (c *composer) pluginLate(n *unit) {
 			n.flaws, n.open = p.Vulns, true
 		}
 	}
+	c.pluginLine(n)
+}
+
+// pluginLine : la phrase d'un plugin en retard dans la fiche de l'application : ce que la version corrige, puis quand, ou ce qui
+// la retient.
+func (c *composer) pluginLine(n *unit) {
+	how := frag(text("version à changer"))
+	idle := how
+	switch {
+	case n.block:
+		how = n.held()
+		idle = how
+	case n.inst.auto:
+		how, idle = n.how(), frag(haltedToo)
+	case n.plug.Check != nil && n.plug.Check.State == CheckManual:
+		how = frag(text("version majeure"))
+		idle = how
+	}
+	what := flawWords(n.flaws, "")
+	switch {
+	case len(n.flaws) > 0 && n.open:
+		n.line = say(what, frag(text("non "+plural(len(n.flaws), "corrigée", "corrigées")+" par la nouvelle version")))
+		return
+	case len(n.flaws) > 0:
+		what = append(frag(text("Corrige ")), what...)
+		n.line, n.idle = say(what, how), say(what, idle)
+	case n.inst.auto && !n.block:
+		n.line, n.idle = say(append(frag(text("S'installe ")), how...)), say(frag(halted))
+	default:
+		how = slices.Clone(how)
+		how[0].T = upperFirst(how[0].T)
+		n.line = say(how)
+	}
+	if same(n.line, n.idle) {
+		n.idle = nil
+	}
 }
 
 // brokenTag : la release qui annonce la rupture : ce sont ses notes qu'il faut lire ("" : aucune).
@@ -345,4 +384,32 @@ func brokenTag(k *PluginCheck) string {
 		return ""
 	}
 	return k.broken
+}
+
+// waits : des issues ouvertes demandent d'attendre ; la ligne de l'application dit seulement que le plugin est bloqué.
+func (n *unit) waits() bool {
+	return n.plug != nil && n.block && !n.plug.auto && n.plug.Check != nil && n.plug.Check.reason() == whyIssue
+}
+
+// held : ce qui retient la nouvelle version d'un plugin.
+func (n *unit) held() []page.Part {
+	k := n.plug.Check
+	switch k.reason() {
+	case whyIssue:
+		state := plural(len(k.issues), "ouverte", "ouvertes")
+		if slices.ContainsFunc(k.issues, func(i WatchIssue) bool { return i.After != "" }) {
+			state = plural(len(k.issues), "signalée", "signalées")
+		}
+		return frag(amber("attendre"), text(" : "+some(len(k.issues), "issue", "issues")+" "+state))
+	case whyManyIssue:
+		return frag(amber(fmt.Sprintf("plus de %d issues à lire", maxIssuesPage)))
+	case whyBreaking:
+		return frag(amber("rupture annoncée"))
+	case whyVuln:
+		return frag(amber("attendre"), text(" la version suivante"))
+	}
+	if n.plug.auto {
+		return frag(amber("installation bloquée"))
+	}
+	return frag(amber("à vérifier avant"))
 }

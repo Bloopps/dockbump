@@ -89,7 +89,7 @@ func merge(units []*unit) []*unit {
 			out = append(out, n)
 			continue
 		}
-		data, _ := json.Marshal([]any{n.kind, n.ver, n.say, n.rows, n.acts, n.stamp})
+		data, _ := json.Marshal([]any{n.kind, n.ver, n.say, n.rows, n.stamp})
 		if first := byKey[string(data)]; first != nil {
 			first.svcs = append(first.svcs, n.svcs...)
 			first.name += ", " + n.name
@@ -123,9 +123,6 @@ func (a *pageApp) main() *unit {
 func (c *composer) compose(a *pageApp) {
 	var loud, shown, quiet []*unit // qui parle sur la ligne ; qui a sa place dans la fiche ; qui n'a rien à dire
 	for _, n := range a.units {
-		if n.image != nil {
-			n.acts = append(c.installActs(n.svcs, n.image), n.acts...)
-		}
 		switch {
 		case n.loud():
 			loud, shown = append(loud, n), append(shown, n)
@@ -151,11 +148,25 @@ func (c *composer) compose(a *pageApp) {
 	}
 	out.Sig = a.sig(loud)
 	out.Sheet = c.sheet(a, main, shown, quiet)
+	liftTag(out)
+}
+
+// liftTag : le tag d'une application à jour se lit sur sa ligne, à côté de la version ; sa fiche ne le répète pas, et disparaît
+// quand elle ne disait rien d'autre.
+func liftTag(a *page.App) {
+	sh := a.Sheet
+	if a.Kind != page.KindOK || len(a.Say) > 0 || sh == nil || len(sh.Rows) == 0 || sh.Rows[0].Label != tagLabel || len(sh.Rows[0].Parts) != 1 {
+		return
+	}
+	a.Tag, sh.Rows = sh.Rows[0].Parts[0].T, sh.Rows[1:]
+	if len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
+		a.Sheet = nil
+	}
 }
 
 // detailed : sans rien dire sur la ligne, l'unité a une fiche qui dit plus que son étiquette.
 func detailed(n *unit) bool {
-	return len(n.acts) > 0 || slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label != "Étiquette" && r.Label != "Mode" })
+	return slices.ContainsFunc(n.rows, func(r page.Row) bool { return r.Label != tagLabel && r.Label != "Mode" })
 }
 
 func same(x, y [][]page.Part) bool {
@@ -170,7 +181,7 @@ func (a *pageApp) version(main *unit, loud []*unit) page.Ver {
 	switch {
 	case len(loud) > 0 && loud[0] == main:
 		return main.ver
-	case len(loud) > 0 && loud[0].rank() < page.Rank[page.KindPart]:
+	case len(loud) > 0 && loud[0].rank() < page.Rank[page.KindAsk]:
 		return page.Ver{}
 	case main != nil:
 		return page.Ver{Cur: main.ver.Cur}
@@ -181,6 +192,15 @@ func (a *pageApp) version(main *unit, loud []*unit) page.Ver {
 }
 
 // ── la phrase de la ligne ───────────────────────────────────────────────────
+
+// own : ce que l'unité dit dans la fiche, puis la même phrase quand l'outil ne tourne plus (nil : inchangée) ; un plugin en
+// retard y a la sienne.
+func (n *unit) own() (line, stopped [][]page.Part) {
+	if len(n.say) > 0 {
+		return n.say, n.halt
+	}
+	return n.line, n.idle
+}
 
 // phrase : ce que l'unité dit, selon que l'outil tourne ou non.
 func (n *unit) phrase(stopped bool) [][]page.Part {
@@ -222,10 +242,10 @@ func (a *pageApp) sentence(main *unit, loud []*unit, stopped bool) [][]page.Part
 		}
 		return say(frag(amber(some(total, "issue", "issues")), text(where)))
 	case page.KindGrave, page.KindSec:
-		return securitySentence(with, loud, stopped)
+		return securitySentence(main, with, loud, stopped)
 	case page.KindNew, page.KindAuto:
 		return newsSentence(main, loud, stopped)
-	case page.KindPart:
+	case page.KindAsk, page.KindPart:
 		if n := len(with); n > 1 && !allSay(with) {
 			return say(frag(text(fmt.Sprintf("Suivi incomplet pour %d services", serviceCount(with)))))
 		} else if n > 1 {
@@ -269,10 +289,23 @@ func named(n *unit, stopped bool) [][]page.Part {
 	switch {
 	case n.kind == page.KindFail && len(head) > 1: // « Échec : 1.1.0 ne repart pas »
 		head[1].T = " : " + n.name + " " + strings.TrimPrefix(head[1].T, " : ")
+	case n.kind == page.KindAsk: // « Failles à confirmer pour db : deux dépôts possibles »
+		head = slices.Insert(head, 1, text(" pour "+n.name))
 	default:
+		if gap, why, ok := strings.Cut(head[0].T, " : "); ok { // « Failles non suivies pour db : dépôt à indiquer »
+			head[0].T = gap + " pour " + n.name + " : " + why
+			break
+		}
 		head[0].T = n.name + " : " + lowerFirst(head[0].T)
 	}
 	return append([][]page.Part{head}, list[1:]...)
+}
+
+func upperFirst(s string) string {
+	for _, r := range s {
+		return strings.ToUpper(string(r)) + s[len(string(r)):]
+	}
+	return s
 }
 
 func lowerFirst(s string) string {
@@ -283,7 +316,7 @@ func lowerFirst(s string) string {
 }
 
 // securitySentence : les failles de l'application réunies : ce qui se corrige d'abord, sinon ce qui attend un correctif.
-func securitySentence(with, loud []*unit, stopped bool) [][]page.Part {
+func securitySentence(main *unit, with, loud []*unit, stopped bool) [][]page.Part {
 	var fix, open []*unit
 	var fixed, waiting []Vuln
 	for _, n := range with {
@@ -296,16 +329,21 @@ func securitySentence(with, loud []*unit, stopped bool) [][]page.Part {
 		waiting = append(waiting, vulnsWithout(n.flaws, waiting)...)
 	}
 	if len(fix) == 0 {
-		if len(open) == 1 {
-			return named(open[0], stopped)
+		wait := say(frag(text("pas encore de correctif")))
+		if own, _ := open[0].own(); len(open) == 1 && len(own) > 1 { // sa phrase dit ce qui manque
+			wait = own[1:]
 		}
-		return say(flawWords(waiting), frag(text("pas encore de correctif")))
+		return append(say(flawWords(waiting, inside(open, main))), wait...)
 	}
-	what := frag(byNotes)
-	if len(fixed) > 0 {
-		what = append(frag(text("Corrige ")), flawWords(fixed)...)
+	return say(fixWords(fixed, inside(fix, main)), fixHow(fix, loud, stopped))
+}
+
+// inside : « dans redis », quand un seul service ou plugin est concerné et que ce n'est pas l'application elle-même.
+func inside(units []*unit, main *unit) string {
+	if len(units) == 1 && units[0] != main {
+		return "dans " + units[0].name
 	}
-	return say(what, fixHow(fix, loud, stopped))
+	return ""
 }
 
 // fixHow : quand ces correctifs seront installés : le premier que l'outil installera, sinon ce qu'il y a à faire.
@@ -430,7 +468,7 @@ func severalHow(svcs []*unit, stopped bool) []page.Part {
 		}
 	}
 	if oldest.inst.byHand != "" {
-		return frag(text("étiquettes à changer dans le compose"))
+		return frag(text("tags à changer"))
 	}
 	return frag(text("disponible depuis "), livePart(page.PartSince, oldest.seen))
 }
@@ -455,7 +493,6 @@ func (a *pageApp) sig(loud []*unit) string {
 
 func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.Sheet {
 	sh := &page.Sheet{Plain: a.out.Kind == page.KindOK}
-	shared := a.sharedTag()
 	flat := len(shown) == 1 && (shown[0] == main || len(a.units) == 1)
 	var alone *unit
 	switch {
@@ -464,8 +501,12 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 	case len(shown) == 0 && len(a.units) == 1:
 		alone, quiet = quiet[0], nil
 	}
+	shared := "" // le tag de tous les services, dit une fois ; plusieurs services dans la fiche : chacun dit le sien
+	if alone != nil || len(shown) == 0 {
+		shared = a.sharedTag()
+	}
 	if alone != nil {
-		sh.Rows, sh.Acts = alone.rows, alone.acts
+		sh.Rows = alone.rows
 		if len(alone.svcs) > 1 {
 			if a.out.Kind == page.KindOK {
 				quiet = append(quiet, alone)
@@ -474,13 +515,10 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 			}
 		}
 	} else {
-		c.items(a, sh, shown, shared)
-		if shared != "" && len(a.svcs) > 1 {
-			sh.Rows = append(sh.Rows, page.Row{Label: "Étiquette", Parts: frag(tagPart(shared))})
+		c.items(sh, shown)
+		if shared != "" {
+			sh.Rows = append(sh.Rows, page.Row{Label: tagLabel, Parts: frag(tagPart(shared))})
 		}
-	}
-	if len(a.svcs) == 1 && alone == nil {
-		shared = "" // un seul service parmi des plugins : son étiquette se lit à côté de lui
 	}
 	for _, n := range quiet {
 		for _, s := range n.svcs {
@@ -503,47 +541,18 @@ func (c *composer) sheet(a *pageApp, main *unit, shown, quiet []*unit) *page.She
 	if h := c.history(a, shown); len(h) > 0 {
 		sh.Rows = append(sh.Rows, page.Row{Label: "Historique", Hist: h})
 	}
-	if len(sh.Acts)+len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
+	if len(sh.Items)+len(sh.Rows)+len(sh.Rest) == 0 {
 		return nil
 	}
 	return sh
 }
 
-// items : une entrée par service ou plugin qui a quelque chose à dire. Quand plusieurs services attendent une image, les
-// installer (ou pas) se dit une fois, pour toute l'application.
-func (c *composer) items(a *pageApp, sh *page.Sheet, shown []*unit, shared string) {
-	var waiting []*unit
+// items : une entrée par service ou plugin qui a quelque chose à dire.
+func (c *composer) items(sh *page.Sheet, shown []*unit) {
 	for _, n := range shown {
-		if n.image != nil && n.kind != page.KindFail {
-			waiting = append(waiting, n)
-		}
-	}
-	together := len(waiting) > 1
-	if together {
-		var svcs []*pageSvc
-		all := install{auto: true}
-		for _, n := range waiting {
-			svcs = append(svcs, n.svcs...)
-			all.auto = all.auto && n.image.auto && !n.image.now // « sans attendre » : aucun n'est prêt
-		}
-		sh.Acts = c.installActs(svcs, &all)
-	}
-	for _, n := range shown {
-		it := page.Item{Name: n.name, Kind: n.kind, Ver: n.ver, Acts: n.acts}
-		if together && slices.Contains(waiting, n) {
-			it.Acts = n.acts[2:]
-		}
-		for _, r := range n.rows {
-			if r.Label == "Étiquette" && shared != "" && len(r.Parts) == 1 && len(a.svcs) > 1 {
-				continue // dite une fois pour l'application
-			}
-			it.Rows = append(it.Rows, r)
-		}
-		if n.plug == nil && len(shown) > 1 { // plusieurs services : la ligne ne dit pas tout de chacun
-			it.Say, it.Halt = n.say, n.halt
-			if len(it.Acts) == 0 {
-				it.Acts = nil
-			}
+		it := page.Item{Name: n.name, Kind: n.kind, Ver: n.ver, Rows: n.rows}
+		if len(shown) > 1 || n.waits() { // la ligne de l'application ne dit pas tout de chacun
+			it.Say, it.Halt = n.own()
 		}
 		sh.Items = append(sh.Items, it)
 	}

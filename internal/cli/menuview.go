@@ -2,15 +2,16 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/dockerx"
+	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/plan"
 	"github.com/Bloopps/dockbump/internal/stacks"
+	"github.com/Bloopps/dockbump/internal/state"
 	"github.com/Bloopps/dockbump/internal/textutil"
 	"github.com/Bloopps/dockbump/internal/updater"
 )
@@ -27,7 +28,7 @@ func (m *menu) title() string {
 		case screenTarget:
 			switch {
 			case sc.t.stack == "":
-				parts = append(parts, "toutes les applications")
+				parts = append(parts, "communs")
 			case len(sc.t.services) == 0:
 				parts = append(parts, sc.t.stack)
 			default:
@@ -100,13 +101,9 @@ func (m *menu) keysHelp(r menuRow) string {
 func (m *menu) lines(p palette, width int) []string {
 	p = p.screen(width, wideFrame)
 	inner := p.room(width, 5)
-	aside := ""
-	if n := m.changeCount(); n > 0 {
-		aside = fmt.Sprintf("%d %s", n, plural(n, "changement", "changements"))
-	}
-	out := []string{fit(p.title(m.title(), ""), "   "+p.warn(aside), width), p.bar("")}
+	out := []string{fit(p.title(m.title(), ""), "", width), p.bar("")}
 	if p.frame {
-		out[0] = p.top(p.badge()+" "+p.wrap("1", m.title()), p.warn(aside))
+		out[0] = p.top(p.badge()+" "+p.wrap("1", m.title()), "")
 	}
 	sc := m.top()
 	rows := m.rows()
@@ -153,7 +150,7 @@ func (m *menu) lines(p palette, width int) []string {
 			shown = p.valueColor(shown, value)
 		}
 		note := textutil.CleanText(r.note, 200)
-		if strings.HasPrefix(note, "●") {
+		if strings.HasPrefix(note, unsavedMark) {
 			note = p.warn(note)
 		} else {
 			note = p.dim(note)
@@ -183,8 +180,11 @@ func (m *menu) lines(p palette, width int) []string {
 				h += " (" + cur.set.key + " dans le fichier de réglages)"
 			}
 			wrap(h, p.dim)
-			if o := cur.set.optionHelp(m.value(m.cur, cur.t.scopes()[0], cur.set)); o != h {
+			if o := cur.set.optionHelp(m.value(m.cur, cur.t.scopes()[0], cur.set)); o != cur.set.help {
 				wrap("→ "+cur.value+" : "+lowerFirst(o), p.accent)
+			}
+			if cur.set.key == keyGithub && m.github != "" {
+				wrap(m.github, p.accent)
 			}
 			if why := m.blocked(cur.t, cur.set, "auto"); why != "" && m.msg != why {
 				wrap(why, p.dim)
@@ -192,7 +192,14 @@ func (m *menu) lines(p palette, width int) []string {
 		}
 	}
 	if m.msg != "" {
+		if m.leaving { // une question : à part de l'aide
+			foot = append(foot, p.bar(""))
+		}
 		wrap(m.msg, p.warn)
+	}
+	if n := m.pending(); n != "" && !m.leaving { // toujours visible : Échap revient en arrière sans enregistrer ni annuler
+		foot = append(foot, p.bar(""))
+		wrap("● "+n+". Pour enregistrer : touche s", p.warn)
 	}
 	foot = append(foot, p.bar(""))
 	return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, strings.Split(m.keysHelp(cur), " · "), inner))
@@ -276,6 +283,20 @@ func traefikInfos(env *Env, run dockerx.Runner, detected []*stacks.Stack) map[st
 	return out
 }
 
+// githubHint : le conseil pour « Lecture de GitHub », d'après la dernière vérification complète.
+func githubHint(p paths.Paths) string {
+	lists := 0
+	if st, err := state.Load(p.State); err == nil && st.Github != nil {
+		lists = st.Github.Lists
+	}
+	return updater.GithubHint(lists, hasGithubToken(p))
+}
+
+func hasGithubToken(p paths.Paths) bool {
+	b, err := os.ReadFile(p.GithubToken)
+	return err == nil && strings.TrimSpace(string(b)) != ""
+}
+
 // menuCmd : `edit` au terminal. Le menu, le résumé, la confirmation, puis la même écriture que les autres commandes
 // (sauvegarde, relecture, ancien fichier remis si elle échoue).
 func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
@@ -305,6 +326,7 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	m.github = githubHint(p)
 	if len(sub.names) > 0 {
 		if !m.openStack(sub.names[0]) {
 			name := textutil.CleanText(sub.names[0], 64)
@@ -360,6 +382,9 @@ func menuCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if code == 0 && !g.dryRun {
 			log(pal.success(savedText))
 			scheduleHint(env, run, pal, log)
+			if added := m.added(); len(added) > 0 {
+				offerLogins(env, p, run, detected, added, !sub.flags["--yes"], log)
+			}
 		}
 		return code, nil
 	}

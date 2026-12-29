@@ -13,6 +13,9 @@ fenetre = "02:00-05:00"
 # Nouvelles versions de dockbump lui-même : "notify" prévient (par défaut), "auto" installe seul les corrections, "manual" ne regarde pas.
 maj_dockbump = "notify"
 
+# Intervalle entre deux lectures de GitHub (failles, notes de version). 1h convient jusqu'à 25 dépôts environ ; au-delà, « check » conseille une valeur.
+lecture_github = "1h"
+
 # Une table par pile suivie (nom du projet Compose). Tous ses services sont suivis, y compris ceux ajoutés plus tard
 # (annoncés une fois). Les bases de données, Watchtower et les proxys du socket Docker sont écartés d'office.
 [traefik]

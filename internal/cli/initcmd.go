@@ -17,9 +17,10 @@ import (
 // candidate : une pile détectée, proposée par init.
 type candidate struct {
 	st          *stacks.Stack
-	follow      []string // services qui seraient suivis
-	excludedRaw []named  // services écartés d'office, avec la raison
-	problemsRaw []named  // services en erreur de détection
+	follow      []string     // services qui seraient suivis
+	excludedRaw []named      // services écartés d'office, avec la raison
+	problemsRaw []named      // services en erreur de détection
+	logins      []*loginNeed // connexions sans lesquelles des images ne peuvent pas être lues
 	chosen      bool
 	mode        string
 	delay       string    // délai propre à la pile ; vide : le délai commun
@@ -281,7 +282,7 @@ func parsePicks(a string, n int) ([]int, bool) {
 }
 
 // initText : le fichier écrit par init. Seulement des choix ; les réglages possibles sont rappelés en commentaire.
-func initText(chosen []*candidate, date, def, window string) string {
+func initText(chosen []*candidate, date, def, window, reading string) string {
 	var sb strings.Builder
 	sb.WriteString("# Réglages de dockbump, créés par « dockbump init » le " + date + ".\n")
 	sb.WriteString("# Pour les modifier : sudo dockbump edit. Tous les réglages sont décrits dans docs/REFERENCE.md.\n")
@@ -289,6 +290,9 @@ func initText(chosen []*candidate, date, def, window string) string {
 	sb.WriteString("delai = " + tomlQuote(def) + "\n")
 	if window != "" {
 		sb.WriteString("\n# Plage horaire des installations automatiques.\nfenetre = " + tomlQuote(window) + "\n")
+	}
+	if reading != "" {
+		sb.WriteString("\n# Intervalle entre deux lectures de GitHub (failles, notes de version).\nlecture_github = " + tomlQuote(reading) + "\n")
 	}
 	sb.WriteString("\n# Une section [application] par application suivie. Une application absente de ce fichier n'est jamais modifiée.\n")
 	sb.WriteString("# mode : \"notify\" (prévenir), \"auto\" (installer automatiquement) ou \"manual\" (ignorer).\n")
@@ -350,6 +354,34 @@ func (c *candidate) following() bool {
 		}
 	}
 	return false
+}
+
+// githubLists : combien de listes GitHub ces applications demanderont, à peu près : les failles et les notes de version de chaque
+// image. Les images de base de données n'en ont presque jamais. La première vérification complète donne le vrai nombre.
+func githubLists(chosen []*candidate) int {
+	images := map[string]bool{}
+	for _, c := range chosen {
+		image := map[string]string{}
+		for _, s := range c.st.Services {
+			image[s.Name] = s.Image
+		}
+		for _, sr := range c.subs {
+			if sr.follow && !sr.db && effective(c, sr) != "manual" {
+				images[imageName(image[sr.names[0]])] = true
+			}
+		}
+	}
+	delete(images, "")
+	return 2 * len(images)
+}
+
+// imageName : l'image sans son tag ni son empreinte.
+func imageName(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
 }
 
 // hasAuto : la pile, ou l'un de ses services suivis, est en auto.

@@ -22,7 +22,7 @@ import (
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
-const Schema = 3
+const Schema = 7
 
 // Dir est le sous-dossier du dossier d'état qui contient l'instantané : le serveur de la page n'y voit que lui.
 const Dir = "page"
@@ -39,19 +39,21 @@ const (
 	KindSec   = "sec"   // autre faille connue
 	KindNew   = "new"   // nouvelle version, à installer soi-même
 	KindAuto  = "auto"  // nouvelle version, que l'outil installera
+	KindAsk   = "ask"   // suivi incomplet, avec des failles à confirmer : peut-être celles d'un autre projet
 	KindPart  = "part"  // suivi incomplet : ce que l'outil ne peut pas surveiller tout seul
 	KindHold  = "hold"  // en pause
 	KindOK    = "ok"    // à jour
 )
 
 // Rank : rang d'une nature (0 : la plus pressante).
-var Rank = map[string]int{KindFail: 0, KindIssue: 1, KindGrave: 2, KindSec: 3, KindNew: 4, KindAuto: 5, KindPart: 6, KindHold: 7, KindOK: 8}
+var Rank = map[string]int{KindFail: 0, KindIssue: 1, KindGrave: 2, KindSec: 3, KindNew: 4, KindAuto: 5, KindAsk: 6, KindPart: 7, KindHold: 8, KindOK: 9}
 
 // Morceaux d'une phrase ou d'une réponse de fiche (Part.K). Les trois derniers portent une heure (At) : le navigateur les
 // écrit et les tient à jour, tout le reste est composé par l'outil.
 const (
 	PartText  = "text"  // texte
-	PartTag   = "tag"   // étiquette Docker, adresse : chasse fixe
+	PartTag   = "tag"   // tag Docker, adresse : chasse fixe
+	PartCmd   = "cmd"   // commande à taper : chasse fixe
 	PartLink  = "link"  // lien (T : texte, URL)
 	PartRed   = "red"   // texte rouge
 	PartAmber = "amber" // texte orange
@@ -145,6 +147,8 @@ type App struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Ver
+	// Tag : le tag du compose d'une application à jour : la ligne le montre, sa fiche ne le répète pas.
+	Tag string `json:"tag,omitempty"`
 	// Say : la phrase de la ligne, en fragments courts (« quoi », puis « quand »). Vide : à jour, rien à dire. Halt : la
 	// phrase à montrer quand l'outil ne tourne plus (absente : la même).
 	Say  [][]Part `json:"say,omitempty"`
@@ -155,15 +159,13 @@ type App struct {
 	Sheet *Sheet `json:"sheet,omitempty"`
 }
 
-// Sheet : la fiche d'une application : ce qu'il y a à faire, puis « libellé → réponse », puis le reste. Items : les
-// services et plugins qui ont quelque chose à dire, quand il y en a plusieurs. Rest : ceux qui n'ont rien à dire ; Plain :
+// Sheet : la fiche d'une application : « libellé → réponse », puis le reste. Items : les services et plugins qui ont quelque chose à dire, quand il y en a plusieurs. Rest : ceux qui n'ont rien à dire ; Plain :
 // toute l'application est à jour (la liste s'appelle alors « Services »).
 type Sheet struct {
-	Acts  []Command `json:"acts,omitempty"`
-	Items []Item    `json:"items,omitempty"`
-	Rows  []Row     `json:"rows,omitempty"`
-	Rest  []Svc     `json:"rest,omitempty"`
-	Plain bool      `json:"plain,omitempty"`
+	Items []Item `json:"items,omitempty"`
+	Rows  []Row  `json:"rows,omitempty"`
+	Rest  []Svc  `json:"rest,omitempty"`
+	Plain bool   `json:"plain,omitempty"`
 }
 
 // Item : un service ou un plugin dans la fiche d'une application qui en a plusieurs.
@@ -171,13 +173,12 @@ type Item struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Ver
-	Say  [][]Part  `json:"say,omitempty"`
-	Halt [][]Part  `json:"halt,omitempty"`
-	Rows []Row     `json:"rows,omitempty"`
-	Acts []Command `json:"acts,omitempty"`
+	Say  [][]Part `json:"say,omitempty"`
+	Halt [][]Part `json:"halt,omitempty"`
+	Rows []Row    `json:"rows,omitempty"`
 }
 
-// Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (pastilles qui s'ouvrent), des issues,
+// Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (leur compte, qui ouvre la liste), des issues,
 // ou l'historique. Plan : la ligne annonce une installation, elle n'a plus de sens quand l'outil ne tourne plus.
 type Row struct {
 	Label  string  `json:"label,omitempty"`
@@ -194,6 +195,8 @@ type Part struct {
 	T   string `json:"t,omitempty"`
 	URL string `json:"url,omitempty"`
 	At  int64  `json:"at,omitempty"`
+	// Flaws : ces mots annoncent des failles ; les toucher ouvre leur liste.
+	Flaws bool `json:"flaws,omitempty"`
 }
 
 // Vulns : des failles rangées par version qui les corrige, de la plus ancienne à la plus récente. Of : dépôt supposé, quand
@@ -238,19 +241,11 @@ type Hist struct {
 	Text string `json:"text"`
 }
 
-// Svc : un service ou un plugin qui n'a rien à dire : nom, version, étiquette.
+// Svc : un service ou un plugin qui n'a rien à dire : nom, version, tag.
 type Svc struct {
 	Name string `json:"name"`
 	Ver  string `json:"ver,omitempty"`
 	Tag  string `json:"tag,omitempty"`
-}
-
-// Command : une action : son nom, une ou deux commandes à copier dans l'ordre, et le chemin à suivre ensuite dans le menu
-// (« homepage › Réglages avancés › Dépôt GitHub »).
-type Command struct {
-	Label string   `json:"label"`
-	Cmds  []string `json:"cmds"`
-	Then  []string `json:"then,omitempty"`
 }
 
 // Event : une installation prévue. Name : ce que la frise écrit ; App : la ligne à ouvrir.

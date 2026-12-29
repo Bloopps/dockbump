@@ -9,14 +9,28 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 - Bases de données : elles sont maintenant suivies quand leur version est écrite dans le compose (`postgres:17`, `mysql:8.4`, `redis:8`…), donc
   sans jamais changer de version majeure. Dans une pile déjà suivie, elles commencent à être annoncées. Elles ne s'installent seules que si
-  vous le choisissez pour elles : `auto` sur l'application ne suffit pas. Avec `latest` ou sans étiquette, elles restent écartées.
+  vous le choisissez pour elles : `auto` sur l'application ne suffit pas. Avec `latest` ou sans tag, elles restent écartées.
 - Beaucoup plus de bases sont reconnues (InfluxDB, Elasticsearch, ClickHouse, Neo4j, SQL Server…), et celles au nom inconnu le sont par le
   port que déclare leur image.
+- Page web : quand une nouvelle version demande de changer le tag, la fiche montre l'ancien et le nouveau (`v1.8.1` → `v1.8.3`). Le
+  nouveau n'est proposé que si le registre le connaît.
+- Réglage `lecture_github` : l'intervalle entre deux lectures des failles et des notes de version sur GitHub, `1h` par défaut. Si vos applications
+  demandent plus de requêtes que GitHub n'en accepte, `check` et une notification unique conseillent un intervalle, `edit` l'affiche à côté du
+  réglage, et `init` le propose dès l'installation.
+- Images privées : `init` les reconnaît avant la première question, les signale dans la liste des applications et propose de se connecter à leur
+  registre. `add` et `edit` font de même quand on commence à suivre une application. Si le serveur est déjà connecté avec `docker login`, dockbump
+  propose de reprendre cette connexion. Elle n'est enregistrée que si les images sont vraiment lisibles.
+- Commande `sudo dockbump login REGISTRE`, pour se connecter plus tard ou remplacer un jeton expiré. `check` et la page web la donnent à la place de
+  la longue commande `docker login`.
 
 ### Changé
 
+- dockbump ne fait jamais plus de 50 requêtes par heure à GitHub sans jeton (la limite est de 60). Avec beaucoup d'applications, il étale ses
+  lectures d'une vérification à l'autre.
+- La vérification automatique garde le même décalage d'une heure à l'autre. Avant, il changeait à chaque fois : deux vérifications pouvaient tomber
+  dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`.
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
-  prévient, ou elle est écartée si son étiquette ne fixe pas sa version.
+  prévient, ou elle est écartée si son tag ne fixe pas sa version.
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
@@ -42,12 +56,53 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   option, un réglage ou un nom d'application propose le nom le plus proche au lieu d'une longue liste.
 - Page web : « Non suivis » devient une section comme les autres, avec le nom de chaque application ou service puis la raison. Les réglages
   restent seuls en bas de page.
+- Page web : les services d'une application tiennent en une ligne chacun, décalée sous son nom, et le détail s'ouvre au toucher. Le tag d'une application à jour se lit à
+  côté de sa version, sans ouvrir de fiche.
+- Page web : les commandes pour installer, mettre en pause et reprendre n'y sont plus (`sudo dockbump check` donne celle pour installer). Celles qui
+  réparent, débloquent ou complètent le suivi restent, en une simple ligne au lieu d'un grand cadre. Il n'y a plus de bouton « copier » : un clic
+  sélectionne toute la commande.
+- Page web : toucher « 5 failles graves » sur la ligne d'une application ouvre un volet avec toutes ses failles, les plus graves d'abord. Les
+  deux numéros de chaque faille, CVE et GHSA, sont des liens. La page garde sa taille, même avec 40 failles.
+- Page web : la fiche sépare les failles « Corrigées » par la nouvelle version et les « Restantes ». S'il n'y en a qu'une, elle se lit
+  directement dans la fiche.
+- Page web, plus facile à lire : le tag est toujours la première ligne d'une fiche. Le texte est un peu plus grand sur un grand écran, et une
+  commande n'est plus coupée au milieu d'un mot.
+- Page web : quand un seul service d'une application a des failles, la ligne le nomme (« Corrige 5 failles graves dans redis »). Dans « Suivi
+  incomplet », les applications qui ont des failles à confirmer passent en premier, en orange ; les autres sont en gris.
+- « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.
+- `uninstall` demande maintenant s'il faut tout supprimer ou garder les réglages et l'historique. « Annuler » est choisi d'avance. Avant, il
+  fallait connaître l'option `--keep-data`, qui existe toujours. Avec `--yes` ou hors terminal, rien ne change.
+- `uninstall` supprime aussi les anciennes copies du programme (`/usr/local/sbin/dockbump.bak-…`), après les avoir montrées dans sa liste.
+- Au terminal, toutes les commandes écrivent dans la même colonne : les messages « ✓ », « ✗ » et « ⚠ », les questions et les cadres sont alignés.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 
 ### Corrigé
 
+- Avec Docker 29, une image construite sur le serveur pouvait être prise pour une image privée : `check` et la page web conseillaient de se connecter
+  à Docker Hub. Elle est maintenant rangée dans « Non suivis ».
 - Page web : pendant la toute première vérification, elle dit « Vérification en cours » et se remplit toute seule en quelques secondes. Avant, elle
   disait « Aucun passage enregistré » et proposait d'en lancer un.
+- Page web : quand la nouvelle version d'un plugin Traefik ne corrigeait pas une de ses failles, la ligne de Traefik ne disait rien. Elle le dit
+  maintenant.
+- Page web : quand seules les notes d'une version annonçaient un correctif, une autre faille connue pouvait passer pour corrigée. Elle est
+  maintenant marquée « Restante ».
+- Failles : un avis qui couvre plusieurs branches (« 9.0.2, 8.1.6, 8.0.7 ») est lu branche par branche. Avant, la page pouvait garder comme
+  « Restante » une faille déjà corrigée dans votre version. À l'inverse, une version touchée pouvait ne pas être signalée quand l'avis
+  donnait une limite par branche (« <= 9.0.4, <= 8.1.8 »).
+- `check` et notifications : quand le correctif existe dans une version que votre tag ne donnera jamais, ils le disent et donnent cette version.
+  Avant, ils disaient qu'aucune image corrigée n'était disponible.
+- `check` et notifications : quand le dépôt GitHub d'une application n'est pas confirmé, ses failles sont annoncées « à vérifier », et non plus
+  comme certaines.
+- Dépôt GitHub : quand deux dépôts d'un même propriétaire ont publié la version installée (un agent et son serveur, par exemple), celui qui
+  porte le nom de l'image est choisi. Avant, dockbump vous demandait de choisir et montrait les failles de l'autre.
+- Limite de GitHub atteinte : `check` le dit en une seule ligne, au lieu d'une par dépôt. La lecture est vraiment reprise à la vérification suivante ;
+  avant, elle pouvait attendre une heure de plus. Un dépôt qui refuse l'accès n'empêche plus de lire les autres.
+- `edit` : l'explication d'un réglage avancé n'est plus écrite deux fois.
+- `edit` : un changement est marqué d'un « ● » avec l'ancienne valeur, et une ligne rappelle dans tous les écrans qu'il n'est pas enregistré. Avant, on
+  pouvait croire que revenir en arrière avec Échap l'avait enregistré. En quittant, on peut aussi enregistrer directement avec `s`.
+- `edit` et `init` : le délai et les heures d'installation ne s'affichent que pour les applications installées automatiquement. Ailleurs, ils n'ont aucun
+  effet et prêtaient à confusion.
+- `edit` : la ligne « Toutes les applications » s'appelle « Réglages communs », comme dans le reste du menu.
 
 ## 0.2.1 (23/12/2026)
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,9 +29,9 @@ func uninstallRig(t *testing.T) *rig {
 		"var/dockbump/state.json", "var/dockbump/state.json.v4.bak", "var/dockbump/config-error", "var/dockbump/page/page.json",
 		"var/dockbump/docker/config.json", "var/dockbump/docker/buildx/current", "var/dockbump/plugins/traefik/copie.yml",
 		"systemd/dockbump.service", "systemd/dockbump.timer", "systemd/dockbump-page.service", "systemd/dockbump.service.bak-20261218-213000",
-		"systemd/dockbump.service.d/override.conf", "sbin/dockbump", "sbin/.dockbump-12.new",
+		"systemd/dockbump.service.d/override.conf", "sbin/dockbump", "sbin/.dockbump-12.new", "sbin/dockbump.bak-20261220-101010", "sbin/dockbump.bak-20261221",
 		// ce qui n'est pas à l'outil
-		"systemd/autre.service", "sbin/autre", "etc/hosts", "var/docker/volumes/donnees",
+		"systemd/autre.service", "sbin/autre", "sbin/dockbump-perso", "etc/hosts", "var/docker/volumes/donnees",
 	} {
 		write(t, filepath.Join(r.dir, f))
 	}
@@ -70,7 +71,7 @@ func tree(t *testing.T, dir string) []string {
 	return out
 }
 
-var foreign = []string{"bin-dockbump", "etc/hosts", "sbin/autre", "systemd/autre.service", "var/docker/volumes/donnees"}
+var foreign = []string{"bin-dockbump", "etc/hosts", "sbin/autre", "sbin/dockbump-perso", "systemd/autre.service", "var/docker/volumes/donnees"}
 
 func TestUninstallRemovesEverythingItInstalledAndNothingElse(t *testing.T) {
 	r := uninstallRig(t)
@@ -145,19 +146,120 @@ func TestUninstallWarnsThatTheProgramGoesToo(t *testing.T) {
 	}
 	r.fresh()
 	r.run("uninstall", "--yes")
-	r.must("Pour le réinstaller :\n  https://github.com/Bloopps/dockbump#installation")
+	r.must("  Pour le réinstaller :\n    https://github.com/Bloopps/dockbump#installation")
+}
+
+// dataOf : les réglages et l'historique du banc, sans le verrou.
+func dataOf(t *testing.T, r *rig) (out []string) {
+	t.Helper()
+	for _, f := range tree(t, r.dir) {
+		if (strings.HasPrefix(f, "etc/dockbump") || strings.HasPrefix(f, "var/dockbump")) && !strings.HasSuffix(f, "/lock") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// Au terminal, la question permet de garder les réglages et l'historique. Entrée, quitter ou « Annuler » ne suppriment rien.
+func TestUninstallOffersToKeepTheData(t *testing.T) {
+	const all, keep, cancel = "1. Tout supprimer (réglages et historique compris)", "2. Garder les réglages et l'historique (un prochain init les reprend)", "3. Annuler"
+	for _, c := range []struct {
+		name, in string
+		args     []string
+		shown    []string
+		program  bool // encore là à la fin
+		data     bool
+	}{
+		{"tout", "1\n", nil, []string{all, keep, cancel, "(au choix)"}, false, false},
+		{"garder", "2\n", nil, []string{all, keep, cancel, "Conservé : "}, false, true},
+		{"annuler", "3\n", nil, []string{cancel, "Rien n'a été supprimé."}, true, true},
+		{"entrée", "\n", nil, []string{"(Entrée : 3)", "Rien n'a été supprimé."}, true, true},
+		{"sans réponse", "", nil, []string{"Rien n'a été supprimé."}, true, true},
+		{"oui n'est pas un choix", "oui\n", nil, []string{"Réponse non valide", "Rien n'a été supprimé."}, true, true},
+		{"--keep-data, entrée", "\n", []string{"--keep-data"}, []string{"1. Désinstaller", "2. Annuler", "Rien n'a été supprimé."}, true, true},
+		{"--keep-data, oui", "1\n", []string{"--keep-data"}, []string{"Les réglages et l'historique sont gardés.", "Conservé : "}, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := uninstallRig(t)
+			before := dataOf(t, r)
+			r.env.IsTerminal = func(io.Reader) bool { return true }
+			r.env.Stdin = strings.NewReader(c.in)
+			if code := r.run(append([]string{"uninstall"}, c.args...)...); code != 0 {
+				t.Fatalf("code %d : %s%s", code, r.out, r.errOut)
+			}
+			for _, s := range c.shown {
+				r.must(s)
+			}
+			if len(c.args) > 0 {
+				r.mustNot("Tout supprimer")
+				r.mustNot("(au choix)")
+			}
+			bak := filepath.Join(filepath.Dir(r.env.InstallBin), "dockbump.bak-20261221")
+			unit := filepath.Join(r.env.UnitDir, "dockbump.timer")
+			if present(r.env.InstallBin) != c.program || present(bak) != c.program || present(unit) != c.program || (len(r.docker.mutated) == 0) != c.program {
+				t.Fatalf("programme : %v, commandes : %v", tree(t, r.dir), r.docker.mutated)
+			}
+			if got := dataOf(t, r); c.data && !slices.Equal(got, before) || !c.data && len(got) != 0 {
+				t.Fatalf("données : %v", got)
+			}
+		})
+	}
+	// plus rien à garder : la question ne le propose pas
+	r := uninstallRig(t)
+	os.RemoveAll(r.cfgDir)
+	os.RemoveAll(r.stateDir)
+	r.env.IsTerminal = func(io.Reader) bool { return true }
+	r.env.Stdin = strings.NewReader("1\n")
+	r.run("uninstall")
+	r.mustNot("Garder")
+	if got := tree(t, r.dir); slices.ContainsFunc(got, func(f string) bool { return strings.Contains(f, "dockbump.") }) {
+		t.Fatalf("reste : %v", got)
+	}
+}
+
+// Dans un cadre du terminal : la même question, et ce qui suit le choix.
+func TestUninstallChoiceOnTheScreen(t *testing.T) {
+	for _, c := range []struct {
+		replies       []int
+		program, data bool
+	}{{[]int{0}, false, false}, {[]int{1}, false, true}, {[]int{2}, true, true}, {nil, true, true}} {
+		r := uninstallRig(t)
+		before := dataOf(t, r)
+		asked, output := atTerminal(t, r, c.replies)
+		if code := r.run("uninstall"); code != 0 {
+			t.Fatalf("%v : code %d\n%s", c.replies, code, output())
+		}
+		if got := dataOf(t, r); present(r.env.InstallBin) != c.program || c.data != (len(got) > 0) || c.data && !slices.Equal(got, before) {
+			t.Fatalf("%v : %v", c.replies, tree(t, r.dir))
+		}
+		if !slices.Equal(*asked, []string{"Désinstaller dockbump"}) {
+			t.Fatalf("questions : %q", *asked)
+		}
+		mustHave(t, output(), "Anciennes copies du programme")
+	}
+}
+
+// Une copie du programme n'est supprimée que si c'est un fichier ; un dossier ou un lien de ce nom est cité.
+func TestUninstallLeavesWhatOnlyLooksLikeACopy(t *testing.T) {
+	r := uninstallRig(t)
+	dir, link := r.env.InstallBin+".bak-dossier", r.env.InstallBin+".bak-lien"
+	write(t, filepath.Join(dir, "photo.jpg"))
+	if err := os.Symlink(filepath.Join(r.dir, "etc", "hosts"), link); err != nil {
+		t.Fatal(err)
+	}
+	if code := r.run("uninstall", "--yes"); code != 0 {
+		t.Fatalf("code %d : %s", code, r.out)
+	}
+	if !present(filepath.Join(dir, "photo.jpg")) || !present(link) || present(r.env.InstallBin+".bak-20261221") {
+		t.Fatalf("reste : %v", tree(t, r.dir))
+	}
+	r.must("Conservé : " + dir + ", " + link)
+	r.mustNot("(au choix)") // --yes : aucune question ne suivra
 }
 
 func TestUninstallKeepData(t *testing.T) {
 	r := uninstallRig(t)
-	data := func() (out []string) {
-		for _, f := range tree(t, r.dir) {
-			if (strings.HasPrefix(f, "etc/dockbump") || strings.HasPrefix(f, "var/dockbump")) && !strings.HasSuffix(f, "/lock") {
-				out = append(out, f)
-			}
-		}
-		return out
-	}
+	data := func() []string { return dataOf(t, r) }
 	before := data()
 	if code := r.run("uninstall", "--keep-data", "--yes"); code != 0 {
 		t.Fatalf("code %d", code)
@@ -353,5 +455,18 @@ func TestUninstallKnowsEveryPathOfTheTool(t *testing.T) {
 	}
 	if _, _, err := ownFiles(filepath.Join(t.TempDir(), "absent"), configFiles, nil); errors.Is(err, os.ErrNotExist) {
 		t.Error("un dossier absent n'est pas une erreur")
+	}
+}
+
+// La liste de ce qui part et la question juste en dessous sont dans des cadres de même largeur.
+func TestUninstallFramesHaveTheSameWidth(t *testing.T) {
+	for _, w := range []int{60, 80, 140} {
+		p := ttyPalette(w)
+		var list []string
+		(&uninstallPlan{binary: []string{"/usr/local/sbin/dockbump"}}).show(p, true, func(s string) { list = append(list, s) })
+		question := (&choice{title: "Désinstaller dockbump", opts: []reply{{label: "Annuler"}}}).lines(p, w)
+		if a, b := visible(list[0]), visible(question[1]); a != b || a < 40 {
+			t.Errorf("%d colonnes : %d puis %d\n%s\n%s", w, a, b, list[0], question[1])
+		}
 	}
 }

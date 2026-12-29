@@ -1,11 +1,14 @@
 package registry
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -90,4 +93,68 @@ func normalizeHost(key string) string {
 		key = key[:i]
 	}
 	return strings.ToLower(key)
+}
+
+// HostOf : un nom de registre donné par l'utilisateur (« ghcr.io », « https://ghcr.io/ »), sous la forme de Ref.Host.
+func HostOf(name string) (string, bool) {
+	h := normalizeHost(name)
+	switch h {
+	case "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com", "hub.docker.com":
+		h = "docker.io"
+	}
+	return h, hostRE.MatchString(h) && (strings.ContainsAny(h, ".:") || h == "localhost")
+}
+
+// ErrHelper : les identifiants de ce registre sont confiés à un programme externe, que dockbump n'appelle pas.
+var ErrHelper = errors.New("un gestionnaire d'identifiants (credsStore, credHelpers) y est réglé")
+
+// WithLogin renvoie le config.json raw de Docker avec la connexion à host ajoutée ou remplacée, comme l'écrit `docker login`. Le
+// reste du fichier est gardé tel quel. Une erreur ne cite jamais le contenu.
+func WithLogin(raw []byte, host, user, pass string) ([]byte, error) {
+	cfg := map[string]json.RawMessage{}
+	var helpers struct {
+		Store string            `json:"credsStore"`
+		Hosts map[string]string `json:"credHelpers"`
+	}
+	auths := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if json.Unmarshal(raw, &cfg) != nil || cfg == nil || json.Unmarshal(raw, &helpers) != nil {
+			return nil, errors.New("contenu illisible")
+		}
+		if a := cfg["auths"]; a != nil {
+			if json.Unmarshal(a, &auths) != nil {
+				return nil, errors.New("contenu illisible")
+			}
+			if auths == nil { // « null »
+				auths = map[string]json.RawMessage{}
+			}
+		}
+	}
+	same := func(key string) bool { return slices.Contains(hostKeys(host), normalizeHost(key)) }
+	for h := range helpers.Hosts {
+		if same(h) {
+			return nil, ErrHelper
+		}
+	}
+	if helpers.Store != "" {
+		return nil, ErrHelper
+	}
+	for k := range auths {
+		if same(k) { // une autre écriture du même registre garderait l'ancienne connexion
+			delete(auths, k)
+		}
+	}
+	key := host
+	if host == "docker.io" {
+		key = "https://index.docker.io/v1/"
+	}
+	var err error
+	if auths[key], err = json.Marshal(map[string]string{"auth": base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))}); err != nil {
+		return nil, err
+	}
+	if cfg["auths"], err = json.Marshal(auths); err != nil {
+		return nil, err
+	}
+	out, err := json.MarshalIndent(cfg, "", "\t")
+	return append(out, '\n'), err
 }

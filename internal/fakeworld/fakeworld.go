@@ -120,6 +120,7 @@ type World struct {
 	Removed        []string
 	KeepImages     map[string]bool // images que docker refuse de supprimer (encore utilisées)
 	FailRegistry   map[string]bool
+	Built          map[string]bool // références que docker dit construites sur le serveur
 	Dry            bool
 	SecretInConfig string
 	// Systemctl : ce que `systemctl show dockbump.timer` répond (vide : sortie vide) ; SystemctlRC : son code de sortie ;
@@ -333,6 +334,9 @@ func (w *World) Run(argv []string, mutating bool, timeout time.Duration) dockerx
 			}
 			b, _ := json.Marshal(labels)
 			return res(0, string(b), "")
+		}
+		if strings.Contains(argv[4], ".Identity") {
+			return res(0, map[bool]string{true: `{"Build":[{"Ref":"x"}]}`, false: "null"}[w.Built[argv[len(argv)-1]]], "")
 		}
 		imgs, known := w.Images[argv[len(argv)-1]]
 		if !known {

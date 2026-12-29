@@ -268,7 +268,7 @@ func TestServer_DownInState(t *testing.T) {
 	snap.Timer = &page.Timer{Active: "active", Next: fixedNow.Add(-45 * time.Minute).Unix()} // le passage prévu manque depuis 45 min
 	s, _ := newTest(t, snap)
 	st := decode(t, get(s, "GET", "/etat.json", testHost))
-	if st.Down == nil || st.Down.Cmds[0] != cmdStatus || st.Snapshot == nil || st.Snapshot.Timer == nil || st.Snapshot.Timer.Next != snap.Timer.Next {
+	if st.Down == nil || st.Down.Cmd != cmdStatus || st.Snapshot == nil || st.Snapshot.Timer == nil || st.Snapshot.Timer.Next != snap.Timer.Next {
 		t.Errorf("passage manquant : %+v", st)
 	}
 	snap.Timer.Next = fixedNow.Add(20 * time.Minute).Unix()
@@ -368,5 +368,18 @@ func TestThePageScriptExpectsTheSnapshotFormat(t *testing.T) {
 	}
 	if want := fmt.Sprintf("const SCHEMA = %d,", page.Schema); !strings.Contains(string(js), want) {
 		t.Errorf("app.js n'attend pas le format %d", page.Schema)
+	}
+}
+
+// Une nature inconnue du script l'arrêterait en plein dessin : la page resterait blanche.
+func TestThePageScriptKnowsEveryKind(t *testing.T) {
+	js, err := assets.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind := range page.Rank {
+		if !strings.Contains(string(js), " "+kind+`: ["`) {
+			t.Errorf("app.js ne connaît pas la nature %q", kind)
+		}
 	}
 }

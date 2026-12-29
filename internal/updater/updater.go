@@ -82,7 +82,7 @@ type Deps struct {
 	PageDir string
 	// Passage : ce que lance le passage automatique (« run », « check », "" : inconnu), pour l'instantané de la page.
 	Passage string
-	// DockerConfig : dossier des identifiants de registre de l'outil, pour la commande `docker login` de la page.
+	// DockerConfig : dossier des identifiants de registre de l'outil, pour la commande `dockbump login` de la page.
 	DockerConfig string
 	// Tool : l'outil lui-même, pour annoncer ou installer sa nouvelle version (nil : rien n'est vérifié).
 	Tool *Tool
@@ -199,6 +199,8 @@ type Updater struct {
 	// nettoyage), pour sa ligne dans « Faites ».
 	view  *View
 	doing []string
+	// github : les requêtes faites à GitHub pendant cette vérification.
+	github *githubPass
 }
 
 func localMinutes() int {
@@ -441,12 +443,15 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		return &Eval{Svc: svc, Status: "skipped", Kind: "pinned", Detail: "image épinglée : sa version est figée dans le fichier compose", Ref: ref}, nil
 	}
 	if textutil.IsFloating(tag) && svc.Mode == "auto" {
-		u.log(fmt.Sprintf("  avertissement : %s suit l'étiquette flottante « %s » ; préférez une étiquette de version mineure", svc.Name, tag))
-		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "installation automatique avec l'étiquette « " + textutil.CleanText(tag, 40) + " », qui peut changer de version majeure. Préférez une étiquette comme « 1.2 »"})
+		u.log(fmt.Sprintf("  avertissement : %s suit le tag flottant « %s » ; préférez un tag de version mineure", svc.Name, tag))
+		u.add(secCheck, Fact{Mark: MarkWarn, Who: svc.Name, Text: "installation automatique avec le tag « " + textutil.CleanText(tag, 40) + " », qui peut changer de version majeure. Préférez un tag comme « 1.2 »"})
 	}
 	remote, err := u.remoteDigest(ref)
 	if err != nil {
 		if ok, aerr := u.registry.Available(ref); aerr == nil && !ok {
+			if built, _ := dockerx.Origin(u.run, ref); built {
+				return localImage(svc, ref), nil
+			}
 			// Ni une panne ni une erreur à répéter : le registre ne connaît pas l'image (construite sur l'hôte, ou privée
 			// sans identifiants lisibles par l'outil). Rien à surveiller ; dit une fois et dans l'état des services.
 			why := "image introuvable sur son registre : elle est privée, ou construite sur ce serveur"
@@ -460,7 +465,7 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 		return nil, err
 	}
 	if len(local) == 0 {
-		return &Eval{Svc: svc, Status: "skipped", Kind: "local", Detail: "image locale, absente des registres", Ref: ref}, nil
+		return localImage(svc, ref), nil
 	}
 	if contains(local, remote) {
 		return &Eval{Svc: svc, Status: "uptodate", Ref: ref, Remote: remote, OldImageID: imageID, OldDigest: local[0], OldName: name}, nil
@@ -474,6 +479,11 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	first := rec.FirstSeen
 	return &Eval{Svc: svc, Status: "pending", Ref: ref, Remote: remote, OldImageID: imageID, OldDigest: local[0], OldName: name,
 		FirstSeen: first, Eligible: !scheduled(svc) || now-first >= svc.Cooldown, FailedBefore: rec.Failed}, nil
+}
+
+// localImage : l'image vient de ce serveur, il n'y a aucune nouvelle version à y chercher.
+func localImage(svc *config.Service, ref string) *Eval {
+	return &Eval{Svc: svc, Status: "skipped", Kind: "local", Detail: "image locale, absente des registres", Ref: ref}
 }
 
 // scheduled : l'outil installera lui-même la nouvelle version, une fois le délai passé (auto). Dans les autres modes rien

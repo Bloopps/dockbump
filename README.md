@@ -48,7 +48,8 @@ sudo dockbump init
 
 `init` vous pose quatre questions : les applications à suivre, le traitement des nouvelles versions, l'adresse de notification, et l'activation
 de la page web. Il affiche un récapitulatif avant d'installer, et ne met rien à jour. Les notifications et la page peuvent être
-configurées plus tard : relancez `sudo dockbump init`.
+configurées plus tard : relancez `sudo dockbump init`. Si une application choisie utilise des images privées, il propose aussi de se connecter
+à leur registre.
 
 > [!IMPORTANT]
 > Si un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les mêmes applications.
@@ -92,11 +93,11 @@ Les 3 jours se changent, et vous pouvez limiter les installations à certaines h
 
 ```sh
 sudo dockbump update       # installer la dernière version de dockbump
-sudo dockbump uninstall    # tout retirer : montre la liste, puis demande
+sudo dockbump uninstall    # retirer dockbump : montre la liste, puis demande
 ```
 
-dockbump vous prévient de ses propres nouvelles versions. `uninstall` supprime aussi la commande `dockbump`, vos réglages et l'historique
-(`--keep-data` les garde), mais ne touche ni à vos conteneurs ni à vos fichiers compose.
+dockbump vous prévient de ses propres nouvelles versions. `uninstall` supprime la commande `dockbump` et vous laisse
+choisir : garder vos réglages et l'historique, ou tout supprimer. Vos conteneurs et vos fichiers compose ne sont pas touchés.
 
 ## En savoir plus
 

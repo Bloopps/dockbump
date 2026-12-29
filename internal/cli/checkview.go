@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Bloopps/dockbump/internal/paths"
 	"github.com/Bloopps/dockbump/internal/updater"
 )
 
@@ -22,9 +23,6 @@ type viewSection struct {
 }
 
 func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerConfig string, width int, log func(string)) {
-	login := func(host string) string {
-		return "sudo env DOCKER_CONFIG=" + dockerConfig + " docker login " + host + " -u <compte> --password-stdin"
-	}
 	sections := []viewSection{
 		{"Mises à jour", "fait", v.Done, []string{updater.MarkFail, updater.MarkOK}},
 		{"Nouvelles versions", "nouvelle version", v.New, []string{updater.MarkReady, updater.MarkWarn, updater.MarkWait}},
@@ -36,7 +34,7 @@ func renderView(pal palette, v *updater.View, cmd string, at time.Time, dockerCo
 		s.facts = mergeFacts(s.facts)
 		for j, f := range s.facts {
 			if f.Login != "" {
-				s.facts[j].More = append(slices.Clone(f.More), login(f.Login))
+				s.facts[j].More = append(slices.Clone(f.More), paths.LoginCmd(dockerConfig, f.Login))
 			}
 		}
 		slices.SortStableFunc(s.facts, func(a, b updater.Fact) int { return rank(s.order, a.Mark) - rank(s.order, b.Mark) })

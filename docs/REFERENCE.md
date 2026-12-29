@@ -34,6 +34,9 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
    pourquoi, et les erreurs de détection. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
+   Avant la question, `init` demande à chaque registre si ces images peuvent être lues (leur existence seulement, 10 secondes au plus). Une
+   application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, la
+   **connexion à ce registre** est demandée juste après, une fois par registre (voir « Images privées »). « Plus tard » ne bloque rien.
 3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
    sauf avec `--delai`.
@@ -51,20 +54,21 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
      remplacée que si elle est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité
      à la version courante, même adaptée, n'est pas touchée. `--no-install` saute cette étape ;
    - il écrit `config.toml` (droits 644), commenté, avec le `mode` de chaque application, même `notify` ;
-   - il enregistre l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
+   - il enregistre les connexions aux registres et l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
      page si vous l'avez voulue. Sans historique, la première vérification part aussitôt : elle ne peut rien installer, le délai commence.
 
 L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : notifications non configurées, minuteur arrêté.
-Il signale un Watchtower en marche, sans l'arrêter.
+Il rappelle les connexions laissées pour plus tard, et signale un Watchtower en marche, sans l'arrêter.
 
 Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.
 
 Relancé sur une installation déjà faite, `init` complète le programme et ses unités s'il le faut (après accord), puis pose seulement les
-questions encore sans réponse : alertes, vérification automatique, page. Le fichier de choix ne change pas.
+questions encore sans réponse : connexion à un registre, alertes, vérification automatique, page. Le fichier de choix ne change pas.
 
 **`init` ne lance aucune mise à jour et ne touche à aucun conteneur.** Version non interactive, qui n'active ni le minuteur ni la page :
 `init --yes [--mode notify|manual|auto] [--delai 3d] [--passage run|check] [--include application,…] [--exclude application,…]` (sans `--include`, toutes les applications
-détectées ; `--delai` prend toute durée valide, `1d`, `12h`…, et remplace la question). Un
+détectées ; `--delai` prend toute durée valide, `1d`, `12h`…, et remplace la question). Elle ne reprend jamais une connexion à un registre :
+elle donne la commande `sudo dockbump login`. Un
 fichier existant n'est jamais écrasé : `init --force` le remplace après sauvegarde.
 
 ### La vérification automatique : `run` ou `check`
@@ -113,7 +117,7 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
 
 - **Délai de sécurité mesuré par dockbump.** Une image n'est appliquée que si son *digest* est resté le même pendant `delai`
   (3 jours par défaut), compté depuis la première fois que dockbump l'a **vu**. Une date écrite dans l'image, qu'un éditeur peut
-  fausser, n'entre pas en jeu. Si l'étiquette bouge avant la fin, le compteur repart. Le délai ne joue qu'en `auto` : en `notify`, une
+  fausser, n'entre pas en jeu. Si le tag bouge avant la fin, le compteur repart. Le délai ne joue qu'en `auto` : en `notify`, une
   nouvelle version est annoncée à la vérification qui la voit, et reste « disponible » jusqu'à ce que vous l'installiez.
 - **Veille de sécurité.** Il lit les avis de sécurité publiés par les dépôts GitHub des projets suivis. Si un avis touche la
   version **en cours** et que l'image candidate n'est **plus** touchée, le délai est ramené à `delai_securite` (6 h par défaut).
@@ -123,7 +127,7 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
   sécurité. Jamais d'accélération.
 - **Plugins Traefik** : configuration statique de Traefik trouvée toute seule ; dockbump prévient des nouvelles versions, et ne les
   installe que si `plugins = "auto"` est écrit. Voir « Plugins Traefik ».
-- **Application exacte.** Il tire le digest évalué (pas « l'étiquette », qui a pu bouger), retague localement, puis recrée le
+- **Application exacte.** Il tire le digest évalué (pas le tag, qui a pu bouger), retague localement, puis recrée le
   service avec `docker compose -p PROJET --project-directory DOSSIER -f … --env-file … up -d --no-deps --pull never --wait`,
   avec exactement ce que Compose a utilisé pour créer le conteneur (ses étiquettes).
 - **Vérification après mise à jour, sans retour arrière automatique.** Voir « Vérification après mise à jour ». Si le service
@@ -143,8 +147,8 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
   partiel), ou une application suivie dont aucun conteneur ne reste, est une **ERREUR** signalée une fois (code de sortie 1). Pour une
   application disparue, le message cite son dernier emplacement connu et la commande `docker compose … up -d` qui la relance.
   `hold NOM` suspend cette erreur si l'arrêt est voulu.
-- **Étiquettes flottantes** (`latest`, `main`, `master`, `dev`, `edge`, `nightly`, `stable`) : un service en `auto` qui en suit
-  une reçoit un avertissement à chaque vérification (préférer une étiquette de version mineure).
+- **Tags flottants** (`latest`, `main`, `master`, `dev`, `edge`, `nightly`, `stable`) : un service en `auto` qui en suit
+  une reçoit un avertissement à chaque vérification (préférer un tag de version mineure).
 - **Fenêtre horaire** (`02:00-05:00`) : on observe tout le temps, on n'applique que dans la fenêtre. Un avis *critique* l'ignore.
 - **Groupes détectés** : les services d'une même application qui ont la même image cible **et le même emplacement** (dossier,
   fichiers) sont mis à jour ensemble, dans l'ordre de l'application.
@@ -173,6 +177,7 @@ Un **NOM** est une application (`boutique` : tous ses services suivis) ou un ser
 | `delete APPLICATION… [--keep-state] [--yes]` | ne suit plus ces applications : retire leur table et leurs tables `[application.service]`, nettoie l'état ; **aucun conteneur ni image n'est modifié** |
 | `edit [APPLICATION] [--yes]` | **menu de réglage** au terminal (voir « Le menu de `edit` ») ; avec un nom d'application, ouvre directement ses réglages. Sans terminal, comme `--fichier` |
 | `edit --fichier [--yes]` | pour modifier le fichier à la main : ouvre une copie de la configuration dans `$VISUAL` / `$EDITOR` (à défaut `nano`, sinon `editor` ou `vi`) ; si le résultat est invalide, propose de rouvrir ; sinon aperçu, confirmation, sauvegarde, écriture. Refuse d'écrire si le fichier a changé pendant l'édition |
+| `login REGISTRE` | connecte dockbump à un registre d'images privées, par exemple `ghcr.io` (voir « Images privées ») |
 | `set-webhook` | enregistre l'URL de notification (saisie masquée ou première ligne de l'entrée standard, jamais en argument), **détecte son format** (Discord ; sinon ntfy si `/v1/health` répond ; sinon JSON) et envoie un message de test |
 | `notify-test` | renvoie un message de test |
 | `init [--yes] [--check] [--force] [--skip-checks] [--no-install] [--mode M] [--delai D] [--passage run\|check] [--include …] [--exclude …]` | voir « Installation » |
@@ -197,7 +202,8 @@ d'une application (délai, exceptions…) se change avec `edit`, qui montre un r
 
 ### Le menu de `edit`
 
-`sudo dockbump edit` montre toutes les applications suivies ; aucun texte TOML à taper.
+`sudo dockbump edit` montre toutes les applications suivies ; aucun texte TOML à taper. La première ligne, « Réglages communs », vaut pour toutes :
+une application ou un service qui n'a pas sa propre valeur la suit.
 
 | Touche | Effet |
 | --- | --- |
@@ -208,9 +214,13 @@ d'une application (délai, exceptions…) se change avec `edit`, qui montre un r
 | `x` ou Espace | ne plus suivre, ou suivre de nouveau, une application ou un service |
 | `r` | remettre un réglage à sa valeur par défaut |
 | `s` | résumé, puis « Enregistrer ? » |
-| Échap, `q` | retour, quitter (demande confirmation s'il y a des changements) |
+| Échap, `q` | revenir à l'écran précédent ; sur le premier écran, quitter. Un changement en cours n'est ni enregistré ni annulé, et rien ne se perd sans une question |
 
-- **Rien n'est écrit avant le « o » final.** Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
+- **Rien n'est écrit avant le « o » final.** D'ici là, chaque changement est marqué d'un « ● » avec l'ancienne valeur, et une ligne en bas de l'écran
+  rappelle qu'il n'est pas enregistré. Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
+- Le délai et les heures d'installation n'apparaissent que là où quelque chose s'installe automatiquement : ailleurs, ils n'ont aucun effet. Une valeur
+  écrite dans le fichier y reste, et revient à l'écran avec l'installation automatique. De même pour les réglages des correctifs de sécurité, que les
+  contrôles des plugins Traefik suivent aussi.
 - Une valeur saisie est vérifiée par les mêmes règles que le fichier ; une valeur refusée ne peut pas être enregistrée.
 - Seules les clés changées bougent dans le fichier : commentaires et mise en forme restent. Revenir à la valeur d'origine ne laisse
   aucun changement.
@@ -230,7 +240,7 @@ ligne pour les services à jour et une pour les non suivis.
 | Mises à jour (`run`) | ✓ mise à jour réussie (`avant → après`, vérification, nettoyage) · ✗ échec (raison, images conservées, comment revenir) |
 | Nouvelles versions | en `auto` : ⏳ en attente (`dans 10 h (délai 1 j)`, ou délai de sécurité), puis ✓ prête (quand elle sera prise) · en `notify` : ✓ disponible, avec la commande `now` · ⚠ déjà tentée sans succès |
 | À lire | 🔒 avis de sécurité et notes de version qui annoncent des failles corrigées (une ligne par service, identifiants, liens) · 🧩 plugin Traefik en retard, avec le résultat des contrôles, et surveillance d'un plugin installé · · signal faible (« security » sans faille nommée) |
-| À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `docker login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, étiquette flottante en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
+| À vérifier | ✗ rien n'est surveillé (image privée sans identifiants : avec la commande `sudo dockbump login`, erreur) · ⚠ surveillance incomplète (version introuvable, aucun dépôt GitHub, GitHub injoignable, tag flottant en auto, `verifier_url` inattendu) · ? à confirmer (dépôt deviné, ambigu ou changé, avec la ligne à écrire par `edit`) · · pour information (arrêté, en pause, nouveau service) |
 | À jour | `nom version`, tous |
 | Non suivis | par raison (base de données, image construite sur ce serveur, épinglée par digest…) |
 
@@ -271,7 +281,7 @@ En `auto`, une version est installée seulement si :
 - l'heure est dans la `fenetre` de la racine ;
 - la vérification est lancée par le programme installé (`/usr/local/sbin/dockbump`), en `run` et non en `check`.
 
-La page web montre la nouvelle version sur une ligne « dockbump », avec la commande et le lien des notes : disponible, prévue (et
+La page web montre la nouvelle version sur une ligne « dockbump », avec le lien des notes : disponible, prévue (et
 placée dans « Installations prévues »), ou refusée. Une installation automatique y est dite pendant 24 h.
 
 Les contrôles sont ceux de `update`. Une panne de réseau est réessayée sans message. Un refus (somme différente, programme qui ne démarre
@@ -283,19 +293,20 @@ automatique échoue sans rien changer : `sudo dockbump migrate`.
 
 ### Désinstallation : `uninstall`
 
-`sudo dockbump uninstall` montre la liste exacte de ce qui part, demande, puis supprime. `--yes` passe la question ;
-`dockbump --dry-run uninstall` montre la liste sans rien supprimer.
+`sudo dockbump uninstall` montre la liste exacte de ce qui part, puis demande : « Tout supprimer », « Garder les réglages et l'historique » ou
+« Annuler ». « Annuler » est choisi d'avance. `--yes` supprime tout sans question ; `dockbump --dry-run uninstall` montre la liste sans rien supprimer.
+Hors terminal (réponse envoyée par un tube), la question attend seulement oui ou non.
 
 | Supprimé | Conservé |
 |---|---|
 | le minuteur et la page, arrêtés d'abord ; leurs unités, surcharges (`systemctl edit`) et copies `.bak-*` | conteneurs, images, volumes, fichiers compose |
-| le programme (`/usr/local/sbin/dockbump`) | configuration de Traefik, plugins installés compris |
+| le programme (`/usr/local/sbin/dockbump`) et ses anciennes copies, si vous en avez fait (`dockbump.bak-*`, dans le même dossier) | configuration de Traefik, plugins installés compris |
 | `/etc/dockbump` : réglages et copies, adresse de notification, jeton GitHub | les fichiers que dockbump n'a pas écrits, même dans ses dossiers : ils sont cités |
 | `/var/lib/dockbump` : historique, identifiants de registre, copies de la configuration de Traefik | le journal de systemd (`journalctl`), qui s'efface selon ses propres règles |
 | le certificat de la page (`/var/cache/dockbump-page`) | le fichier téléchargé pour l'installation, s'il est encore là |
 
-- **`--keep-data`** garde `/etc/dockbump` et `/var/lib/dockbump`. Un prochain `init` reprend ces réglages tels quels et
-  propose de réactiver le minuteur.
+- **« Garder les réglages et l'historique »**, ou l'option `--keep-data`, laisse `/etc/dockbump` et `/var/lib/dockbump` en place, avec l'adresse de
+  notification et les jetons. Un prochain `init` reprend ces réglages tels quels et propose de réactiver le minuteur.
 - Sans l'historique, `revert` n'est plus possible pour les mises à jour passées.
 - Si une vérification est en cours, rien n'est supprimé : relancez quelques minutes plus tard. Si une unité refuse de s'arrêter, rien n'est
   supprimé non plus. Si un fichier résiste, le programme reste, pour pouvoir relancer la commande.
@@ -306,14 +317,15 @@ automatique échoue sans rien changer : `sudo dockbump migrate`.
 
 - **Configuration.** L'ancien format (`[settings]`, `[[service]]`, chemins écrits à la main) est **refusé** avec un message qui
   renvoie vers `init`, qui en reprend l'essentiel (voir [Depuis docker-update](#depuis-docker-update)).
-- **État** (clé `schema`, actuellement 5). Un état plus ancien est migré en mémoire ; à sa première écriture, l'ancien fichier
+- **État** (clé `schema`, actuellement 6). Un état plus ancien est migré en mémoire ; à sa première écriture, l'ancien fichier
   est copié en `state.json.vN.bak`. Du schéma 1 au 2, ce qui était rangé par nom de service (pauses, erreurs, alertes, dépôts
   détectés) est oublié, car les services s'appellent désormais `application/service` ; ce qui est rangé par image ou par dépôt (première
   observation des images, avis, releases, versions) est gardé. Du schéma 2 au 3, les listes d'avis en cache sont
   relues en entier à la vérification suivante (elles gardent désormais la version qui corrige chaque avis) ; de même du schéma 3 au 4
   (la forme « >= 0.20.0 » de la version corrigée, courante dans les avis d'un dépôt, n'était pas lue). Du schéma 4 au 5, les
-  releases en cache sont relues en entier (elles gardent désormais la ligne qui annonce une rupture). Un état plus récent que dockbump est refusé (code 1).
-- **Unités systemd** : chaque unité fournie porte une ligne `# dockbump-unit-version: N` (actuellement 4). Si l'unité
+  releases en cache sont relues en entier (elles gardent désormais la ligne qui annonce une rupture). Du schéma 5 au 6, les listes
+  d'avis sont de nouveau relues (elles sont désormais découpées par branche). Un état plus récent que dockbump est refusé (code 1).
+- **Unités systemd** : chaque unité fournie porte une ligne `# dockbump-unit-version: N` (actuellement 5). Si l'unité
   installée est plus ancienne et différente de la fournie, `validate` avertit et `migrate` montre les différences, demande
   confirmation unité par unité (`--yes` : sans demander), sauvegarde l'ancienne (`.bak-DATE`), écrit la nouvelle puis lance
   `systemctl daemon-reload` (rien n'est redémarré). Pour garder des réglages, préférer un fichier de surcharge
@@ -355,6 +367,7 @@ codes_attendus = [200]
 | `delai` | racine, application, service | `3d` | durée pendant laquelle une image doit rester identique avant d'être appliquée (`90m`, `6h`, `3d`…) ; sans effet hors `auto` |
 | `fenetre` | racine, application, service | `""` (à toute heure) | plage horaire où l'on applique (on observe toujours) |
 | `maj_dockbump` | racine | `notify` | nouvelles versions de dockbump lui-même : `notify`, `auto` ou `manual` (voir « Nouvelles versions de dockbump ») |
+| `lecture_github` | racine | `1h` | intervalle entre deux lectures de GitHub (failles, notes de version), de `1h` à `7d` ; voir « Limite de GitHub » |
 | `mode` | application, service | `notify` | `auto` (applique ; pour une base de données, seulement écrit à son nom), `notify` (prévient), `manual` (ignorer : jamais annoncé) |
 | `plugins` | application, service | `notify` (`manual` si le `mode` l'est ; jamais `auto` sans l'écrire) | mode des plugins Traefik de l'application (`auto`, `notify`, `manual`) ; voir « Plugins Traefik ». `auto` : `validate` exige l'API de Traefik |
 | `garder_ancienne_image` | racine, application, service | `false` | ne pas supprimer l'image précédente après une mise à jour réussie |
@@ -381,27 +394,39 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[applicati
 | Image cible | `docker compose config` (ce que `up` appliquera ; jamais journalisé) | ERREUR |
 | Ordre dans une application | `depends_on` du compose, à défaut étiquette `com.docker.compose.depends_on` ; dépendances d'abord, à égalité ordre alphabétique ; cycle signalé | ordre alphabétique |
 | Groupes | même application, même image cible, même emplacement | — |
-| Version en cours | étiquette `org.opencontainers.image.version` ; sinon nom de l'étiquette Docker s'il est une version complète (`v1.8.1`) et que l'image en cours est à jour ; sinon correspondance d'empreinte sur le registre | « version illisible » (alerte unique) |
-| Version candidate | nom de l'étiquette s'il est une version complète, sinon empreinte sur le registre, **sans télécharger l'image** | téléchargement (sans exécution) pour lire son étiquette |
+| Version en cours | étiquette `org.opencontainers.image.version` ; sinon le tag, s'il est une version complète (`v1.8.1`) et que l'image en cours est à jour ; sinon correspondance d'empreinte sur le registre | « version illisible » (alerte unique) |
+| Version candidate | le tag, s'il est une version complète, sinon empreinte sur le registre, **sans télécharger l'image** | téléchargement (sans exécution) pour lire son étiquette `org.opencontainers.image.version` |
 | Dépôt GitHub | voir « Dépôt GitHub détecté » | pas de veille, dit par `list` |
 | Configuration Traefik | conteneur dont l'image est `traefik` : argument `--configFile`, sinon emplacements par défaut de Traefik (`/etc/traefik/traefik.{toml,yaml,yml}`, dossier de travail), traduits en chemin hôte par le montage le plus précis ; plugins aussi lus dans les arguments `--experimental.plugins.*` (jamais journalisés) | « configuration Traefik introuvable » (journal) |
 | Outils | `docker compose` (plugin) ; `buildx` ou `regctl` | ERREUR claire à `validate` et `init` |
 
 **Exclus d'office**, avec la raison affichée par `list`, `check` et `init` :
 
-- base de données dont l'étiquette ne fixe pas la série, ou dont le compose a changé (voir « Bases de données ») ;
+- base de données dont le tag ne fixe pas la série, ou dont le compose a changé (voir « Bases de données ») ;
 - Watchtower et les proxys du socket Docker ;
 - images construites localement (`build` dans le compose, ou image sans empreinte de registre) ; avec le stockage d'images
-  containerd, une image construite sur l'hôte porte aussi une empreinte : c'est alors le registre qui tranche (image introuvable :
-  « Service non vérifié », dit une fois, pas une erreur à chaque vérification) ;
+  containerd, une image construite sur l'hôte porte aussi une empreinte : si le registre ne la connaît pas, Docker dit si elle a été construite
+  ici (Docker 29 et plus). Sinon, elle est « image introuvable », avec la commande de connexion : « Service non vérifié », dit une fois, pas une
+  erreur à chaque vérification ;
 - image épinglée : sa version est figée dans le fichier compose ;
 - services listés dans `ignorer`.
 
-Une image **privée** (ghcr.io…) n'est lisible que si dockbump a des identifiants : `DOCKER_CONFIG` de l'unité (section « Fichiers de
-dockbump »), section `auths`. Un « credential helper » externe n'est pas appelé.
+**Images privées.** Une image privée n'est lisible que si dockbump est connecté à son registre. `init`, `add` et `edit` le proposent quand une
+application que l'on commence à suivre en a besoin ; `check` et la page donnent la commande `sudo dockbump login REGISTRE`. Un registre fait la même
+réponse pour une image privée et pour une image inexistante : seule la vérification qui suit la connexion les distingue.
+
+- Rien n'est proposé pour une image construite sur le serveur (Docker 29 et plus le dit), ni pour une image absente du serveur dont le nom ne cite
+  aucun registre.
+- Choix proposés : reprendre une connexion déjà faite avec `docker login` par l'utilisateur qui a lancé `sudo`, ou par root ; saisir un compte et un
+  jeton (saisie masquée) ; plus tard. Hors terminal, `login` lit le compte puis le jeton sur l'entrée standard, un par ligne, jamais en argument.
+- La connexion est essayée aussitôt sur les images des applications suivies. Elle est refusée, et rien n'est enregistré, si elle ne donne accès à
+  aucune image de plus (sauf pour renouveler le jeton du même compte) ou si elle en fait perdre une déjà lisible. dockbump, comme Docker, ne garde qu'un compte par registre.
+- Elle est rangée dans le `config.json` de `DOCKER_CONFIG` (section « Fichiers de dockbump »), section `auths`, avec les droits `600`. Les commandes
+  `docker` de dockbump l'utilisent aussi. C'est une copie : quand le jeton d'origine change, il faut relancer `login`.
+- Un gestionnaire d'identifiants externe (`credsStore`, `credHelpers`) n'est pas appelé. S'il est réglé dans ce fichier, `login` n'y écrit rien.
 
 **Bases de données.** Une base ne relit ses fichiers que dans la même série de versions ; passer à la suivante demande une migration, à
-faire à la main. dockbump n'installe jamais autre chose que l'étiquette du compose : une base est donc suivie quand cette étiquette fixe
+faire à la main. dockbump n'installe jamais autre chose que le tag du compose : une base est donc suivie quand ce tag fixe
 sa série.
 
 L'image est reconnue à son nom (une soixantaine de bases connues), sinon aux **ports qu'elle déclare** : un moteur garde le port de son
@@ -410,7 +435,7 @@ administration) n'en est pas une.
 
 | Base | Suivie | Écartée |
 |---|---|---|
-| PostgreSQL et ses variantes (PostGIS, pgvector, TimescaleDB…) | `17`, `17.5`, `17-alpine`, `0.8.0-pg17` (avant la 10 : `9.6`) | `latest`, `alpine`, sans étiquette |
+| PostgreSQL et ses variantes (PostGIS, pgvector, TimescaleDB…) | `17`, `17.5`, `17-alpine`, `0.8.0-pg17` (avant la 10 : `9.6`) | `latest`, `alpine`, sans tag |
 | Redis, Valkey, KeyDB, Dragonfly, Memcached, InfluxDB, Elasticsearch, OpenSearch, Neo4j, CouchDB, Couchbase, Solr, VictoriaMetrics, Firebird, Oracle | `8`, `7.4-alpine` | `alpine`, `latest` |
 | MySQL, MariaDB, Percona, MongoDB, Cassandra, ClickHouse, CockroachDB, ArangoDB, Meilisearch, Qdrant et les autres | `8.4`, `11.4.7` : le deuxième nombre peut changer le format | `8`, `11`, `lts`, `latest` |
 | SQL Server | `2022-latest` | `latest` |
@@ -424,13 +449,13 @@ Une base sous un nom inconnu, dont l'image ne déclare pas de port ou un port in
 - La plupart n'ont pas de releases sur GitHub : leurs nouvelles versions sont annoncées, mais pas leurs avis de sécurité.
 - dockbump ne sauvegarde rien. Remettre l'ancienne version (`revert`) peut échouer si la nouvelle a déjà changé les fichiers, même dans la
   série (MySQL ne sait pas revenir en arrière) : gardez une sauvegarde récente.
-- Une étiquette comme `17` peut changer de système de base (Debian 12 vers 13), et avec lui l'ordre de tri des textes : PostgreSQL le signale
-  dans son journal et demande un `REINDEX`. Une étiquette qui fixe le système, `17-bookworm`, l'évite.
+- Un tag comme `17` peut changer de système de base (Debian 12 vers 13), et avec lui l'ordre de tri des textes : PostgreSQL le signale
+  dans son journal et demande un `REINDEX`. Un tag qui fixe le système, `17-bookworm`, l'évite.
 
-**Version par correspondance d'empreinte.** Pour une étiquette flottante (`latest`, `1`, `main`…), dockbump compare l'empreinte de
-l'image (digest d'index) à celles des étiquettes versionnées du même dépôt d'images : Docker Hub par son API d'étiquettes puis
-confirmation par une requête `HEAD` sur le registre ; autres registres par l'API standard (étiquettes de même forme et même
-variante, de la plus récente à la plus ancienne, 30 requêtes `HEAD` au plus). Aucune image téléchargée. Plusieurs versions au même
+**Version par correspondance d'empreinte.** Pour un tag flottant (`latest`, `1`, `main`…), dockbump compare l'empreinte de
+l'image (digest d'index) à celles des tags versionnés du même dépôt d'images : Docker Hub par son API de tags puis
+confirmation par une requête `HEAD` sur le registre ; autres registres par l'API standard (tags de même forme et même
+variante, du plus récent au plus ancien, 30 requêtes `HEAD` au plus). Aucune image téléchargée. Plusieurs versions au même
 digest : la plus précise. Aucune correspondance : version illisible, jamais de version approchée. Mémoire dans l'état (30 jours ;
 « aucune correspondance » retentée au plus une fois par jour ; une panne n'est pas mémorisée).
 
@@ -444,22 +469,48 @@ d'abord, 3 au plus). GitHub tranche :
 - **certain** : une release porte la version en cours (`v1.2.3` ou `1.2.3`), ou `depot` écrit à la main ; avis, notes et
   raccourci du délai ;
 - **probable** : version illisible ou absente des releases (premier candidat qui publie des releases), ou plusieurs dépôts
-  confirmés à la fois (ambigu : le premier est gardé, les autres cités) ; **alertes seulement, jamais d'accélération** ;
+  confirmés à la fois (ambigu : le premier est gardé, les autres cités) ; **alertes seulement, jamais d'accélération**. Si l'un d'eux
+  porte le nom de l'image (`acme/agent` pour l'image `acme/agent`), il est retenu et **certain** : seulement entre dépôts d'un même
+  propriétaire, et si l'image n'en désigne pas un autre dans ses étiquettes ;
 - **aucun** : rien n'est lu ; `list` le dit.
 
 Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image (refait à chaque nouvelle
 image, sinon chaque semaine s'il est certain, chaque jour sinon). Une panne n'est pas mémorisée ; GitHub injoignable ou limite de
-débit (60 requêtes par heure sans jeton) suspend la détection jusqu'à la vérification suivante. Un dépôt détecté qui change donne une
+requêtes atteinte suspend la détection jusqu'à la vérification suivante. Un dépôt détecté qui change donne une
 alerte unique « Dépôt GitHub changé ».
+
+## Limite de GitHub
+
+Sans jeton, GitHub accepte 60 requêtes par heure pour toute votre adresse internet. Chaque dépôt suivi en demande deux par lecture : ses failles et
+ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 50 par heure ; le reste est pour ce qui partage votre adresse.
+
+- **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
+- **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique
+  conseillent un intervalle, calculé d'après vos applications ; `init` le propose dès l'installation. Pour le régler : `sudo dockbump edit`,
+  « Réglages communs », « Réglages avancés », « Lecture de GitHub ».
+
+| Requêtes par lecture | Intervalle conseillé |
+|---|---|
+| 50 au plus | `1h` |
+| 100 au plus | `2h` |
+| 150 au plus | `3h` |
+| 200 au plus | `4h` |
+| au-delà | `6h`, `8h`, `12h` ou `1d` |
+
+La recherche des nouvelles versions ne dépend pas de ce réglage : elle interroge le registre des images, toutes les heures. Les issues des plugins
+Traefik en installation automatique ne sont jamais reportées. Avec un jeton GitHub (`/etc/dockbump/github_token`), il n'y a ni étalement ni conseil.
+
+Si GitHub refuse une requête ou ne répond plus, dockbump arrête de l'interroger pour cette vérification, garde ce qu'il a déjà lu, le dit en
+une ligne et reprend à la vérification suivante.
 
 ## Comment la veille de sécurité décide
 
 1. Pour chaque dépôt (`depot`, à défaut le dépôt détecté **certain**), dockbump lit `GET /repos/{dépôt}/security-advisories`
-   (avis **publiés**, ETag, au plus une requête par heure). Un échec de l'API n'empêche jamais les mises à jour normales.
+   (avis **publiés**, ETag, une requête par intervalle `lecture_github`). Un échec de l'API n'empêche jamais les mises à jour normales.
 2. Il garde les avis récents (30 jours), non retirés, de sévérité ≥ `severite_min`.
 3. Il lit la version de l'image **en cours** (voir « Détections »). Illisible → alerte.
 4. Si cette version est dans une plage vulnérable de l'avis et qu'une image candidate existe, il lit la version de la candidate
-   (étiquette ou empreinte confirmée sur le registre ; à défaut, téléchargement **sans exécution**). Si elle est **sortie** de toutes
+   (tag ou empreinte confirmée sur le registre ; à défaut, téléchargement **sans exécution**). Si elle est **sortie** de toutes
    les plages : correctif confirmé. Sinon : alerte, délai normal.
 
    Une plage qui se contredit s'arrête à la version corrigée que l'avis donne : elle contient à la fois cette version
@@ -467,9 +518,16 @@ alerte unique « Dépôt GitHub changé ».
    « >= 0.9.0, <= 1.19.0 », corrigé en 0.20.0, pour un logiciel en 0.21.2). Dans tout autre désaccord (aucune release
    lue, version corrigée pas encore sortie, plage qui ne la contient pas), la plage écrite fait foi. La page web
    applique la même règle.
+
+   Un avis qui donne une valeur par branche en une seule ligne est lu branche par branche (`X.Y`) : « <= 9.0.1 », corrigé en
+   « 9.0.2, 8.1.6 », ne touche plus une 8.1.10 ; « <= 9.0.4, <= 8.1.8 » touche bien une 9.0.2. Une branche absente de la liste
+   reste touchée jusqu'au correctif suivant. Une seule version corrigée illisible dans la liste, et la liste n'est pas lue.
 5. Correctif confirmé, `securite = "rapide"` et mode `auto` → prêt après `delai_securite`, compté depuis la plus tardive de la
    première observation de l'image et de la publication de l'avis. Un avis tout frais n'est donc jamais instantané.
-6. Une version « à jour mais vulnérable » (aucune image corrigée n'existe encore) déclenche une alerte, une seule fois.
+6. Une version « à jour mais vulnérable » déclenche une alerte, une seule fois : soit aucune image corrigée n'existe encore, soit le
+   correctif est dans une version que le tag du compose ne donnera jamais (« 8 » pour une 9.0.9), et le message le dit.
+7. Dépôt **probable** : l'alerte dit « à vérifier », et `check` la range dans « À vérifier ». Les failles sont peut-être celles
+   d'un autre projet.
 
 Aucune accélération ne repose sur une source « probable ».
 
@@ -501,8 +559,8 @@ bornée). Rien n'y est écrit en simulation.
 
 **`revert SERVICE…`** remet la version d'avant la dernière mise à jour `faite` ou `echec` de ce service, avec **le même mécanisme
 qu'une mise à jour** : l'image précédente est reprise par son identifiant si elle est encore sur le disque ; sinon (le nettoyage l'a
-supprimée après le succès) elle est tirée **par l'empreinte gardée dans le journal, jamais par une étiquette** ; puis étiquetage
-local sur la référence du compose, `up` du seul service (mêmes options, mêmes fichiers) et la même vérification.
+supprimée après le succès) elle est tirée **par l'empreinte gardée dans le journal, jamais par un tag** ; puis elle reprend
+en local le tag du compose, `up` du seul service (mêmes options, mêmes fichiers) et la même vérification.
 
 - Il demande confirmation (`application/service : 3.3.0 → 3.2.0`, une ligne d'avertissement : « si 3.3.0 a migré ses données, 3.2.0 peut ne
   pas les relire », puis `[o/N]`) ; `--yes` passe la question ; `--dry-run` n'exécute rien.
@@ -556,14 +614,14 @@ image.
    nouveau après 7 jours sans lecture complète. Un échec de l'API n'est jamais une erreur.
 2. Version en cours : voir « Détections ». Illisible : **une seule information « Notes de version non lues »**, aucune note lue.
 3. Sont considérées les releases **strictement plus récentes** que la version en cours. Brouillons, pré-versions (drapeau GitHub
-   ou étiquette `-rc1`) et étiquettes illisibles sont ignorés.
+   ou tag `-rc1`) et tags illisibles sont ignorés.
 4. Motifs **forts** (mots entiers, insensibles à la casse, 64 premiers Kio de chaque note) : `CVE-AAAA-NNNN+`,
    `GHSA-xxxx-xxxx-xxxx`, `security fix(es)/update(s)/release(s)/patch(es)/advisory`, `vulnerab…`, `RCE`, `XSS`, `SSRF`, `CSRF`,
    `SQL injection`, `privilege escalation`, `auth… bypass`, `path traversal`. Alerte de niveau « avertissement ». Le mot
    **`security` seul** est un signal **faible** : alerte « info », regroupée (un message par service et par vérification).
 5. `notes_ignorer = ["npm audit", …]` : expressions régulières (insensibles à la casse) ; un motif dont l'extrait correspond à
    l'une d'elles est écarté.
-6. **Une alerte par (service, étiquette de release)**, mémorisée 120 jours : service, `version en cours → release`, points relevés, extrait
+6. **Une alerte par (service, tag de release)**, mémorisée 120 jours : service, `version en cours → release`, points relevés, extrait
    nettoyé et borné, lien de la release (reconstruit par dockbump, jamais copié de la réponse).
 7. **Avis et notes se complètent.** Une note qui cite un avis déjà suivi ne donne pas de second message : l'alerte de l'avis reçoit
    « Notes de version qui en parlent : … ». L'accélération reste décidée par l'**avis** seul.
@@ -572,16 +630,16 @@ image.
 Limites : la comparaison est numérique sur `X.Y[.Z]` ; une release d'une autre branche de maintenance plus récente que la vôtre est
 signalée aussi. Absence d'alerte ≠ absence de faille.
 
-## Ce que l'étiquette ne prendra jamais (alertes seulement)
+## Ce que le tag ne prendra jamais (alertes seulement)
 
 Pour un service dont le **dépôt est certain** (écrit dans la configuration, ou détecté au niveau certain) et dont les notes de
-release sont lues, dockbump compare l'étiquette du compose au flux de releases (stables seulement : ni brouillons, ni pré-versions) :
+release sont lues, dockbump compare le tag du compose au flux de releases (stables seulement : ni brouillons, ni pré-versions) :
 
-- **étiquette complète** (`v1.8.1`, `0.21.2-alpine`) : elle ne bougera jamais ; une version stable plus récente est **à choisir à
-  la main** dans le compose ;
-- **étiquette `N` ou `X.Y`** : elle suit sa branche ; une version **majeure** plus récente est signalée, car l'étiquette ne la
+- **tag complet** (`v1.8.1`, `0.21.2-alpine`) : il ne bougera jamais ; une version stable plus récente est **à choisir à
+  la main** dans le compose ; la page web donne le tag à écrire (voir « Tag à changer ») ;
+- **tag `N` ou `X.Y`** : il suit sa branche ; une version **majeure** plus récente est signalée, car le tag ne la
   prendra pas ;
-- étiquette flottante (`latest`, `main`…) : rien à dire.
+- tag flottant (`latest`, `main`…) : rien à dire.
 
 Rien n'est tiré ni appliqué, aucune notification n'est envoyée, le délai n'est jamais touché ; sans dépôt certain, rien n'est dit.
 La veille des plugins Traefik garde aussi, pour chaque plugin, sa version déclarée et s'il est **à jour** (version lisible,
@@ -700,26 +758,39 @@ que la page web montrera : la réponse en tête de page, une ligne par applicati
 installations prévues, ce qui n'est pas suivi. Le fichier est remplacé de façon atomique. Tout y est déjà composé en
 français ; les heures sont des secondes epoch UTC ; les liens sont construits par dockbump à partir d'identifiants validés
 (`github.com/<dépôt>/releases/tag/<tag>`, avis et issues GitHub, `cve.org`), jamais recopiés d'un texte extérieur. Le champ
-`schema` donne le numéro du format (2) ; il est défini dans `internal/page/page.go`.
+`schema` donne le numéro du format (7) ; il est défini dans `internal/page/page.go`.
 
 - **Natures** (`kind`), de la plus pressante à la moins pressante : `fail` (échec d'une mise à jour ou d'un retour), `issue` (issue
   signalée depuis une installation), `grave` (faille grave ou critique), `sec` (autre faille), `new` (version à installer soi-même),
-  `auto` (version que dockbump installera), `part` (suivi incomplet), `hold` (en pause), `ok`. La nature d'une application est la plus
-  pressante de celles de ses services et de ses plugins Traefik ; elle donne son groupe dans la page.
+  `auto` (version que dockbump installera), `ask` (suivi incomplet, avec des failles à confirmer : le dépôt n'est pas certain), `part` (suivi
+  incomplet), `hold` (en pause), `ok`. La nature d'une application est la plus pressante de celles de ses services et de ses plugins Traefik ;
+  elle donne son groupe dans la page.
+- **Service concerné** : quand les failles sont dans un seul service ou plugin, la ligne de l'application le nomme.
 - **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), fenêtre horaire comprise. En `notify` ou `manual`,
   la ligne dit « disponible depuis … ». Si le minuteur ne fait que vérifier (`check`), rien n'est annoncé comme installé.
-- **Commandes** : elles n'apparaissent que quand dockbump les accepterait. `now` nomme l'application, le groupe ou les services, sans
-  jamais entraîner une image déjà tentée sans succès ailleurs dans l'application ; un groupe est toujours nommé en entier.
+- **Commandes** : la page ne donne que celles qui réparent, débloquent ou complètent le suivi : revenir à la version d'avant, réessayer, lire le
+  journal ou recréer le conteneur après un échec, ignorer une issue, ajouter un accès à un registre, indiquer un dépôt. Elles n'apparaissent
+  que quand dockbump les accepterait, et un groupe est toujours nommé en entier. Pour installer, `sudo dockbump check` donne la commande ;
+  mettre en pause et reprendre sont dans `dockbump help`.
 - **Mise à jour faite** : dite pendant 24 h sur la ligne (« 8 failles corrigées » si elle en corrigeait), puis dans l'historique.
 - **dockbump lui-même** : une ligne comme celle d'une application, seulement s'il y a une nouvelle version, un échec, ou une mise à
   jour automatique de moins de 24 h. Rien avec `maj_dockbump = "manual"`. Si GitHub ne répond pas, la version déjà vue reste affichée.
 - **Plugins Traefik** : un plugin bloqué donne chaque raison, et chaque issue avec la commande pour l'ignorer ; un échec reste 24 h ;
   une issue trouvée par la surveillance est un problème, avec la commande pour revenir.
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités
-  par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige.
-- **« Revenir à »** n'est proposé que si `revert` accepte aujourd'hui de le faire (mêmes contrôles, rien n'est modifié).
-- **Pas de réseau en plus** : la page lit les releases déjà lues par la vérification ; seules les failles citées par les notes
-  sans avis du dépôt interrogent la base globale (au plus 40 par vérification, mémorisées).
+  par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige. Les mots soulignés d'une
+  ligne (`flaws` sur le morceau de texte) ouvrent un volet avec toutes les failles de l'application, les plus graves d'abord ; la page garde
+  donc sa taille quel que soit leur nombre. Dans la fiche, une seule se lit directement, plusieurs sont comptées par gravité et ouvrent le même
+  volet. Les deux numéros d'une faille sont des liens : CVE vers `cve.org`, GHSA vers GitHub. « Corrigée » : la nouvelle version la corrige ;
+  « Restante » : elle n'en annonce pas le correctif.
+- **Tag** : le tag en place est toujours la première ligne de la fiche. Celui d'une application à jour se lit sur sa ligne, à côté de la version.
+- **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau. Le nouveau a la même forme que
+  l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un tag de branche comme `9`, dockbump
+  vérifie aussi quelle version il donne ; trop ancienne ou illisible, il n'est pas proposé.
+- **« Revenir »** n'est proposé que si `revert` accepte aujourd'hui de le faire (mêmes contrôles, rien n'est modifié).
+- **Peu de réseau en plus** : la page lit les releases déjà lues par la vérification. S'y ajoutent les failles citées par les notes
+  sans avis du dépôt (base globale, au plus 40 par vérification, mémorisées) et, pour un tag à changer, quelques questions au
+  registre, sans télécharger d'image.
 - **Minuteur** : l'état du minuteur et l'heure de sa prochaine vérification, lus par dockbump à la fin de la vérification (voir « Page web »).
 - **Jamais dedans** : URL de notification, jeton GitHub, environnement des conteneurs, sortie de `docker compose config`,
   contenu de la configuration.
@@ -728,7 +799,7 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 
 Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Puis les applications par
 groupe : **Problèmes**, **Sécurité**, **Nouvelles versions**, **Suivi incomplet**, **À jour**. Une ligne dit quoi et quand ; un toucher ouvre
-la fiche (commandes à copier, failles, issues, notes, étiquette, services, historique). « Installations prévues » place sur un axe ce que
+la fiche (tag, failles, issues, notes, services, historique). « Installations prévues » place sur un axe ce que
 dockbump installera seul. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne
 calcule que ce qui dépend de l'heure (décomptes, « il y a … », fuseau). `?theme=dark` ou `light` force le thème, `?ouvert=nom` ouvre une fiche.
 
@@ -748,7 +819,7 @@ l'interface pour trouver l'adresse d'écoute.
 rebinding DNS) ; la page n'est donc pas joignable par un nom de domaine.
 
 **HTTPS.** Sur le réseau, la page ne répond qu'en `https://` (TLS 1.3) : un appareil du réseau ne peut ni lire ni modifier ce qui passe, donc
-pas changer une commande à copier. Aucune autorité publique ne signe de certificat pour une adresse privée : la page fabrique le sien,
+pas changer une commande affichée. Aucune autorité publique ne signe de certificat pour une adresse privée : la page fabrique le sien,
 valable 820 jours pour cette seule adresse, gardé dans `/var/cache/dockbump-page` (lisible par elle seule) et refait 30 jours avant
 son échéance, ou si l'adresse change. Il ne peut pas en signer d'autres. À la première visite, chaque navigateur avertit et demande de
 l'accepter ; les deux empreintes possibles sont dans le journal (`journalctl -u dockbump-page`). **Un nouvel avertissement plus tard, sans échéance
@@ -774,7 +845,7 @@ prévue** (champ `timer`, absent si systemd ne répond pas : la page n'invente r
 C'est un choix de l'essai sur le serveur : l'utilisateur éphémère de l'unité ne peut pas interroger systemd par D-Bus sur ce
 serveur (le bus coupe la connexion de tout utilisateur absent de `/etc/passwd`, cause non élucidée).
 
-**« dockbump ne tourne plus »** remplace la réponse en tête de page, avec une commande à copier (`systemctl status
+**« dockbump ne tourne plus »** remplace la réponse en tête de page, avec une commande (`systemctl status
 dockbump.timer dockbump.service`), quand l'heure de la prochaine vérification prévue est dépassée de plus de 30 minutes sans nouvel
 instantané. La page ne distingue pas la cause (minuteur arrêté, service en échec avant d'écrire l'instantané, machine éteinte) : la
 commande la montre. Sans heure prévue (minuteur arrêté ou illisible à la fin de la dernière vérification), c'est l'âge de l'instantané qui
@@ -828,7 +899,7 @@ leurs versions et les failles connues. La page ne donne pas l'adresse des applic
   ([guide](DEPLOIEMENT.md#essayer-sur-une-application-sans-importance)).
 - Pas de retour arrière automatique pour les images (`revert` le fait à la demande) : après un échec, le service reste dans l'état où il est (éventuellement arrêté ou en boucle)
   jusqu'à votre intervention. Surveillez les alertes « Échec ».
-- Le digest comparé est celui de l'index de l'étiquette ; si `check` annonce « nouvelle image » pour **tous** les services dès la
+- Le digest comparé est celui de l'index du tag ; si `check` annonce « nouvelle image » pour **tous** les services dès la
   première fois, la comparaison ne correspond pas à votre moteur : s'arrêter et ouvrir une issue.
 - Le nettoyage ne supprime que l'image remplacée. Une image téléchargée seulement pour lire sa version puis jamais appliquée reste
   sur le disque : `docker image prune` à la main de temps en temps.

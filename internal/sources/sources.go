@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Level est le niveau de confiance d'un dépôt détecté.
@@ -186,13 +188,14 @@ type GetFunc func(path string) (int, any)
 // Resolve valide les candidats auprès de GitHub.
 //
 //   - Certain : le dépôt publie une release dont l'étiquette est la version de l'image (`v1.2.3` ou `1.2.3`).
-//     Si plusieurs candidats le sont, le premier (source la plus fiable) est retenu au niveau Probable, les autres
-//     sont donnés dans Others : jamais d'accélération sur un cas ambigu.
+//     Si plusieurs candidats le sont, celui qui porte le nom de l'image l'emporte (voir sameName) ; à défaut, le premier
+//     (source la plus fiable) est retenu au niveau Probable, les autres sont donnés dans Others : jamais d'accélération
+//     sur un cas ambigu.
 //   - Probable : version inconnue ou absente des releases ; premier candidat qui existe et publie des releases.
 //   - None : aucun candidat valide (dépôt absent, ou sans aucune release : dépôt d'empaquetage, par exemple).
 //
 // Une erreur (réseau, limite de débit, réponse inattendue) n'est pas une réponse : à réessayer plus tard.
-func Resolve(get GetFunc, cands []Candidate, version string) (Result, error) {
+func Resolve(get GetFunc, image string, cands []Candidate, version string) (Result, error) {
 	var confirmed []Result
 	if version != "" {
 		for _, c := range cands {
@@ -208,6 +211,9 @@ func Resolve(get GetFunc, cands []Candidate, version string) (Result, error) {
 				break
 			}
 		}
+	}
+	if r, ok := sameName(confirmed, image); ok {
+		return r, nil
 	}
 	if len(confirmed) > 0 {
 		r := confirmed[0]
@@ -239,6 +245,45 @@ func Resolve(get GetFunc, cands []Candidate, version string) (Result, error) {
 		return Result{Repo: canonical(list[0], c.Repo), Level: Probable, Source: c.Source}, nil
 	}
 	return Result{Level: None}, nil
+}
+
+// sameName départage plusieurs dépôts qui publient tous la version de l'image, par hasard : l'image « acme/agent » vient de
+// « acme/agent », pas de « acme/serveur » que sa description cite aussi. Seulement entre dépôts d'un même propriétaire : celui
+// d'un autre peut être le vrai logiciel, que l'image ne fait que ré-emballer sous les mêmes numéros. Et jamais contre un dépôt
+// que l'image désigne elle-même dans ses étiquettes.
+func sameName(confirmed []Result, image string) (Result, bool) {
+	want := imageRepo(image)
+	owner, _, _ := strings.Cut(want, "/")
+	var found *Result
+	for i, r := range confirmed {
+		o, _, _ := strings.Cut(r.Repo, "/")
+		switch {
+		case want != "" && strings.EqualFold(r.Repo, want):
+			if found == nil {
+				found = &confirmed[i]
+			}
+		case !strings.EqualFold(o, owner), r.Source == FromOCILabel, r.Source == FromSchemaLabel:
+			return Result{}, false
+		}
+	}
+	if found == nil {
+		return Result{}, false
+	}
+	return *found, true
+}
+
+// imageRepo : « propriétaire/nom » d'une image, sans registre, étiquette ni empreinte ; "" si elle n'a pas cette forme
+// (« traefik », « registre.example/a/b/c »).
+func imageRepo(image string) string {
+	name, _, _ := textutil.SplitRef(strings.TrimSpace(image))
+	parts := strings.Split(name, "/")
+	if len(parts) > 1 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
+		parts = parts[1:]
+	}
+	if len(parts) != 2 {
+		return ""
+	}
+	return strings.Join(parts, "/")
 }
 
 // coreRE : numéro « X.Y[.Z…] » suivi d'un suffixe de variante (`0.21.2-alpine` → `0.21.2`).
@@ -281,7 +326,7 @@ func (e *GitHubError) Error() string {
 	return fmt.Sprintf("GitHub : réponse HTTP %d", e.Code)
 }
 
-// Throttled : GitHub injoignable ou limite de débit atteinte (403, 429) ; insister ne servirait à rien.
-func (e *GitHubError) Throttled() bool { return e.Code == 0 || e.Code == 403 || e.Code == 429 }
+// Throttled : GitHub injoignable ou limite de débit atteinte (429, voir github.Get) ; insister ne servirait à rien.
+func (e *GitHubError) Throttled() bool { return e.Code == 0 || e.Code == 429 }
 
 func ghError(code int) error { return &GitHubError{Code: code} }

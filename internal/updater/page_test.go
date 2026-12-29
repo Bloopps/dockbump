@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/fakeworld"
 	"github.com/Bloopps/dockbump/internal/page"
 	"github.com/Bloopps/dockbump/internal/state"
@@ -45,7 +46,40 @@ func (b *env) readSnap() *page.Snapshot {
 	if err != nil {
 		b.t.Fatalf("instantané illisible : %v\n%s", err, b.logtext())
 	}
+	for _, a := range s.Apps { // des mots qui ouvrent la liste des failles ont toujours une liste à ouvrir
+		all := a.Say
+		var rows []page.Row
+		if a.Sheet != nil {
+			rows = a.Sheet.Rows
+			for _, i := range a.Sheet.Items {
+				rows, all = append(slices.Clone(rows), i.Rows...), append(slices.Clone(all), i.Say...)
+				if flawText(i.Say)+flawText(i.Halt) != "" && !hasVulns(i.Rows) {
+					b.t.Errorf("%s, %s : « %s » n'ouvre rien", a.Name, i.Name, flawText(i.Say))
+				}
+			}
+		}
+		if flawText(all)+flawText(a.Halt) != "" && !hasVulns(rows) {
+			b.t.Errorf("%s : « %s » n'ouvre rien", a.Name, flawText(all))
+		}
+	}
 	return s
+}
+
+func hasVulns(rows []page.Row) bool {
+	return slices.ContainsFunc(rows, func(r page.Row) bool { return r.Vulns != nil })
+}
+
+// flawText : les mots d'une phrase qui ouvrent la liste des failles.
+func flawText(say [][]page.Part) string {
+	var out []string
+	for _, f := range say {
+		for _, p := range f {
+			if p.Flaws {
+				out = append(out, p.T)
+			}
+		}
+	}
+	return strings.Join(out, "")
 }
 
 func appNamed(t *testing.T, s *page.Snapshot, name string) page.App {
@@ -70,28 +104,22 @@ func appNames(s *page.Snapshot) []string {
 // vue écrit une ligne de la page et sa fiche en texte : ce que la page montrera, comparable d'un coup d'œil.
 //
 //	new | 1.0.0 → 1.1.0 | Disponible depuis {depuis 0}
-//	! Installer : sudo dockbump now web/app --yes
 //	* new app | 1.0.0 → 1.1.0          (service ou plugin)
-//	  Étiquette : [1]
+//	  Tag : [1] → [2]
+//	  Dépôt : $sudo dockbump edit$ puis Réglages avancés
 //	= cache 7.0.1 [7]                  (rien à dire)
 //
 // Les heures sont données en secondes par rapport à la fin du passage.
 func vue(s *page.Snapshot, a page.App) string {
 	var sb strings.Builder
 	head := a.Kind + " | " + verText(a.Ver)
+	if a.Tag != "" {
+		head += " [" + a.Tag + "]"
+	}
 	if len(a.Say) > 0 {
 		head += " | " + sayText(s.End, a.Say)
 	}
 	sb.WriteString(head + "\n")
-	acts := func(pad string, list []page.Command) {
-		for _, c := range list {
-			sb.WriteString(pad + "! " + c.Label + " : " + strings.Join(c.Cmds, " ; "))
-			if len(c.Then) > 0 {
-				sb.WriteString(" > " + strings.Join(c.Then, " > "))
-			}
-			sb.WriteString("\n")
-		}
-	}
 	rows := func(pad string, list []page.Row) {
 		for _, r := range list {
 			t := partsAt(s.End, r.Parts)
@@ -115,7 +143,6 @@ func vue(s *page.Snapshot, a page.App) string {
 		}
 	}
 	if d := a.Sheet; d != nil {
-		acts("", d.Acts)
 		for _, i := range d.Items {
 			t := "* " + i.Kind + " " + i.Name + " | " + verText(i.Ver)
 			if len(i.Say) > 0 {
@@ -123,7 +150,6 @@ func vue(s *page.Snapshot, a page.App) string {
 			}
 			sb.WriteString(t + "\n")
 			rows("  ", i.Rows)
-			acts("  ", i.Acts)
 		}
 		rows("", d.Rows)
 		for _, r := range d.Rest {
@@ -156,7 +182,7 @@ func sayText(end int64, say [][]page.Part) string {
 }
 
 func partsAt(end int64, parts []page.Part) string {
-	mark := map[string][2]string{page.PartTag: {"[", "]"}, page.PartRed: {"!", "!"}, page.PartAmber: {"~", "~"}, page.PartGreen: {"+", "+"}}
+	mark := map[string][2]string{page.PartTag: {"[", "]"}, page.PartRed: {"!", "!"}, page.PartAmber: {"~", "~"}, page.PartGreen: {"+", "+"}, page.PartCmd: {"$", "$"}}
 	var sb strings.Builder
 	for _, p := range parts {
 		switch p.K {
@@ -274,9 +300,7 @@ func TestPage_AWaitingUpdateShowsItsMoveAndTheTimeItWillBeReady(t *testing.T) {
 	b.eq(s.Exit, 0)
 	a := b.voit(s, "traefik", `
 		auto | 3.6.2 → 3.6.3 | S'installe {dans 259200} · {heure 259200}
-		! Installer sans attendre : sudo dockbump now traefik --yes
-		! Mettre en pause : sudo dockbump hold traefik
-		Étiquette : [v3.6]`)
+		Tag : [v3.6]`)
 	b.eq(sayText(s.End, a.Halt), "Installation suspendue", "outil arrêté : plus de décompte")
 	b.eq(planText(s), "traefik 3.6.2 → 3.6.3 dans 259200", "première observation + délai de 3 jours")
 	b.eq(verdictText(s), "green | Rien à faire | Prochaine installation {dans 259200}")
@@ -301,8 +325,8 @@ func TestPage_AnUpToDateAppShowsItsVersionAndItsTagOnly(t *testing.T) {
 	b, u := quietSetup(t, nil)
 	s := b.snap(u, false)
 	a := b.voit(s, "traefik", `
-		ok | 3.6.2
-		Étiquette : [v3.6]`)
+		ok | 3.6.2 [v3.6]`)
+	b.ok(a.Sheet == nil, "le tag se lit sur la ligne : pas de fiche à ouvrir pour lui seul")
 	b.eq(a.Sig, "ok", "à jour : rien de nouveau à signaler, même d'une version à l'autre")
 	b.eq(verdictText(s), "green | Tout est à jour")
 }
@@ -316,9 +340,7 @@ func TestPage_WithoutAutoANewVersionIsAvailableAtOnceWithoutACountdown(t *testin
 			s := b.snap(u, false)
 			b.voit(s, "traefik", `
 				new | 3.6.2 → 3.6.3 | Disponible depuis {depuis `+since+`}
-				! Installer : sudo dockbump now traefik --yes
-				! Mettre en pause : sudo dockbump hold traefik
-				Étiquette : [v3.6]`)
+				Tag : [v3.6]`)
 			b.eq(planText(s), "", "rien n'est programmé")
 			b.eq(verdictText(s), "blue | 1 application à mettre à jour")
 			b.eq(s.Verdict.Count, 1)
@@ -341,14 +363,13 @@ func TestPage_AnUpcomingInstallIsNeverHiddenByAnAvailableVersion(t *testing.T) {
 	b.eq(planText(s), "app nouvelle image dans 259200", "l'installation à venir est sur la frise")
 	b.voit(s, "app", `
 		new |  | 2 services · le premier s'installe {dans 259200}
-		! Installer : sudo dockbump now app --yes
-		! Mettre en pause : sudo dockbump hold app
 		* new web | nouvelle image | Disponible depuis {depuis 0}
+		  Tag : [1]
 		  Version : non indiquée par l'image
 		  Mode : Prévenir
 		* auto api | nouvelle image | S'installe {dans 259200} · {heure 259200}
-		  Version : non indiquée par l'image
-		Étiquette : [1]`)
+		  Tag : [1]
+		  Version : non indiquée par l'image`)
 }
 
 // Prête : le délai est écoulé, l'installation automatique attend un passage run ; la colonne dit « prête depuis ».
@@ -360,9 +381,7 @@ func TestPage_AReadyUpdateIsReadyAtItsReadyTimeWithAnInstallCommand(t *testing.T
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
 		auto | 3.6.2 → 3.6.3 | S'installe à la prochaine vérification
-		! Installer : sudo dockbump now traefik --yes
-		! Mettre en pause : sudo dockbump hold traefik
-		Étiquette : [v3.6]`)
+		Tag : [v3.6]`)
 	b.eq(planText(s), "", "heure du prochain passage inconnue : rien à placer sur la frise")
 
 	// heure du prochain passage connue : c'est elle qui compte
@@ -379,16 +398,14 @@ func TestPage_ASecurityFixShortensTheReadyTimeAndNamesTheFailles(t *testing.T) {
 	s := b.snap(u, true)
 	a := b.voit(s, "traefik", `
 		grave | 3.6.2 → 3.6.3 | Corrige !1 faille grave! · {dans 21600}
-		! Installer sans attendre : sudo dockbump now traefik --yes
-		! Mettre en pause : sudo dockbump hold traefik
+		Tag : [v3.6]
 		Installation : {dans 21600}, {heure 21600}
-		Faille : 3.6.3 : high/GHSA-2222-3333-4444
-		Étiquette : [v3.6]`)
+		Corrigée : 3.6.3 : high/GHSA-2222-3333-4444`)
 	b.eq(rowOf(t, a, "Installation").Plan, true, "outil arrêté : cette ligne disparaît")
 	b.eq(sayText(s.End, a.Halt), "Corrige !1 faille grave! · installation suspendue")
 	b.eq(planText(s), "!traefik 3.6.2 → 3.6.3 dans 21600", "délai de sécurité (6 h) au lieu de 3 jours")
 	b.eq(verdictText(s), "sec | 1 correctif de sécurité | S'installe {dans 21600}")
-	it := rowOf(t, a, "Faille").Vulns.Groups[0].Items[0]
+	it := rowOf(t, a, "Corrigée").Vulns.Groups[0].Items[0]
 	b.eq(it.URL, "https://github.com/traefik/traefik/security/advisories/GHSA-2222-3333-4444")
 	b.eq(it.CVE, "CVE-2026-12345")
 	b.eq(it.CVEURL, "https://www.cve.org/CVERecord?id=CVE-2026-12345")
@@ -428,8 +445,8 @@ func TestPage_ADoneUpdateShowsFor24HoursWithARevertCommand(t *testing.T) {
 	b.eq(s.Cmd, "run")
 	b.voit(s, "traefik", `
 		ok | 3.6.2 → 3.6.3 | +Mise à jour faite+ {heure 0}
-		! Revenir à 3.6.2 : sudo dockbump revert traefik
-		Étiquette : [v3.6]`)
+		Tag : [v3.6]
+		Revenir : à la 3.6.2 : $sudo dockbump revert traefik$`)
 
 	// 23 h plus tard : toujours « faite » ; au-delà de 24 h : un état ordinaire, l'historique reste
 	b.clock.days(23.0 / 24)
@@ -437,8 +454,7 @@ func TestPage_ADoneUpdateShowsFor24HoursWithARevertCommand(t *testing.T) {
 	b.ok(strings.HasPrefix(sayText(s.End, appNamed(t, s, "traefik").Say), "+Mise à jour faite+"))
 	b.clock.days(2.0 / 24)
 	b.voit(b.snap(u, false), "traefik", `
-		ok | 3.6.3
-		Étiquette : [v3.6]
+		ok | 3.6.3 [v3.6]
 		Historique : 3.6.2 → 3.6.3`)
 }
 
@@ -450,9 +466,8 @@ func TestPage_ADoneUpdateDisappearsWhenTheAppChangesAgain(t *testing.T) {
 	b.eq(err, nil)
 	b.eq(rc, 0, b.logtext())
 	b.voit(b.snap(u, false), "traefik", `
-		ok | 3.6.2
+		ok | 3.6.2 [v3.6]
 		Non retenue : 3.6.3, dockbump attend la suivante
-		Étiquette : [v3.6]
 		Historique : retour à 3.6.2 ; 3.6.2 → 3.6.3`)
 }
 
@@ -464,10 +479,10 @@ func TestPage_AFailedUpdateIsAFailureWithItsReasonAndTheWayBack(t *testing.T) {
 	b.ok(len(reason) > 10 && strings.HasPrefix(reason, "!"), "la raison de l'échec, en rouge : "+reason)
 	want := `
 		fail | 3.6.2 → 3.6.3 | !Échec! : 3.6.3 ne repart pas
-		! Revenir à 3.6.2 : sudo dockbump revert traefik
-		! Voir le journal : sudo docker logs --tail 50 traefik
+		Tag : [v3.6]
 		Problème : ` + reason + `
-		Étiquette : [v3.6]`
+		Revenir : à la 3.6.2 : $sudo dockbump revert traefik$
+		Journal : $sudo docker logs --tail 50 traefik$`
 	b.voit(s, "traefik", want)
 	b.eq(verdictText(s), "red | 1 mise à jour a échoué")
 	b.eq(s.Verdict.Count, 1)
@@ -487,12 +502,24 @@ func TestPage_AnIntactFailureOffersNoRevert(t *testing.T) {
 		reason := partsAt(s.End, rowOf(t, appNamed(t, s, "traefik"), "Problème").Parts)
 		b.voit(s, "traefik", `
 			fail | 3.6.2 → 3.6.3 | !Échec! : 3.6.3 non installée
-			! Réessayer : sudo dockbump now traefik --yes
+			Tag : [v3.6]
 			Problème : `+reason+`
 			En place : 3.6.2, inchangée
 			Installation : nouvel essai à la prochaine vérification
-			Étiquette : [v3.6]`)
+			Réessayer : $sudo dockbump now traefik --yes$`)
 	}
+	// une autre version est sortie depuis : elle est dite, ce n'est plus un nouvel essai
+	b.newRemote(3)
+	b.world.DigestVersions[dg(3)], b.vers["traefik:v3.6@"+dg(3)] = "3.6.4", "3.6.4"
+	b.clock.days(0.1)
+	s := b.snap(u, false)
+	a := appNamed(t, s, "traefik")
+	b.eq(partsAt(s.End, rowOf(t, a, "Disponible").Parts), "3.6.4", dump(a))
+	b.notIn("Réessayer", dump(a))
+	b.newRemote(2)
+	b.clock.days(0.1)
+	b.cycle(u, false)
+
 	// et « Réessayer » installe vraiment
 	b.world.FailPull[dg(2)] = false
 	rc, err := u.NowCmd([]string{"traefik"}, true)
@@ -503,13 +530,12 @@ func TestPage_AnIntactFailureOffersNoRevert(t *testing.T) {
 
 // ── pause, arrêt, à régler ──────────────────────────────────────────────────
 
-func TestPage_AHeldAppShowsPauseAndHowToResume(t *testing.T) {
+func TestPage_AHeldAppShowsPause(t *testing.T) {
 	b, u := quietSetup(t, nil)
 	b.hold(u, true, "traefik")
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
-		hold |  | En pause
-		! Reprendre : sudo dockbump unhold traefik`)
+		hold |  | En pause`)
 	b.eq(verdictText(s), "green | Rien à mettre à jour | Suivi incomplet pour 1 application")
 }
 
@@ -525,27 +551,26 @@ func TestPage_AStoppedAppIsNotWatchedAndHasNoDetail(t *testing.T) {
 func TestPage_ThingsToSortOutShowTheirShortReasonAndTheRightCommand(t *testing.T) {
 	// image privée ; sans dossier d'identifiants connu, la commande n'est pas devinée
 	for dir, cmd := range map[string]string{"": "", "/var/lib/dockbump/docker": `
-			! Ajouter un jeton en lecture seule : sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login docker.io -u <compte> --password-stdin`} {
+			Accès : jeton en lecture seule : $sudo dockbump login docker.io$`} {
 		b := newBase(t)
 		b.traefik()
 		b.world.FailRegistry["traefik:v3.6"] = true
 		b.absent = map[string]bool{"traefik:v3.6": true}
 		u := b.make([]M{svc(nil)}, mk{Tool: "regctl", PageDir: b.pageDir(), DockerConfig: dir})
 		b.voit(b.snap(u, false), "traefik", `
-			part |  | Aucun suivi : jeton d'accès à ajouter`+cmd+`
-			Image : privée sur docker.io
-			Étiquette : [v3.6]`)
+			part |  | Aucun suivi : jeton d'accès à ajouter
+			Tag : [v3.6]
+			Image : privée sur docker.io`+cmd)
 	}
 }
 
-// Un service sans conteneur : la page dit comment le recréer, ou ne plus le vérifier.
+// Un service sans conteneur : la page dit comment le recréer.
 func TestPage_AMissingContainerSaysHowToRecreateIt(t *testing.T) {
 	b, u := quietSetup(t, nil)
 	delete(b.world.Containers, fakeworld.Key{Dir: "/stack/traefik", Service: "traefik"})
 	b.voit(b.snap(u, false), "traefik", `
 		part |  | Vérification impossible · conteneur absent
-		! Le recréer : sudo docker compose --project-directory /stack/traefik up -d traefik
-		! Ne plus vérifier : sudo dockbump hold traefik`)
+		Recréer : $sudo docker compose --project-directory /stack/traefik up -d traefik$`)
 
 	// autre erreur : son texte
 	b, u = quietSetup(t, nil)
@@ -556,13 +581,22 @@ func TestPage_AMissingContainerSaysHowToRecreateIt(t *testing.T) {
 	b.eq(rowOf(t, a, "Problème").Parts[0].K, page.PartRed)
 }
 
+// Dans une application de plusieurs services, le menu de `edit` passe par le service.
+func TestPage_ThePathInTheMenuGoesThroughTheServiceWhenThereAreSeveral(t *testing.T) {
+	b, _ := multiSetup(t)
+	u := b.mkPage([]M{svcN("web/app", "/stack/web", "app", M{"mode": "notify", "stack": "web", "advisories": []string{"example/web"}}),
+		svcN("web/cache", "/stack/web", "cache", M{"mode": "notify", "stack": "web"})})
+	s := b.snap(u, false)
+	b.eq(partsAt(s.End, rowOf(t, appNamed(t, s, "web"), "Dépôt").Parts), "$sudo dockbump edit$ puis Services › cache › Réglages avancés › Dépôt GitHub")
+}
+
 func TestPage_ARepoToConfirmOrGiveIsAFixWithTheEditLine(t *testing.T) {
 	// aucun dépôt trouvé
 	b, u := quietSetup(t, M{"advisories": []string(nil)})
 	b.voit(b.snap(u, false), "traefik", `
 		part | 3.6.2 | Failles non suivies : dépôt à indiquer
-		! Indiquer le dépôt : sudo dockbump edit > traefik > Réglages avancés > Dépôt GitHub
-		Étiquette : [v3.6]`)
+		Tag : [v3.6]
+		Dépôt : $sudo dockbump edit$ puis Réglages avancés › Dépôt GitHub`)
 
 	// dépôt deviné
 	r := u.state.Repos["traefik"]
@@ -570,26 +604,26 @@ func TestPage_ARepoToConfirmOrGiveIsAFixWithTheEditLine(t *testing.T) {
 	b.clock.days(0.01)
 	b.voit(b.snap(u, false), "traefik", `
 		part | 3.6.2 | Dépôt à confirmer
-		! Confirmer le dépôt : sudo dockbump edit > traefik > Réglages avancés > Dépôt GitHub
+		Tag : [v3.6]
 		Deviné : example/traefik
-		Étiquette : [v3.6]`)
+		Confirmer : $sudo dockbump edit$ puis Réglages avancés › Dépôt GitHub`)
 
 	// dépôt ambigu, avec une faille qui est peut-être celle d'un autre projet : à confirmer, jamais une alerte
 	r.Others = []string{"example/other"}
-	ambiguous := `
-		! Choisir le bon dépôt : sudo dockbump edit > traefik > Réglages avancés > Dépôt GitHub`
-	b.voit(b.snap(u, false), "traefik", `
-		part | 3.6.2 | Dépôt à confirmer`+ambiguous+`
+	const ambiguous = `
 		Possibles : example/traefik / example/other
-		Étiquette : [v3.6]`)
+		Choisir : $sudo dockbump edit$ puis Réglages avancés › Dépôt GitHub`
+	b.voit(b.snap(u, false), "traefik", `
+		part | 3.6.2 | Dépôt à confirmer
+		Tag : [v3.6]`+ambiguous)
 	b.gh["example/traefik"] = ghReply{200, []any{b.adv(advGHSA(ghsaA), advSev("critical"), advRange("< 3.6.3"))}, "e2"}
 	b.clock.days(0.1)
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
-		part | 3.6.2 | Faille à confirmer : deux dépôts possibles`+ambiguous+`
-		Faille : (example/traefik) 3.6.3 : critical/`+ghsaA+`
-		Possibles : example/traefik / example/other
-		Étiquette : [v3.6]`)
+		ask | 3.6.2 | Faille à confirmer : deux dépôts possibles
+		Tag : [v3.6]
+		Faille : (example/traefik) 3.6.3 : critical/`+ghsaA+ambiguous)
+	b.eq(flawText(appNamed(t, s, "traefik").Say), "Faille à confirmer")
 	b.eq(verdictText(s), "green | Rien à mettre à jour | Suivi incomplet pour 1 application")
 }
 
@@ -603,9 +637,9 @@ func TestPage_VulnerabilitiesAreNotFilteredByLookbackOrSeverity(t *testing.T) {
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
 		sec | 3.6.2 | 1 faille faible · image corrigée à venir
+		Tag : [v3.6]
 		À faire : rien, l'image 3.6.3 n'est pas encore publiée
-		Faille : 3.6.3 : low/`+ghsaA+`
-		Étiquette : [v3.6]`)
+		Faille : 3.6.3 : low/`+ghsaA)
 	b.eq(verdictText(s), "sec | 1 faille en attente de correctif | Rien à installer pour l'instant")
 	b.eq(s.Verdict.Count, 0, "rien à faire")
 }
@@ -630,7 +664,7 @@ func TestPage_VulnerabilitiesAreGroupedByTheVersionThatFixesThem(t *testing.T) {
 	a := appNamed(t, s, "traefik")
 	b.eq(a.Kind, page.KindGrave)
 	b.eq(sayText(s.End, a.Say), "Corrige 4 failles, !dont 1 grave! · depuis {depuis 0}", dump(a))
-	g := rowOf(t, a, "Failles").Vulns.Groups
+	g := rowOf(t, a, "Corrigées").Vulns.Groups
 	b.eq(len(g), 2, dump(g))
 	b.eq(g[1].Version, "3.6.4", "de la plus ancienne à la plus récente")
 	b.eq(g[1].Items[0].GHSA, ghsaC)
@@ -676,7 +710,7 @@ func TestPage_ATrapAdvisoryTextStaysInert(t *testing.T) {
 	b.notIn("javascript:", string(data))
 }
 
-// ── étiquette à changer, majeure ────────────────────────────────────────────
+// ── tag à changer, majeure ────────────────────────────────────────────
 
 func twPage(t *testing.T, tag, version string, bodies map[string]string, tags ...string) (*env, *Updater) {
 	t.Helper()
@@ -703,8 +737,8 @@ func TestPage_AFullTagWithANewerReleaseIsToChangeByHand(t *testing.T) {
 	b, u := twPage(t, "v1.8.1", "v1.8.1", nil, "v1.8.3", "v1.8.1")
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
-		new | 1.8.1 → 1.8.3 | Étiquette à changer dans le compose
-		À faire : changer l'étiquette [v1.8.1] dans le compose
+		new | 1.8.1 → 1.8.3 | Tag à changer
+		Tag : [v1.8.1]
 		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3>`) // sans cela la page dirait « à jour » une application qui ne l'est pas
 	b.eq(planText(s), "", "rien ne s'installera tout seul")
 	b.eq(verdictText(s), "blue | 1 application à mettre à jour")
@@ -716,9 +750,9 @@ func TestPage_TheClosestVersionThatFixesAsMuchIsProposedBeforeAMajorOne(t *testi
 	b.gh["example/traefik"] = ghReply{200, []any{fixedIn(b, "medium", "1.8.2")}, "e"}
 	day := dayMonth(b.clock.t - 3600)
 	b.voit(b.snap(u, false), "traefik", `
-		sec | 1.8.1 → 1.8.3 | Corrige 1 faille moyenne · étiquette à changer
-		À faire : changer l'étiquette [v1.8.1] dans le compose
-		Faille : 1.8.2 : medium/`+ghsaA+`
+		sec | 1.8.1 → 1.8.3 | Corrige 1 faille moyenne · tag à changer
+		Tag : [v1.8.1]
+		Corrigée : 1.8.2 : medium/`+ghsaA+`
 		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3>
 		Majeure : 2.0.0<example/traefik/releases/tag/v2.0.0>, sortie le `+day)
 
@@ -745,13 +779,60 @@ func TestPage_AFixOutsideTheBranchOfTheTagAsksToChangeTheTag(t *testing.T) {
 	b.eq(sayText(s.End, appNamed(t, s, "traefik").Say), "!1 faille grave! · image corrigée à venir")
 }
 
+// « Corrigées » : ce que la nouvelle version corrige. « Restantes » : ce qu'elle laisse. « Failles » : rien ne les corrige encore, ou
+// le dépôt n'est pas certain, et on ne promet alors rien.
+func TestPage_TheLabelOfTheFlawsSaysWhatTheNewVersionDoesToThem(t *testing.T) {
+	v := func(ids ...string) (out []Vuln) {
+		for _, id := range ids {
+			out = append(out, Vuln{ID: id, Sev: "high"})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name        string
+		gap         string
+		words       bool
+		fixed, left []Vuln
+		want        string
+	}{
+		{"tout est corrigé", "", false, v(ghsaA, ghsaB), nil, "Corrigées 2"},
+		{"une partie", "", false, v(ghsaA), v(ghsaB, ghsaC), "Corrigée 1, Restantes 2"},
+		{"les notes seulement", "", true, nil, v(ghsaA), "Restante 1"},
+		{"rien de corrigé", "", false, nil, v(ghsaA, ghsaB), "Failles 2"},
+		{"dépôt incertain", gapAmbiguous, false, v(ghsaA), v(ghsaB), "Failles 2"},
+	} {
+		b := newBase(t)
+		n, got := &unit{words: c.words}, []string{}
+		n.vulnRows(&composer{u: b.mkPage([]M{svc(M{"mode": "notify"})})}, &pageSvc{e: &Eval{Svc: &config.Service{}}, gap: c.gap}, c.fixed, c.left)
+		for _, r := range n.rows {
+			k := 0
+			for _, g := range r.Vulns.Groups {
+				k += len(g.Items)
+			}
+			got = append(got, fmt.Sprintf("%s %d", r.Label, k))
+		}
+		b.eq(strings.Join(got, ", "), c.want, c.name)
+	}
+}
+
 // Notes plus récentes qui citent un motif fort alors que l'étiquette ne prendra pas la version : « faille », sans avis.
 func TestPage_AStrongMotifInNewerNotesThatTheTagWillNotTakeIsAFaille(t *testing.T) {
 	b, u := twPage(t, "v1.8.1", "v1.8.1", map[string]string{"v1.8.3": "Fixes an authentication bypass in the middleware"}, "v1.8.3", "v1.8.1")
 	b.voit(b.snap(u, false), "traefik", `
-		sec | 1.8.1 → 1.8.3 | Corrige 1 faille d'après ses notes · étiquette à changer
-		À faire : changer l'étiquette [v1.8.1] dans le compose
-		Notes : « authentication bypass » · 1.8.3<example/traefik/releases/tag/v1.8.3>`)
+		sec | 1.8.1 → 1.8.3 | Corrige 1 faille d'après ses notes · tag à changer
+		Tag : [v1.8.1]
+		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3> · « authentication bypass »`)
+
+	// une faille connue, sans correctif publié : rien ne dit que ce soit celle que les notes corrigent
+	open := b.adv(advGHSA(ghsaA), advSev("low"))
+	open["vulnerabilities"] = []any{M{"vulnerable_version_range": "<= 1.8.1", "patched_versions": ""}}
+	b.gh["example/traefik"] = ghReply{200, []any{open}, "e2"}
+	b.clock.days(0.1)
+	b.voit(b.snap(u, false), "traefik", `
+		sec | 1.8.1 → 1.8.3 | Corrige 1 faille d'après ses notes · tag à changer
+		Tag : [v1.8.1]
+		Restante : ? : low/`+ghsaA+`
+		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3> · « authentication bypass »`)
 }
 
 func TestPage_AMajorReleaseIsSaidOnTheLineAndInTheSheetButTheAppStaysUpToDate(t *testing.T) {
@@ -760,8 +841,8 @@ func TestPage_AMajorReleaseIsSaidOnTheLineAndInTheSheetButTheAppStaysUpToDate(t 
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
 		ok | 3.4.3 | Version majeure 4.0.0 · sortie le `+day+`
-		Majeure : 4.0.0<example/traefik/releases/tag/v4.0.0>, sortie le `+day+`
-		Étiquette : [v3]`)
+		Tag : [v3]
+		Majeure : 4.0.0<example/traefik/releases/tag/v4.0.0>`)
 	b.eq(verdictText(s), "green | Tout est à jour")
 }
 
@@ -786,13 +867,119 @@ func TestPage_AnAppWithSeveralServicesNamesTheServiceAndGroupsTheOneThatNeedsAct
 	b.voit(b.snap(u, false), "web", `
 		new |  | app : disponible depuis {depuis 0}
 		* new app | 1.0.0 → 1.1.0
-		  Étiquette : [1]
-		  ! Installer : sudo dockbump now web/app --yes
-		  ! Mettre en pause : sudo dockbump hold web
+		  Tag : [1]
 		= cache 7.0.1 [7]`)
 }
 
-func TestPage_ServicesThatShareTheTagShowItOnceAndTheVersionOfTheAppIsTheFirstServices(t *testing.T) {
+// Des failles dans un seul service : la ligne le nomme, sans laisser croire qu'elles sont dans l'application elle-même.
+func TestPage_TheLineNamesTheOnlyServiceWithFlaws(t *testing.T) {
+	own := func(name, repo string) M {
+		return svcN("web/"+name, "/stack/web", name, M{"mode": "notify", "stack": "web", "advisories": []string{repo}})
+	}
+	line := func(app, cache []any) string {
+		b, _ := multiSetup(t)
+		b.gh["example/web"], b.gh["example/cache"] = ghReply{200, app, "e1"}, ghReply{200, cache, "e2"}
+		s := b.snap(b.mkPage([]M{own("app", "example/web"), own("cache", "example/cache")}), false)
+		return sayText(s.End, appNamed(t, s, "web").Say)
+	}
+	b := newBase(t)
+	flaw := func(id, sev, rng, patched string) M {
+		a := b.adv(advGHSA(id), advSev(sev), advRange(rng))
+		a["vulnerabilities"] = []any{M{"vulnerable_version_range": rng, "patched_versions": patched}}
+		return a
+	}
+	fixed, open := flaw(ghsaA, "high", "< 1.1.0", "1.1.0"), flaw(ghsaB, "medium", "<= 7.0.1", "")
+	eq := func(got, want string) {
+		t.Helper()
+		if got != want {
+			t.Errorf("obtenu %q, attendu %q", got, want)
+		}
+	}
+	eq(line([]any{fixed}, nil), "Corrige !1 faille grave! dans app · depuis {depuis 0}")
+	eq(line(nil, []any{open}), "1 faille moyenne dans cache · pas encore de correctif")
+	eq(line([]any{fixed}, []any{open}), "Corrige !1 faille grave! dans app · depuis {depuis 0}")
+
+	// le service qui porte le nom de l'application n'a pas à être nommé, plusieurs services non plus
+	main, other := &unit{name: "web"}, &unit{name: "cache"}
+	eq(inside([]*unit{main}, main), "")
+	eq(inside([]*unit{main, other}, main), "")
+	eq(inside([]*unit{other}, main), "dans cache")
+}
+
+// Nommer le service ne change ni le compte ni ce qu'il désigne : « 3 failles dans redis, dont 1 grave ».
+func TestPage_TheWordsOfAFixNameTheServiceNextToTheCount(t *testing.T) {
+	grave, medium := Vuln{Sev: "high"}, Vuln{Sev: "medium"}
+	for _, c := range []struct {
+		vulns       []Vuln
+		where, want string
+		opens       string // les mots qui ouvrent la liste : aucun quand seules les notes parlent d'une faille
+	}{
+		{[]Vuln{grave, grave}, "dans redis", "Corrige !2 failles graves! dans redis", "2 failles graves"},
+		{[]Vuln{grave, medium, medium}, "dans redis", "Corrige 3 failles dans redis, !dont 1 grave!", "3 failles dans redis, dont 1 grave"},
+		{[]Vuln{medium}, "dans redis", "Corrige 1 faille moyenne dans redis", "1 faille moyenne"},
+		{[]Vuln{medium, medium}, "dans redis", "Corrige 2 failles dans redis", "2 failles"},
+		{nil, "dans redis", "Corrige 1 faille dans redis d'après ses notes", ""},
+		{[]Vuln{grave, grave}, "", "Corrige !2 failles graves!", "2 failles graves"},
+		{[]Vuln{grave, medium}, "", "Corrige 2 failles, !dont 1 grave!", "2 failles, dont 1 grave"},
+		{nil, "", "Corrige 1 faille d'après ses notes", ""},
+	} {
+		w := fixWords(c.vulns, c.where)
+		if got, opens := partsAt(0, w), flawText([][]page.Part{w}); got != c.want || opens != c.opens {
+			t.Errorf("obtenu %q (ouvre %q), attendu %q (%q)", got, opens, c.want, c.opens)
+		}
+	}
+}
+
+// Un service qui ne peut pas être suivi parmi d'autres : son nom est dans la phrase, qui n'a qu'un seul « : ».
+func TestPage_TheServiceThatIsNotTrackedIsNamedInsideTheSentence(t *testing.T) {
+	b, _ := multiSetup(t)
+	b.world.Registry["example.org/app:1"] = manifest(1) // rien d'autre à dire
+	u := b.mkPage([]M{svcN("web/app", "/stack/web", "app", M{"mode": "notify", "stack": "web", "advisories": []string{"example/web"}}),
+		svcN("web/cache", "/stack/web", "cache", M{"mode": "notify", "stack": "web"})})
+	b.voit(b.snap(u, false), "web", `
+		part | 1.0.0 | Failles non suivies pour cache : dépôt à indiquer
+		* part cache | 7.0.1
+		  Tag : [7]
+		  Dépôt : $sudo dockbump edit$ puis Services › cache › Réglages avancés › Dépôt GitHub
+		= app 1.0.0 [1]`)
+}
+
+// Des failles à confirmer dans un seul service : la ligne le nomme et garde la version de l'application ; dans deux services qui
+// ne disent pas la même chose, elle les compte.
+func TestPage_FlawsToConfirmInOneServiceThenInTwo(t *testing.T) {
+	b := newBase(t)
+	for i, name := range []string{"web", "cache", "queue"} {
+		b.world.Add("web/"+name, "/stack/web", name, "example.org/"+name+":1", i+1, fakeworld.WithVersion("1.0."+fmt.Sprint(i)))
+		b.world.Registry["example.org/"+name+":1"] = manifest(i + 1)
+	}
+	b.gh["example/web"] = ghReply{200, []any{}, "e"}
+	kw := M{"mode": "notify", "stack": "web"}
+	u := b.mkPage([]M{svcN("web/web", "/stack/web", "web", M{"mode": "notify", "stack": "web", "advisories": []string{"example/web"}}),
+		svcN("web/cache", "/stack/web", "cache", kw), svcN("web/queue", "/stack/web", "queue", kw)})
+	b.snap(u, false)
+	guess := func(name string, advisories int, others ...string) {
+		r := u.state.Repos["web/"+name]
+		r.Repo, r.Level, r.Source, r.Others = "example/"+name, "probable", "description", others
+		var list []any
+		for _, id := range []string{ghsaA, ghsaB}[:advisories] {
+			list = append(list, b.adv(advGHSA(id), advSev("high"), advRange("< 1.1.0")))
+		}
+		b.gh["example/"+name] = ghReply{200, list, fmt.Sprint(name, advisories)}
+	}
+	guess("cache", 1, "example/other")
+	guess("queue", 0)
+	b.clock.days(0.1)
+	a := appNamed(t, b.snap(u, false), "web")
+	b.eq(a.Kind+" | "+verText(a.Ver)+" | "+sayText(0, a.Say), "ask | 1.0.0 | Faille à confirmer pour cache : deux dépôts possibles")
+	b.eq(flawText(a.Say), "Faille à confirmer")
+
+	guess("queue", 2, "example/other", "example/third")
+	b.clock.days(0.1)
+	a = appNamed(t, b.snap(u, false), "web")
+	b.eq(a.Kind+" | "+verText(a.Ver)+" | "+sayText(0, a.Say), "ask | 1.0.0 | Suivi incomplet pour 2 services")
+}
+
+func TestPage_ServicesThatShareTheTagShowItOnceOnTheLineAndTheVersionOfTheAppIsTheFirstServices(t *testing.T) {
 	b := newBase(t)
 	b.world.Add("web/app", "/stack/web", "app", "example.org/app:v3", 1, fakeworld.WithVersion("3.1.0"))
 	b.world.Registry["example.org/app:v3"] = manifest(1)
@@ -802,8 +989,7 @@ func TestPage_ServicesThatShareTheTagShowItOnceAndTheVersionOfTheAppIsTheFirstSe
 	kw := M{"mode": "notify", "stack": "web", "advisories": []string{"example/web"}}
 	u := b.mkPage([]M{svcN("web/worker", "/stack/web", "worker", kw), svcN("web/app", "/stack/web", "app", kw)})
 	b.voit(b.snap(u, false), "web", `
-		ok | 3.0.9
-		Étiquette : [v3]
+		ok | 3.0.9 [v3]
 		= app 3.1.0
 		= worker 3.0.9`) // pas de service nommé comme la pile : la version du premier dans l'ordre du fichier
 }
@@ -829,15 +1015,14 @@ func TestPage_ThePluginsOfTraefikAreAGroupWithTheirFaillesAndTheUpToDateOnesJoin
 	b.gh["example/traefik"] = ghReply{200, []any{}, "e"}
 	u := b.mkPage([]M{svc(M{"mode": "notify", "traefik_config": cfg, "advisories": []string{"example/traefik"}})})
 	plug := `
-		* grave crowdsec-bouncer-traefik-plugin | 1.7.1 → 1.8.1
-		  À faire : changer la version dans traefik.yml
-		  Faille : 1.8.0 : high/` + ghsaA + `
+		* grave crowdsec-bouncer-traefik-plugin | 1.7.1 → 1.8.1 | Corrige !1 faille grave! · version à changer
+		  Corrigée : 1.8.0 : high/` + ghsaA + `
 		  Issues : vérifiées {dans 18000}
 		  Notes : 1.8.1<` + repo + `/releases/tag/v1.8.1>
-		* part never-read | 0.1.0
-		  Suivi : versions GitHub illisibles, nouvel essai à la prochaine vérification`
+		* part never-read | 0.1.0 | Plugin non suivi : versions GitHub illisibles
+		  Suivi : nouvel essai à la prochaine vérification`
 	b.voit(b.snap(u, false), "traefik", `
-		grave |  | Corrige !1 faille grave! · version à changer`+plug+`
+		grave |  | Corrige !1 faille grave! dans crowdsec-bouncer-traefik-plugin · version à changer`+plug+`
 		= geo-block 1.2.1
 		= traefik 3.6.2 [v3.6]`)
 
@@ -846,7 +1031,7 @@ func TestPage_ThePluginsOfTraefikAreAGroupWithTheirFaillesAndTheUpToDateOnesJoin
 	b.vers["traefik:v3.6@"+dg(1)], b.vers["traefik:v3.6@"+dg(2)] = "3.6.2", "3.6.3"
 	b.clock.days(0.1)
 	s := b.snap(u, false)
-	b.eq(sayText(s.End, appNamed(t, s, "traefik").Say), "Corrige !1 faille grave! · version à changer")
+	b.eq(sayText(s.End, appNamed(t, s, "traefik").Say), "Corrige !1 faille grave! dans crowdsec-bouncer-traefik-plugin · version à changer")
 	b.eq(len(appNamed(t, s, "traefik").Sheet.Items), 3, "l'image, le plugin en retard, celui qu'on ne peut pas comparer")
 }
 
@@ -871,27 +1056,25 @@ func TestPage_TheFooterSaysTheCommonSettingsOnceAndTheOddOnesInTheirSheet(t *tes
 	}
 	// des délais différents ne changent rien en notify : un seul réglage
 	s := pass(M{"mode": "notify"}, M{"mode": "notify", "cooldown": "7d"})
-	b.eq(s.Settings, []string{"Installation : à la main", "Alertes : Discord"})
+	b.eq(s.Settings, []string{"Installation : à la main", "Notifications : Discord"})
 	b.voit(s, "two", `
-		ok | 2.0.0
-		Étiquette : [2]`)
+		ok | 2.0.0 [2]`)
 
 	s = pass(M{"mode": "auto"}, M{"mode": "auto"})
-	b.eq(s.Settings, []string{"Installation : automatique après 3 jours, 6 h pour un correctif grave", "Alertes : Discord"})
+	b.eq(s.Settings, []string{"Installation : automatique après 3 jours, 6 h pour un correctif grave", "Notifications : Discord"})
 	s = pass(M{"mode": "auto", "security_policy": "notify"}, M{"mode": "auto", "security_policy": "notify"})
 	b.eq(s.Settings[0], "Installation : automatique après 3 jours", "pas de raccourci : pas de promesse")
 
 	s = pass(M{"mode": "auto", "cooldown": "1d"}, M{"mode": "notify"})
 	b.eq(s.Settings[0], "Installation : automatique après 1 jour, 6 h pour un correctif grave, à la main pour 1 application")
 	b.voit(s, "two", `
-		ok | 2.0.0
-		Étiquette : [2]
+		ok | 2.0.0 [2]
 		Mode : Prévenir`)
-	b.eq(appNamed(t, s, "one").Sheet.Rows, []page.Row{{Label: "Étiquette", Parts: []page.Part{{K: page.PartTag, T: "1"}}}}, "le réglage le plus courant n'est pas répété")
+	b.voit(s, "one", "ok | 1.0.0 [1]") // le réglage le plus courant n'est pas répété
 
 	// sans adresse de notification lisible : aucune alerte ne part, la page le dit
 	b.ok(os.Remove(b.urlFile) == nil)
-	b.eq(pass(M{"mode": "notify"}, M{"mode": "notify"}).Settings[1], "Alertes : aucune")
+	b.eq(pass(M{"mode": "notify"}, M{"mode": "notify"}).Settings[1], "Notifications : aucune")
 }
 
 // Le minuteur ne fait que vérifier : rien ne s'installera, la page n'annonce donc aucun décompte.
@@ -903,9 +1086,7 @@ func TestPage_WhenTheTimerOnlyChecksNothingIsAnnouncedAsInstalled(t *testing.T) 
 	s := b.snap(u, false)
 	b.voit(s, "traefik", `
 		new | 3.6.2 → 3.6.3 | Disponible depuis {depuis 0}
-		! Installer : sudo dockbump now traefik --yes
-		! Mettre en pause : sudo dockbump hold traefik
-		Étiquette : [v3.6]`)
+		Tag : [v3.6]`)
 	b.eq(planText(s), "")
 	b.eq(verdictText(s), "blue | 1 application à mettre à jour")
 	b.eq(s.Settings[0], "Installation : à la main, le minuteur ne fait que vérifier")
@@ -915,7 +1096,7 @@ func TestPage_ServicesLeftOutOnPurposeAreListedWithTheirReasonNotAsApps(t *testi
 	b, _ := quietSetup(t, nil)
 	b.world.Add("pinned", "/stack/pinned", "pinned", "example.org/pinned@"+dg(5), 5)
 	u := b.mkPage([]M{svc(M{"mode": "notify", "advisories": []string{"example/traefik"}}), svcN("pinned", "/stack/pinned", "", M{})})
-	u.skipped = []Skipped{{"web/db", "base de données sans version précise : avec l'étiquette « latest », une version pourrait s'installer"}, {"web/api", "choisi dans les réglages"},
+	u.skipped = []Skipped{{"web/db", "base de données sans version précise : avec le tag « latest », une version pourrait s'installer"}, {"web/api", "choisi dans les réglages"},
 		{"web/front", "image construite sur ce serveur : aucune nouvelle version à rechercher"}, {"web/x", "raison inconnue (détail) : suite"}}
 	s := b.snap(u, false)
 	b.eq(appNames(s), []string{"traefik"}, "un service épinglé n'est pas une application")
@@ -935,14 +1116,14 @@ func TestPage_TheListIsOrderedByGravityThenReadyTimeThenName(t *testing.T) {
 		app("held", page.KindHold, false, &unit{}), app("late", page.KindAuto, false, auto(900)), app("soon", page.KindAuto, false, auto(300)),
 		app("next", page.KindAuto, false, auto(0)), app("by-hand", page.KindNew, true, &unit{seen: 50}), app("older", page.KindNew, true, &unit{seen: 20}),
 		app("no-fix", page.KindSec, false, &unit{}), app("grave", page.KindGrave, false, auto(500)), app("faille", page.KindSec, false, auto(100)),
-		app("fix", page.KindPart, false, &unit{}), app("issue", page.KindIssue, false, &unit{}), app("failed", page.KindFail, false, &unit{}), app("beta", page.KindOK, false, &unit{}),
+		app("fix", page.KindPart, false, &unit{}), app("unsure", page.KindAsk, false, &unit{}), app("issue", page.KindIssue, false, &unit{}), app("failed", page.KindFail, false, &unit{}), app("beta", page.KindOK, false, &unit{}),
 	}
 	sort.SliceStable(list, func(i, j int) bool { return lessApp(list[i], list[j]) })
 	var got []string
 	for _, a := range list {
 		got = append(got, a.name)
 	}
-	want := "failed issue grave faille no-fix older by-hand next soon late fix held new-done mid-done major alpha beta"
+	want := "failed issue grave faille no-fix older by-hand next soon late unsure fix held new-done mid-done major alpha beta"
 	if strings.Join(got, " ") != want {
 		t.Errorf("ordre %v, attendu %v", got, want)
 	}
@@ -1027,8 +1208,13 @@ func TestPage_AFailedRevertIsAFailure(t *testing.T) {
 	a := appNamed(t, s, "traefik")
 	b.eq(a.Kind, page.KindFail)
 	b.eq(sayText(s.End, a.Say), "!Échec! : retour à 3.6.2 impossible")
-	b.eq(a.Sheet.Acts, []page.Command{{Label: "Réessayer", Cmds: []string{"sudo dockbump revert traefik"}}})
+	b.eq(partsAt(s.End, rowOf(t, a, "Réessayer").Parts), "$sudo dockbump revert traefik$")
 	b.eq(verdictText(s), "red | 1 retour en arrière a échoué")
+
+	b.hold(u, true, "traefik")
+	a = appNamed(t, b.snap(u, false), "traefik")
+	b.eq(a.Kind, page.KindFail)
+	b.notIn(`"k": "cmd"`, dump(a), "en pause, dockbump refuserait la commande")
 }
 
 // Après un retour, la version quittée est « déjà tentée » : elle n'attend plus rien, la ligne n'annonce pas de décompte.
@@ -1066,16 +1252,12 @@ func TestPage_ResumeNamesWhatIsReallyOnHold(t *testing.T) {
 	b.voit(b.snap(u, false), "web", `
 		new |  | app : disponible depuis {depuis 0}
 		* new app | 1.0.0 → 1.1.0 | Disponible depuis {depuis 0}
-		  Étiquette : [1]
-		  ! Installer : sudo dockbump now web/app --yes
-		  ! Mettre en pause : sudo dockbump hold web
-		* hold cache |  | En pause
-		  ! Reprendre : sudo dockbump unhold web/cache`) // une nouvelle version reste plus pressante qu'une pause
+		  Tag : [1]
+		* hold cache |  | En pause`) // une nouvelle version reste plus pressante qu'une pause
 	b.hold(u, false, "web/cache")
 	b.hold(u, true, "web")
 	b.voit(b.snap(u, false), "web", `
 		hold |  | En pause
-		! Reprendre : sudo dockbump unhold web
 		Services : app, cache`)
 }
 
@@ -1086,45 +1268,25 @@ func TestPage_AStrongMotifInTheProposedReleaseNotesIsAFaille(t *testing.T) {
 	b.releasesOf("example/traefik", "r", release(b.clock, "v3.6.3", "Fixes an authentication bypass in the router"), release(b.clock, "v3.6.2", ""))
 	b.voit(b.snap(u, false), "traefik", `
 		sec | 3.6.2 → 3.6.3 | Corrige 1 faille d'après ses notes · depuis {depuis 0}
-		! Installer : sudo dockbump now traefik --yes
-		! Mettre en pause : sudo dockbump hold traefik
-		Notes : « authentication bypass » · 3.6.3<example/traefik/releases/tag/v3.6.3>
-		Étiquette : [v3.6]`)
+		Tag : [v3.6]
+		Notes : 3.6.3<example/traefik/releases/tag/v3.6.3> · « authentication bypass »`)
 }
 
-// Deux services attendent : une seule commande les installe (la pile) ; un seul : lui seul.
-func TestPage_SeveralWaitingServicesAreInstalledWithTheStackName(t *testing.T) {
+// Plusieurs services attendent : une ligne chacun, sans commande d'installation (`check` la donne).
+func TestPage_SeveralWaitingServicesAreListedWithoutAnyCommand(t *testing.T) {
 	b, u := multiSetup(t)
 	b.world.Registry["example.org/cache:7"] = manifest(4)
 	b.vers["example.org/cache:7@"+dg(3)], b.vers["example.org/cache:7@"+dg(4)] = "7.0.1", "7.0.2"
 	b.voit(b.snap(u, false), "web", `
 		new |  | 2 services · disponible depuis {depuis 0}
-		! Installer : sudo dockbump now web --yes
-		! Mettre en pause : sudo dockbump hold web
 		* new app | 1.0.0 → 1.1.0 | Disponible depuis {depuis 0}
-		  Étiquette : [1]
+		  Tag : [1]
 		* new cache | 7.0.1 → 7.0.2 | Disponible depuis {depuis 0}
-		  Étiquette : [7]`)
+		  Tag : [7]`)
 }
 
-// `now` installe tout ce qui attend dans ce qu'on lui nomme, même une image déjà tentée sans succès : quand un autre
-// service de la pile en a une, la commande nomme les services un par un.
-func TestPage_AnImageAlreadyTriedIsNeverInstalledByTheCommandOfAnotherService(t *testing.T) {
-	b, _ := multiSetup(t)
-	b.world.Add("web/worker", "/stack/web", "worker", "example.org/worker:2", 5, fakeworld.WithVersion("2.0.0"))
-	b.world.Registry["example.org/worker:2"] = manifest(6)
-	b.world.Registry["example.org/cache:7"] = manifest(4)
-	kw := M{"mode": "notify", "stack": "web", "advisories": []string{"example/web"}}
-	u := b.mkPage([]M{svcN("web/app", "/stack/web", "app", kw), svcN("web/cache", "/stack/web", "cache", kw), svcN("web/worker", "/stack/web", "worker", kw)})
-	b.cycle(u, false)
-	u.state.Get("example.org/worker:2").Failed = true
-	b.eq(u.saveState(), nil)
-	a := appNamed(t, b.snap(u, false), "web")
-	b.eq(a.Sheet.Acts[0].Cmds, []string{"sudo dockbump now web/app web/cache --yes"}, dump(a))
-}
-
-// Un groupe (même image, mis à jour ensemble) : installer et revenir nomment le groupe entier, jamais un seul membre, et
-// les commandes écrites sont acceptées telles quelles.
+// Un groupe (même image, mis à jour ensemble) : réessayer et revenir nomment le groupe entier, jamais un seul membre, et les commandes
+// écrites sont acceptées telles quelles.
 func TestPage_TheCommandsOfAGroupNameTheWholeGroup(t *testing.T) {
 	b := newBase(t)
 	const ref = "example.org/web:main"
@@ -1138,31 +1300,19 @@ func TestPage_TheCommandsOfAGroupNameTheWholeGroup(t *testing.T) {
 	b.world.Registry[ref] = manifest(2)
 	u := b.mkPage(list)
 	b.cycle(u, false)
-	c := &composer{u: u, runs: true}
-	for _, e := range u.lastEvals {
-		b.eq(c.target([]*pageSvc{{e: e, full: e.Svc.Name}}), "duo", "un seul membre : le groupe")
-	}
-	cmd := func(a page.App, label string) []string {
-		t.Helper()
-		acts := a.Sheet.Acts
-		for _, it := range a.Sheet.Items {
-			acts = append(acts, it.Acts...)
-		}
-		for _, x := range acts {
-			if strings.HasPrefix(x.Label, label) {
-				b.eq(len(x.Cmds), 1)
-				return strings.Fields(x.Cmds[0])
-			}
-		}
-		t.Fatalf("pas de commande « %s » : %s", label, dump(a))
-		return nil
-	}
-	w := cmd(appNamed(t, b.snap(u, false), "web"), "Installer")
+	b.notIn(`"k": "cmd"`, dump(appNamed(t, b.snap(u, false), "web")))
+	b.world.FailPull[dg(2)] = true
+	_, err := u.NowCmd([]string{"duo"}, true)
+	b.eq(err, nil)
+	w := strings.Fields(rowOf(t, appNamed(t, b.snap(u, false), "web"), "Réessayer").Parts[0].T)
 	b.eq(w, []string{"sudo", "dockbump", "now", "duo", "--yes"})
+	b.world.FailPull[dg(2)] = false
 	rc, err := u.NowCmd(w[3:4], true)
 	b.eq(err, nil)
 	b.eq(rc, 0, b.logtext())
-	w = cmd(appNamed(t, b.snap(u, false), "web"), "Revenir à 1.0.0")
+	row := rowOf(t, appNamed(t, b.snap(u, false), "web"), "Revenir")
+	b.eq(row.Parts[0].T, "à la 1.0.0 : ")
+	w = strings.Fields(row.Parts[1].T)
 	b.eq(w, []string{"sudo", "dockbump", "revert", "web/app", "web/worker"})
 	rc, err = u.RevertCmd(w[3:], func(string) bool { return true })
 	b.eq(err, nil)
@@ -1172,8 +1322,8 @@ func TestPage_TheCommandsOfAGroupNameTheWholeGroup(t *testing.T) {
 	}
 }
 
-// Un échec mis en pause : l'outil n'y touche plus, la seule commande est de reprendre.
-func TestPage_AFailureOnHoldOffersOnlyToResume(t *testing.T) {
+// Un échec mis en pause : l'outil n'y touche plus, la page ne donne aucune commande.
+func TestPage_AFailureOnHoldGivesNoCommand(t *testing.T) {
 	b, u := pageJ(t, nil, nil)
 	b.world.FailUp[id(2)] = true
 	b.cycle(u, true)
@@ -1182,7 +1332,7 @@ func TestPage_AFailureOnHoldOffersOnlyToResume(t *testing.T) {
 	a := appNamed(t, s, "traefik")
 	b.eq(a.Kind, page.KindFail)
 	b.eq(sayText(s.End, a.Say), "!Échec! : 3.6.3 ne repart pas · en pause")
-	b.eq(a.Sheet.Acts, []page.Command{{Label: "Reprendre", Cmds: []string{"sudo dockbump unhold traefik"}}})
+	b.notIn(`"k": "cmd"`, dump(a))
 }
 
 // Des services qui disent la même chose ne le disent qu'une fois.
@@ -1201,9 +1351,7 @@ func TestPage_ServicesThatSayTheSameThingAreMerged(t *testing.T) {
 	}
 	b.voit(b.snap(b.mkPage(list), false), "web", `
 		new | 3.1.0 → 3.2.0 | Disponible depuis {depuis 0}
-		! Installer : sudo dockbump now web --yes
-		! Mettre en pause : sudo dockbump hold web
-		Étiquette : [v3]
+		Tag : [v3]
 		Services : server, worker`)
 }
 

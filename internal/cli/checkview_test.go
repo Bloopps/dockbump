@@ -31,14 +31,14 @@ func renderLines(on bool, width int) []string {
 }
 
 // Journal (hors terminal) : une ligne par fait, chaque ligne commençant par sa rubrique ; même pile, même ligne :
-// fusionnées ; la commande docker login vient avec le registre.
+// fusionnées ; la commande login vient avec le registre.
 func TestRenderViewPlain(t *testing.T) {
 	got := strings.Join(renderLines(false, 0), "\n")
 	want := `check : 6 services · 1 nouvelle version · 2 à lire · 3 à vérifier · 3 à jour (rien n'est installé)
 nouvelle version : cuisine_kasm/https 2.11.7 → 2.11.9 · installation dans 11 h (délai 1 j)
 à lire : traefik/crowdsec 1.8.3 annonce : « Security Fixes » (version installée : 1.8.1) · https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3
 à lire : immich/server 4.0.0 mentionne la sécurité, sans faille identifiée
-à vérifier : boutique (2 services) image introuvable sur ghcr.io. Si elle est privée, connectez-vous : · egress · web · sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte> --password-stdin
+à vérifier : boutique (2 services) image introuvable sur ghcr.io. Si elle est privée, connectez-vous : · egress · web · sudo dockbump login ghcr.io
 à vérifier : goaccess/goaccess version introuvable
 à vérifier : essaiweb/server conteneur arrêté (exited), non touché
 à jour : beszel 0.21.2, traefik/crowdsec 1.8.1, goaccess
@@ -57,7 +57,7 @@ func TestRenderViewTerminal(t *testing.T) {
 		" ◆ Nouvelles versions\n │  ⏳ cuisine_kasm/https  2.11.7 → 2.11.9 · installation dans 11 h (délai 1 j)\n ╰─",
 		" ◆ À lire\n │  🔒 traefik/crowdsec  1.8.3 annonce",
 		" │  ✗  boutique (2 services)  image introuvable sur ghcr.io. Si elle est privée,\n │                            connectez-vous :\n",
-		"\n │                            egress · web\n │                            sudo env DOCKER_CONFIG=/var/lib/dockbump/docker docker login ghcr.io -u <compte> --password-stdin\n",
+		"\n │                            egress · web\n │                            sudo dockbump login ghcr.io\n",
 		" ✓  À jour (3)            beszel 0.21.2 · traefik/crowdsec 1.8.1 · goaccess",
 		" ·  Non suivis (3)        image locale : boutique/api, boutique/web\n                          version figée : boutique/db",
 	} {

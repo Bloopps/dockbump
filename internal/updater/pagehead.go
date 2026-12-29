@@ -119,7 +119,7 @@ func verdict(apps []*pageApp) page.Verdict {
 		calm.Parts = frag(text(some(n, "mise à jour bloquée", "mises à jour bloquées")))
 		return calm
 	}
-	if half := pick(kind(page.KindPart, page.KindHold)); len(half) > 0 {
+	if half := pick(kind(page.KindAsk, page.KindPart, page.KindHold)); len(half) > 0 {
 		calm.Title = "Rien à mettre à jour"
 		calm.Parts = frag(text("Suivi incomplet pour " + appsWord(len(half))))
 		return calm
@@ -286,7 +286,7 @@ func (c *composer) settings(apps []*pageApp) []string {
 	case plugins && c.runs && (c.common.mode == "auto" || other > 0):
 		out = append(out, "Plugins Traefik : à la main")
 	}
-	return append(out, "Alertes : "+c.u.notifyName())
+	return append(out, "Notifications : "+c.u.notifyName())
 }
 
 // fast : le délai raccourci d'un correctif de sécurité, quand tous les services au réglage commun ont le même.

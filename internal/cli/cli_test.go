@@ -2,13 +2,16 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -78,6 +81,27 @@ type rig struct {
 	traefik               map[string]stacks.TraefikInfo
 	docker                *fakeDocker
 	vars                  map[string]string
+	private               map[string]string // registre fictif : image -> « compte:jeton » qui la lit ; absente : publique ; "" : introuvable
+	silent                map[string]bool   // image dont le registre ne répond pas
+}
+
+type fakeRegistry func(image string) (bool, error)
+
+func (f fakeRegistry) Available(image string) (bool, error) { return f(image) }
+
+// registry : comme un vrai registre, des identifiants refusés cachent aussi les images publiques.
+func (r *rig) registry(creds func(string) (string, string)) imageFinder {
+	return fakeRegistry(func(image string) (bool, error) {
+		if r.silent[image] {
+			return false, errors.New("registre injoignable")
+		}
+		user, pass := creds(hostOf(image))
+		if user+pass != "" && !slices.Contains(slices.Collect(maps.Values(r.private)), user+":"+pass) {
+			return false, nil
+		}
+		owner, private := r.private[image]
+		return !private || owner != "" && owner == user+":"+pass, nil
+	})
 }
 
 func stackSvc(stack, name, image string) *stacks.Service {
@@ -89,7 +113,7 @@ func stackSvc(stack, name, image string) *stacks.Service {
 // defaultWorld : « app » (web, base écartée d'office), « edge » (Traefik), « other » (non suivie au départ).
 func defaultWorld() []*stacks.Stack {
 	db := stackSvc("app", "db", "postgres")
-	db.Excluded = "base de données sans version précise : avec l'étiquette « latest »"
+	db.Excluded = "base de données sans version précise : avec le tag « latest »"
 	return []*stacks.Stack{
 		{Name: "app", Services: []*stacks.Service{db, stackSvc("app", "web", "ghcr.io/acme/app:1")}},
 		{Name: "edge", Services: []*stacks.Service{stackSvc("edge", "traefik", "traefik:v3.6")}},
@@ -117,6 +141,8 @@ func newRig(t *testing.T, cfgText string) *rig {
 		NewRunner:    func(bool, func(string)) dockerx.Runner { return r.docker },
 		RegistryTool: func(dockerx.Runner) string { return "buildx" },
 		Probe:        func(string) int { return 404 },
+		Registry:     r.registry,
+		HomeDir:      func(account string) string { return filepath.Join(dir, "home", account) },
 		Detect: func(_ dockerx.Runner, only map[string]bool) ([]*stacks.Stack, error) {
 			r.detected = append(r.detected, only)
 			var out []*stacks.Stack
@@ -744,7 +770,7 @@ func TestMigrateUnits(t *testing.T) {
 		t.Fatalf("code %d : %s %s", code, r.out.String(), r.errOut.String())
 	}
 	b, _ := os.ReadFile(svc)
-	if !strings.Contains(string(b), "dockbump-unit-version: 4") || !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump run\n") ||
+	if !strings.Contains(string(b), "dockbump-unit-version: 5") || !strings.Contains(string(b), "ExecStart=/usr/local/sbin/dockbump run\n") ||
 		strings.Contains(string(b), "--config") || !strings.Contains(string(b), "ConfigurationDirectory=dockbump") {
 		t.Fatalf("unité non remplacée ou « run » perdu :\n%s", b)
 	}

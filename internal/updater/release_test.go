@@ -366,19 +366,19 @@ func TestReleaseNotes_APIFailureNeverBlocksNormalUpdates(t *testing.T) {
 	}
 }
 
-func TestReleaseNotes_RateLimitWaitsTheWholeIntervalAndKeepsOldItems(t *testing.T) {
+func TestReleaseNotes_RateLimitRetriesAtTheNextCheckAndKeepsOldItems(t *testing.T) {
 	b := newRel(t)
 	b.releases("e1", release(b.clock, "v3.7.14", "Fixes CVE-2026-1111"))
 	u := b.mkRel(rel{})
 	b.cycle(u, true)
 	b.clock.days(2.0 / 24)
-	b.ghRel["traefik/traefik"] = ghReply{403, nil, ""}
+	b.ghRel["traefik/traefik"] = ghReply{429, nil, ""}
 	b.cycle(u, true)
 	n := len(b.ghCalls)
 	b.cycle(u, true)
-	b.eq(len(b.ghCalls), n, "après un 403, pas de nouvelle requête avant advisory_poll")
+	b.eq(len(b.ghCalls), n, "limite atteinte : pas de nouvelle requête aussitôt")
 	b.eq(len(u.state.Releases["traefik/traefik"].Items), 1, "anciennes releases conservées")
-	b.clock.days(2.0 / 24)
+	b.clock.days(1.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.ghCalls), n+1)
 }
@@ -419,14 +419,14 @@ func TestReleaseNotes_AFailedFirstReadIsRetriedWithTheFullHistory(t *testing.T) 
 	b.eq(len(b.posts), 1)
 }
 
-func TestReleaseNotes_FirstEverRateLimitAlsoWaitsTheInterval(t *testing.T) {
+func TestReleaseNotes_FirstEverRateLimitAlsoWaitsTheNextCheck(t *testing.T) {
 	b := newRel(t)
 	b.ghRel["traefik/traefik"] = ghReply{429, nil, ""}
 	u := b.mkRel(rel{})
 	b.cycle(u, true)
 	b.cycle(u, true)
 	b.eq(len(b.ghCalls), 1, "limite de débit dès le premier appel : on n'insiste pas")
-	b.clock.days(2.0 / 24)
+	b.clock.days(1.0 / 24)
 	b.cycle(u, true)
 	b.eq(len(b.ghCalls), 2)
 	b.eq(strings.Count(b.logtext(), "injoignable"), 1)
