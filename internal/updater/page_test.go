@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/fakeworld"
 	"github.com/Bloopps/dockbump/internal/page"
 	"github.com/Bloopps/dockbump/internal/state"
@@ -45,7 +46,40 @@ func (b *env) readSnap() *page.Snapshot {
 	if err != nil {
 		b.t.Fatalf("instantané illisible : %v\n%s", err, b.logtext())
 	}
+	for _, a := range s.Apps { // des mots qui ouvrent la liste des failles ont toujours une liste à ouvrir
+		all := a.Say
+		var rows []page.Row
+		if a.Sheet != nil {
+			rows = a.Sheet.Rows
+			for _, i := range a.Sheet.Items {
+				rows, all = append(slices.Clone(rows), i.Rows...), append(slices.Clone(all), i.Say...)
+				if flawText(i.Say)+flawText(i.Halt) != "" && !hasVulns(i.Rows) {
+					b.t.Errorf("%s, %s : « %s » n'ouvre rien", a.Name, i.Name, flawText(i.Say))
+				}
+			}
+		}
+		if flawText(all)+flawText(a.Halt) != "" && !hasVulns(rows) {
+			b.t.Errorf("%s : « %s » n'ouvre rien", a.Name, flawText(all))
+		}
+	}
 	return s
+}
+
+func hasVulns(rows []page.Row) bool {
+	return slices.ContainsFunc(rows, func(r page.Row) bool { return r.Vulns != nil })
+}
+
+// flawText : les mots d'une phrase qui ouvrent la liste des failles.
+func flawText(say [][]page.Part) string {
+	var out []string
+	for _, f := range say {
+		for _, p := range f {
+			if p.Flaws {
+				out = append(out, p.T)
+			}
+		}
+	}
+	return strings.Join(out, "")
 }
 
 func appNamed(t *testing.T, s *page.Snapshot, name string) page.App {
@@ -366,12 +400,12 @@ func TestPage_ASecurityFixShortensTheReadyTimeAndNamesTheFailles(t *testing.T) {
 		grave | 3.6.2 → 3.6.3 | Corrige !1 faille grave! · {dans 21600}
 		Tag : [v3.6]
 		Installation : {dans 21600}, {heure 21600}
-		Faille : 3.6.3 : high/GHSA-2222-3333-4444`)
+		Corrigée : 3.6.3 : high/GHSA-2222-3333-4444`)
 	b.eq(rowOf(t, a, "Installation").Plan, true, "outil arrêté : cette ligne disparaît")
 	b.eq(sayText(s.End, a.Halt), "Corrige !1 faille grave! · installation suspendue")
 	b.eq(planText(s), "!traefik 3.6.2 → 3.6.3 dans 21600", "délai de sécurité (6 h) au lieu de 3 jours")
 	b.eq(verdictText(s), "sec | 1 correctif de sécurité | S'installe {dans 21600}")
-	it := rowOf(t, a, "Faille").Vulns.Groups[0].Items[0]
+	it := rowOf(t, a, "Corrigée").Vulns.Groups[0].Items[0]
 	b.eq(it.URL, "https://github.com/traefik/traefik/security/advisories/GHSA-2222-3333-4444")
 	b.eq(it.CVE, "CVE-2026-12345")
 	b.eq(it.CVEURL, "https://www.cve.org/CVERecord?id=CVE-2026-12345")
@@ -589,6 +623,7 @@ func TestPage_ARepoToConfirmOrGiveIsAFixWithTheEditLine(t *testing.T) {
 		ask | 3.6.2 | Faille à confirmer : deux dépôts possibles
 		Tag : [v3.6]
 		Faille : (example/traefik) 3.6.3 : critical/`+ghsaA+ambiguous)
+	b.eq(flawText(appNamed(t, s, "traefik").Say), "Faille à confirmer")
 	b.eq(verdictText(s), "green | Rien à mettre à jour | Suivi incomplet pour 1 application")
 }
 
@@ -629,7 +664,7 @@ func TestPage_VulnerabilitiesAreGroupedByTheVersionThatFixesThem(t *testing.T) {
 	a := appNamed(t, s, "traefik")
 	b.eq(a.Kind, page.KindGrave)
 	b.eq(sayText(s.End, a.Say), "Corrige 4 failles, !dont 1 grave! · depuis {depuis 0}", dump(a))
-	g := rowOf(t, a, "Failles").Vulns.Groups
+	g := rowOf(t, a, "Corrigées").Vulns.Groups
 	b.eq(len(g), 2, dump(g))
 	b.eq(g[1].Version, "3.6.4", "de la plus ancienne à la plus récente")
 	b.eq(g[1].Items[0].GHSA, ghsaC)
@@ -717,7 +752,7 @@ func TestPage_TheClosestVersionThatFixesAsMuchIsProposedBeforeAMajorOne(t *testi
 	b.voit(b.snap(u, false), "traefik", `
 		sec | 1.8.1 → 1.8.3 | Corrige 1 faille moyenne · tag à changer
 		Tag : [v1.8.1]
-		Faille : 1.8.2 : medium/`+ghsaA+`
+		Corrigée : 1.8.2 : medium/`+ghsaA+`
 		Notes : 1.8.3<example/traefik/releases/tag/v1.8.3>
 		Majeure : 2.0.0<example/traefik/releases/tag/v2.0.0>, sortie le `+day)
 
@@ -742,6 +777,42 @@ func TestPage_AFixOutsideTheBranchOfTheTagAsksToChangeTheTag(t *testing.T) {
 	b.clock.days(0.1)
 	s = b.snap(u, false)
 	b.eq(sayText(s.End, appNamed(t, s, "traefik").Say), "!1 faille grave! · image corrigée à venir")
+}
+
+// « Corrigées » : ce que la nouvelle version corrige. « Restantes » : ce qu'elle laisse. « Failles » : rien ne les corrige encore, ou
+// le dépôt n'est pas certain, et on ne promet alors rien.
+func TestPage_TheLabelOfTheFlawsSaysWhatTheNewVersionDoesToThem(t *testing.T) {
+	v := func(ids ...string) (out []Vuln) {
+		for _, id := range ids {
+			out = append(out, Vuln{ID: id, Sev: "high"})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name        string
+		gap         string
+		words       bool
+		fixed, left []Vuln
+		want        string
+	}{
+		{"tout est corrigé", "", false, v(ghsaA, ghsaB), nil, "Corrigées 2"},
+		{"une partie", "", false, v(ghsaA), v(ghsaB, ghsaC), "Corrigée 1, Restantes 2"},
+		{"les notes seulement", "", true, nil, v(ghsaA), "Restante 1"},
+		{"rien de corrigé", "", false, nil, v(ghsaA, ghsaB), "Failles 2"},
+		{"dépôt incertain", gapAmbiguous, false, v(ghsaA), v(ghsaB), "Failles 2"},
+	} {
+		b := newBase(t)
+		n, got := &unit{words: c.words}, []string{}
+		n.vulnRows(&composer{u: b.mkPage([]M{svc(M{"mode": "notify"})})}, &pageSvc{e: &Eval{Svc: &config.Service{}}, gap: c.gap}, c.fixed, c.left)
+		for _, r := range n.rows {
+			k := 0
+			for _, g := range r.Vulns.Groups {
+				k += len(g.Items)
+			}
+			got = append(got, fmt.Sprintf("%s %d", r.Label, k))
+		}
+		b.eq(strings.Join(got, ", "), c.want, c.name)
+	}
 }
 
 // Notes plus récentes qui citent un motif fort alors que l'étiquette ne prendra pas la version : « faille », sans avis.
@@ -841,18 +912,20 @@ func TestPage_TheWordsOfAFixNameTheServiceNextToTheCount(t *testing.T) {
 	for _, c := range []struct {
 		vulns       []Vuln
 		where, want string
+		opens       string // les mots qui ouvrent la liste : aucun quand seules les notes parlent d'une faille
 	}{
-		{[]Vuln{grave, grave}, "dans redis", "Corrige !2 failles graves! dans redis"},
-		{[]Vuln{grave, medium, medium}, "dans redis", "Corrige 3 failles dans redis, !dont 1 grave!"},
-		{[]Vuln{medium}, "dans redis", "Corrige 1 faille moyenne dans redis"},
-		{[]Vuln{medium, medium}, "dans redis", "Corrige 2 failles dans redis"},
-		{nil, "dans redis", "Corrige 1 faille dans redis d'après ses notes"},
-		{[]Vuln{grave, grave}, "", "Corrige !2 failles graves!"},
-		{[]Vuln{grave, medium}, "", "Corrige 2 failles, !dont 1 grave!"},
-		{nil, "", "Corrige 1 faille d'après ses notes"},
+		{[]Vuln{grave, grave}, "dans redis", "Corrige !2 failles graves! dans redis", "2 failles graves"},
+		{[]Vuln{grave, medium, medium}, "dans redis", "Corrige 3 failles dans redis, !dont 1 grave!", "3 failles dans redis, dont 1 grave"},
+		{[]Vuln{medium}, "dans redis", "Corrige 1 faille moyenne dans redis", "1 faille moyenne"},
+		{[]Vuln{medium, medium}, "dans redis", "Corrige 2 failles dans redis", "2 failles"},
+		{nil, "dans redis", "Corrige 1 faille dans redis d'après ses notes", ""},
+		{[]Vuln{grave, grave}, "", "Corrige !2 failles graves!", "2 failles graves"},
+		{[]Vuln{grave, medium}, "", "Corrige 2 failles, !dont 1 grave!", "2 failles, dont 1 grave"},
+		{nil, "", "Corrige 1 faille d'après ses notes", ""},
 	} {
-		if got := partsAt(0, fixWords(c.vulns, c.where)); got != c.want {
-			t.Errorf("obtenu %q, attendu %q", got, c.want)
+		w := fixWords(c.vulns, c.where)
+		if got, opens := partsAt(0, w), flawText([][]page.Part{w}); got != c.want || opens != c.opens {
+			t.Errorf("obtenu %q (ouvre %q), attendu %q (%q)", got, opens, c.want, c.opens)
 		}
 	}
 }
@@ -898,6 +971,7 @@ func TestPage_FlawsToConfirmInOneServiceThenInTwo(t *testing.T) {
 	b.clock.days(0.1)
 	a := appNamed(t, b.snap(u, false), "web")
 	b.eq(a.Kind+" | "+verText(a.Ver)+" | "+sayText(0, a.Say), "ask | 1.0.0 | Faille à confirmer pour cache : deux dépôts possibles")
+	b.eq(flawText(a.Say), "Faille à confirmer")
 
 	guess("queue", 2, "example/other", "example/third")
 	b.clock.days(0.1)
@@ -942,7 +1016,7 @@ func TestPage_ThePluginsOfTraefikAreAGroupWithTheirFaillesAndTheUpToDateOnesJoin
 	u := b.mkPage([]M{svc(M{"mode": "notify", "traefik_config": cfg, "advisories": []string{"example/traefik"}})})
 	plug := `
 		* grave crowdsec-bouncer-traefik-plugin | 1.7.1 → 1.8.1 | Corrige !1 faille grave! · version à changer
-		  Faille : 1.8.0 : high/` + ghsaA + `
+		  Corrigée : 1.8.0 : high/` + ghsaA + `
 		  Issues : vérifiées {dans 18000}
 		  Notes : 1.8.1<` + repo + `/releases/tag/v1.8.1>
 		* part never-read | 0.1.0 | Plugin non suivi : versions GitHub illisibles

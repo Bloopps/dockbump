@@ -8,7 +8,7 @@
 "use strict";
 (() => {
 const NB = "\u00a0", MIN = 60e3, H = 60 * MIN, D = 24 * H;
-const SCHEMA = 6, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
+const SCHEMA = 7, REFRESH = 60e3, RETRY = 5e3, WAIT = 10e3, TICK = 10e3, SEEN = "dockbump-vu2";
 const Q = new URLSearchParams(location.search), root = document.documentElement;
 if (["dark", "light"].includes(Q.get("theme"))) root.classList.add(Q.get("theme"));
 
@@ -93,9 +93,17 @@ function parts(list) {
 }
 // l'heure d'une installation n'a plus de sens une fois passée : « au prochain passage » suffit
 function until(e, sec) { e.dataset.until = sec * 1000; e.hidden = sec * 1000 <= now(); return e; }
-function sayLine(list, cls) {
+// un bouton qui ouvre la liste des failles d'une application, sur un de ses services et une de ses lignes
+function opens(b, id, app, who, label) { b.id = id; b.dataset.flaws = app; b.dataset.who = who || ""; b.dataset.label = label || ""; b.setAttribute("aria-haspopup", "dialog"); return b; }
+const hasFlaws = a => !!a.sheet && [a.sheet, ...(a.sheet.items || [])].some(x => (x.rows || []).some(r => r.vulns));
+// « Corrige 5 failles graves dans redis » : les mots qui annoncent des failles ouvrent leur liste
+function words(f, app, who) {
+  const i = f.findIndex(p => p.flaws), n = f.filter(p => p.flaws).length;
+  return i < 0 || !app ? parts(f) : [parts(f.slice(0, i)), opens(btn("words", parts(f.slice(i, i + n))), `f-${app}-${who || ""}`, app, who), parts(f.slice(i + n))].flat();
+}
+function sayLine(list, cls, app, who) {
   const soon = (list.flat().find(p => p.k === "in") || {}).at;
-  return el("span", cls || "say", list.map(f => { const s = el("span", "", parts(f)); return soon && f.every(p => p.k === "clock") ? until(s, soon) : s; }));
+  return el("span", cls || "say", list.map(f => { const s = el("span", "", words(f, app, who)); return soon && f.every(p => p.k === "clock") ? until(s, soon) : s; }));
 }
 // un lien ne sort que vers https, dans un nouvel onglet, sans rien dire d'où il vient
 function anchor(t, u) {
@@ -115,7 +123,7 @@ const KIND = { fail: ["Problèmes", "x", "échec"], issue: ["Problèmes", "warn"
   ask: ["Suivi incomplet", "eye", "failles à confirmer"], hold: ["Suivi incomplet", "pause", "en pause"], ok: ["À jour", "check", "à jour"] };
 const GROUPS = ["Problèmes", "Sécurité", "Nouvelles versions", "Suivi incomplet", "À jour"];
 const SEV = { critical: ["critique", "critiques"], high: ["grave", "graves"], medium: ["moyenne", "moyennes"], low: ["faible", "faibles"], unknown: ["non publiée", "non publiées"] };
-const sev = s => SEV[s] ? s : "unknown";
+const sev = s => SEV[s] ? s : "unknown", ORDER = Object.keys(SEV);
 
 // un titre de GitHub : ce qui est entre accents graves est du code
 function title(t) {
@@ -124,15 +132,16 @@ function title(t) {
 }
 // une faille ou une issue : son titre, puis « gravité · où · référence »
 const entry = (kind, head, word, ...refs) => el("li", "s-" + kind, head, el("div", "say", [el("b", "", word), ...refs].filter(Boolean).map(x => el("span", "", x))));
-const flaw = (i, fix) => entry(sev(i.sev), title(i.title), SEV[sev(i.sev)][0], i.dep ? "dans " + i.dep : null, fix, i.cve || i.ghsa ? anchor(i.cve || i.ghsa, i.url || i.cve_url) : null);
+// ses deux numéros ouvrent chacun leur page : cve.org et GitHub
+const num = (t, u) => { if (!t) return null; const a = anchor(t, u), s = a.querySelector("svg"); if (s) s.remove(); return a; };
+const flaw = (i, fix) => entry(sev(i.sev), title(i.title), SEV[sev(i.sev)][0], i.dep ? "dans " + i.dep : null, fix, num(i.cve, i.cve_url), num(i.ghsa, i.url));
 const cited = l => entry("unknown", el("div", "", (l.length > 1 ? "Citées" : "Citée") + " dans les notes, détail pas encore publié"), SEV.unknown[l.length > 1 ? 1 : 0], ...l);
 const issue = i => entry("issue", title(i.title), i.after ? "bug" : "ouverte", i.after ? "corrigé après " + i.after : null, anchor("#" + i.n, i.url));
 const size = g => (g.items || []).length + (g.cited || []).length, release = (v, g) => g.version + (v.of ? " de " + v.of : "");
-// les failles d'une ligne, rangées par version qui les corrige
-const flaws = v => v.groups.flatMap(g => [
-  g.version ? el("div", "fix", (size(g) > 1 ? "Corrigées en " : "Corrigée en ") + release(v, g), g.notes ? anchor("Notes", g.notes) : null) : null,
-  el("ul", "list", (g.items || []).map(i => flaw(i)), g.cited ? cited(g.cited) : null)]);
-function facts(rows) {
+// les plus graves d'abord, avec la version qui les corrige
+const worst = v => v.groups.flatMap(g => (g.items || []).map(i => ({ i, fix: g.version ? "corrigée en " + release(v, g) : null })))
+  .sort((a, b) => ORDER.indexOf(sev(a.i.sev)) - ORDER.indexOf(sev(b.i.sev)));
+function facts(rows, app, who) {
   const dl = el("dl", "facts");
   for (const r of rows) {
     const answer = (cls, ...kids) => dl.append(el("dt", "", r.label), el("dd", cls, ...kids));
@@ -144,11 +153,9 @@ function facts(rows) {
       const g = full[0], i = (g.items || [])[0]; answer("", el("ul", "list", i ? flaw(i, g.version ? "corrigée en " + release(r.vulns, g) : null) : cited(g.cited))); continue;
     }
     for (const g of full) { for (const i of g.items || []) add(sev(i.sev), 1); add("unknown", (g.cited || []).length); }
-    const id = nextId(), sevs = Object.keys(SEV).filter(s => by[s]), count = s => el("span", "s-" + s, by[s] + NB + SEV[s][by[s] > 1 ? 1 : 0]);
+    const id = nextId(), sevs = ORDER.filter(s => by[s]), count = s => el("span", "s-" + s, by[s] + NB + SEV[s][by[s] > 1 ? 1 : 0]);
     const b = btn("count", sevs.slice(0, -1).map(count), el("span", "last", count(sevs.at(-1)), icon("chev", "chev")));
-    b.id = id + "-b"; b.setAttribute("aria-expanded", "false"); b.setAttribute("aria-controls", id); b.dataset.open = id;
-    const p = el("dd", "wide", flaws(r.vulns)); p.id = id; p.hidden = true;
-    answer("", b); dl.append(p);
+    answer("", opens(b, id, app, who, r.label));
   }
   return dl;
 }
@@ -157,26 +164,26 @@ function rest(list, plain) {
     list.flatMap(s => [el("span", "rn", s.name), el("span", "ver", chip(s.tag), s.ver ? el("span", "nw", s.ver) : null)]));
 }
 // un service ou un plugin parmi plusieurs : une ligne, et le détail au toucher ; seul, son détail est déjà ouvert
-function item(i, alone, down, dl) {
-  const say = down && i.halt || i.say, more = dl(i.rows), fold = !alone && more;
-  const line = [icon(KIND[i.kind][1]), el("span", "head", el("span", "it-n", i.name), version(i)), say ? sayLine(say) : null, fold ? icon("chev", "chev") : null];
+function item(i, alone, down, dl, app) {
+  const say = down && i.halt || i.say, more = dl(i.rows, i.name), fold = !alone && more;
+  const line = [icon(KIND[i.kind][1]), el("span", "head", el("span", "it-n", i.name), version(i)), say ? sayLine(say, "", app, i.name) : null, fold ? icon("chev", "chev") : null];
   const body = more ? el("div", "it-d", more) : null, li = (...kids) => el("li", "k-" + i.kind, kids);
   if (!fold) return li(el("div", "it", line), body);
   const s = el("summary", "it", line), d = el("details", "", s, body); d.id = `${scope}-i-${i.name}`; s.id = d.id + "-s"; return li(d);
 }
-function sheet(d, down) {
-  const keep = rows => (rows || []).filter(r => !(down && r.plan)), dl = rows => { const l = keep(rows); return l.length ? facts(l) : null; };
-  return el("div", d.items ? "detail multi" : "detail", d.items ? el("ul", "items", d.items.map(i => item(i, d.items.length === 1, down, dl))) : null, dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
+function sheet(d, down, app) {
+  const keep = rows => (rows || []).filter(r => !(down && r.plan)), dl = (rows, who) => { const l = keep(rows); return l.length ? facts(l, app, who) : null; };
+  return el("div", d.items ? "detail multi" : "detail", d.items ? el("ul", "items", d.items.map(i => item(i, d.items.length === 1, down, dl, app))) : null, dl(d.rows), d.rest ? rest(d.rest, d.plain) : null);
 }
 function row(a, down) {
   const [, ic, word] = KIND[a.kind], badge = el("span", "badge", icon(ic)), say = down && a.halt || a.say;
   if (isNew.has(a.name)) {
     const dot = el("span", "fresh"); dot.setAttribute("role", "img"); dot.setAttribute("aria-label", "nouveau depuis la dernière visite"); badge.append(el("span", "sr", word), dot);
   } else { badge.setAttribute("role", "img"); badge.setAttribute("aria-label", word); }
-  const line = [badge, el("span", "head", el("span", "name", a.name), version(a)), say ? sayLine(say) : null], cls = "row" + (say ? "" : " solo");
+  const line = [badge, el("span", "head", el("span", "name", a.name), version(a)), say ? sayLine(say, "", hasFlaws(a) ? a.name : null) : null], cls = "row" + (say ? "" : " solo");
   if (!a.sheet) return el("div", `app ${cls} k-${a.kind}`, line);
   scope = "app-" + a.name; uid = 0;
-  const sum = el("summary", cls, line, icon("chev", "chev")), d = el("details", "app k-" + a.kind, sum, sheet(a.sheet, down)); d.id = scope; sum.id = scope + "-s"; d.dataset.app = a.name;
+  const sum = el("summary", cls, line, icon("chev", "chev")), d = el("details", "app k-" + a.kind, sum, sheet(a.sheet, down, a.name)); d.id = scope; sum.id = scope + "-s"; d.dataset.app = a.name;
   return d;
 }
 function fold(list, alone, down) {
@@ -302,19 +309,17 @@ function draw() {
   return out;
 }
 
-// Redessine sans rien fermer : lignes ouvertes, failles dépliées, focus et position de lecture sont gardés.
+// Redessine sans rien fermer : lignes ouvertes, focus et position de lecture sont gardés.
 function render() {
-  const open = [...document.querySelectorAll("details[open][id]")].map(d => d.id), shown = [...document.querySelectorAll("[data-open][aria-expanded=true]")].map(b => b.id);
+  const open = [...document.querySelectorAll("details[open][id]")].map(d => d.id);
   const focus = document.activeElement && document.activeElement.id;
   const mark = scrollY > 0 && [...document.querySelectorAll(".app[id], .fold[id]")].find(e => e.offsetParent && e.getBoundingClientRect().bottom > 0), top = mark && mark.getBoundingClientRect().top;
   app.replaceChildren(...draw().filter(Boolean));
   const get = id => document.getElementById(id);
   for (const id of open) { const d = get(id); if (d && d.tagName === "DETAILS") d.open = true; }
-  for (const id of shown) { const b = get(id); if (b && b.dataset.open) toggle(b, true); }
   if (opened.length) {
     const all = opened.includes("tout");
     document.querySelectorAll(all ? "details" : "details.app").forEach(d => { if (all || opened.includes(d.dataset.app)) { d.open = true; const f = d.closest(".fold"); if (f) f.open = true; } });
-    if (all) { document.querySelectorAll("[data-open]").forEach(b => toggle(b, true)); }
     opened = [];
   }
   if (drawPlan) drawPlan();
@@ -358,7 +363,32 @@ async function load() {
 }
 
 // ── gestes ─────────────────────────────────────────────────────────────────
-function toggle(b, on) { b.setAttribute("aria-expanded", String(on)); document.getElementById(b.dataset.open).hidden = !on; }
+// Le volet : toutes les failles d'une application, sur le côté, ou en bas sur téléphone. La page garde sa taille, quel que soit leur nombre.
+function openFlaws({ flaws: name, who, label }, from) {
+  const a = data.snapshot && data.snapshot.apps.find(x => x.name === name); if (!a || !hasFlaws(a) || document.querySelector(".flaws")) return;
+  const body = el("div", "f-body"); let total = 0, aim = null;
+  for (const u of [a.sheet, ...(a.sheet.items || [])]) {
+    const rows = (u.rows || []).filter(r => r.vulns), here = u !== a.sheet && u.name === who; if (!rows.length) continue;
+    if (u !== a.sheet) { const h = el("div", "f-who", el("h3", "", u.name), version(u)); body.append(h); if (here && !label) aim = h; }
+    for (const r of rows) {
+      const list = worst(r.vulns), noted = r.vulns.groups.flatMap(g => g.cited || []), n = list.length + noted.length, h = el("h4", "", r.label, el("span", "n", n));
+      if (label === r.label && (here || !who)) aim = h;
+      total += n; body.append(h, el("ul", "list", list.map(x => flaw(x.i, r.label.startsWith("Corrigée") ? null : x.fix)), noted.length ? cited(noted) : null));
+    }
+  }
+  const h = el("h2", "", name, el("small", "", plural(total, "faille"))), x = btn("f-x", icon("x")), d = el("dialog", "flaws", el("header", "", h, x), body);
+  h.id = "flaws-h"; d.setAttribute("aria-labelledby", h.id); x.setAttribute("aria-label", "Fermer");
+  x.addEventListener("click", () => d.close());
+  d.addEventListener("click", e => { if (e.target === d) d.close(); });   // un toucher à côté
+  d.addEventListener("close", () => {
+    d.remove(); if (history.state && history.state.flaws) history.back();
+    const b = document.getElementById(from); if (b) b.focus({ preventScroll: true });          // la page a pu être redessinée entre-temps
+  });
+  document.body.append(d); d.showModal(); history.pushState({ flaws: 1 }, "");                 // « retour » ferme le volet, pas la page
+  if (aim && aim !== body.firstChild) aim.scrollIntoView({ block: "start" });
+}
+if (history.state && history.state.flaws) history.replaceState(null, "");
+addEventListener("popstate", () => { const d = document.querySelector(".flaws"); if (d) d.close(); });
 const motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 function go(name) {                                          // de la frise à la ligne de l'application
   const d = document.getElementById("app-" + name); closePick(); if (!d) return;
@@ -367,7 +397,7 @@ function go(name) {                                          // de la frise à l
 }
 document.addEventListener("click", e => {
   const q = s => e.target.closest(s); let b;
-  if (b = q("[data-open]")) return toggle(b, b.getAttribute("aria-expanded") !== "true");
+  if (b = q("[data-flaws]")) { e.preventDefault(); return openFlaws(b.dataset, b.id); }       // dans la ligne : sans ouvrir la fiche
   if (b = q("[data-go]")) return go(b.dataset.go);
   if (b = q(".app[open] > summary")) { const d = b.parentElement; if (d.getBoundingClientRect().top < 0) requestAnimationFrame(() => d.scrollIntoView({ block: "start" })); return; }   // fermée d'en bas : on reste sur elle
   if (!q(".pick")) closePick();

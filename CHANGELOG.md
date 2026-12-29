@@ -49,8 +49,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Page web : les commandes pour installer, mettre en pause et reprendre n'y sont plus (`sudo dockbump check` donne celle pour installer). Celles qui
   réparent, débloquent ou complètent le suivi restent, en une simple ligne au lieu d'un grand cadre. Il n'y a plus de bouton « copier » : un clic
   sélectionne toute la commande.
-- Page web, plus facile à lire : les failles forment une simple liste, sans cadre ni pastille, avec un seul lien chacune ; s'il n'y en a
-  qu'une, elle se lit sans clic. Le tag est toujours la première ligne d'une fiche. Le texte est un peu plus grand sur un grand écran, et une
+- Page web : toucher « 5 failles graves » sur la ligne d'une application ouvre un volet avec toutes ses failles, les plus graves d'abord. Les
+  deux numéros de chaque faille, CVE et GHSA, sont des liens. La page garde sa taille, même avec 40 failles.
+- Page web : la fiche sépare les failles « Corrigées » par la nouvelle version et les « Restantes ». S'il n'y en a qu'une, elle se lit
+  directement dans la fiche.
+- Page web, plus facile à lire : le tag est toujours la première ligne d'une fiche. Le texte est un peu plus grand sur un grand écran, et une
   commande n'est plus coupée au milieu d'un mot.
 - Page web : quand un seul service d'une application a des failles, la ligne le nomme (« Corrige 5 failles graves dans redis »). Dans « Suivi
   incomplet », les applications qui ont des failles à confirmer passent en premier, en orange ; les autres sont en gris.

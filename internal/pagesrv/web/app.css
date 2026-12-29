@@ -111,8 +111,6 @@ summary.row:focus-visible { outline-offset: -3px; border-radius: 14px; }
 .facts { margin: 0; display: grid; grid-template-columns: 5.9rem minmax(0, 1fr); gap: 10px 12px; align-items: baseline; font-size: .9375rem; }
 .facts dt { color: var(--faint); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
-.facts dd.wide { grid-column: 1 / -1; margin-bottom: 8px; } /* la liste des failles : sous les réponses, ou sur toute la largeur quand la place manque */
-@container (min-width: 30rem) { .facts dd.wide { grid-column: 2; } }
 .tag { display: inline-flex; align-items: center; min-height: 1.5rem; max-width: 100%; vertical-align: middle; font-family: var(--mono); font-size: .8125rem; line-height: 1.15; padding: 1px 8px;
   border-radius: 7px; background: var(--soft); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); overflow-wrap: anywhere; }
 .ver .tag { margin: -2px 5px 0 0; color: var(--muted); }
@@ -156,13 +154,39 @@ summary.it:focus-visible { outline-offset: -3px; }
 .count > span { position: relative; } .count > span + span::before { content: "·"; position: absolute; left: -.68em; font-weight: 400; color: var(--faint); }
 .count .last { display: inline-flex; align-items: center; gap: 5px; }
 .list { list-style: none; margin: 0; padding: 0; line-height: 1.4; }
-.list > li { padding: 9px 0 10px; } .list > li + li, .fix + .list { border-top: 1px solid var(--line); }
+.list > li { padding: 9px 0 10px; } .list > li + li { border-top: 1px solid var(--line); }
 dd > .list:first-child > li:first-child { padding-top: 0; } dd > .list:last-child > li:last-child { padding-bottom: 0; }
 .list > li > div:first-child { text-wrap: pretty; } .list code { font-family: var(--mono); font-size: .9em; }
 .list .say { padding: 8px 5px; margin: -6px -5px -8px; font-size: .875rem; color: var(--faint); } /* la marge laisse voir le contour d'un lien au clavier */
 .list a:focus-visible { outline-offset: 0; }
-.fix { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding-bottom: 8px; font-weight: 600; } .fix a { font-weight: 400; }
-.list + .fix { padding-top: 14px; border-top: 1px solid var(--line); }
+
+.count .chev { width: 17px; height: 17px; transform: rotate(-90deg); }
+/* les mots qui ouvrent la liste des failles */
+.words { padding: 8px 3px; margin: -8px -3px; border: 0; background: none; color: inherit; cursor: pointer; text-align: left;
+  text-decoration: underline 1px color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 4px; }
+.words:hover { text-decoration-color: currentColor; } .words:focus-visible { outline-offset: -4px; }
+.say:has(.words) { padding-bottom: 4px; margin-bottom: -4px; }
+
+/* le volet des failles : sur le côté, en bas sur téléphone */
+.flaws { margin: 0 0 0 auto; padding: 0; border: 0; width: min(31rem, 100vw); max-width: none; height: 100dvh; max-height: none; overflow: auto; overscroll-behavior: contain;
+  background: var(--card); color: var(--text); box-shadow: -14px 0 44px rgb(0 0 0 / .2); animation: from-side .2s ease-out; }
+.flaws::backdrop { background: rgb(15 18 22 / .42); }
+.flaws header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 10px 12px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+.flaws h2 { margin: 0; font-size: 1.125rem; font-weight: 650; overflow-wrap: anywhere; } .flaws small { margin-left: 10px; font-size: .875rem; font-weight: 400; color: var(--faint); white-space: nowrap; }
+.f-x { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; }
+@media (hover: hover) { .f-x:hover { background: var(--soft); } }
+.f-body { padding: 16px 24px max(32px, env(safe-area-inset-bottom)); } .f-body > :first-child { margin-top: 0; }
+.f-who { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; font-size: .9375rem; scroll-margin-top: 80px; }
+.f-who h3 { margin: 0; font-size: inherit; font-weight: 600; overflow-wrap: anywhere; } .f-who:not(:first-child) { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.flaws h4 { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; font-size: .875rem; font-weight: 500; color: var(--faint); scroll-margin-top: 80px; }
+.flaws h4 .n { min-width: 22px; padding: 1px 7px; border-radius: 11px; background: var(--grey-bg); font-size: .8125rem; text-align: center; color: var(--muted); }
+.flaws .list { font-size: .9375rem; border-top: 1px solid var(--line); } .flaws .list > li { padding: 10px 0 11px; overflow-wrap: anywhere; }
+@keyframes from-side { from { transform: translateX(100%); } } @keyframes from-below { from { transform: translateY(100%); } }
+@media (max-width: 720px) {
+  .flaws { margin: auto 0 0; width: 100vw; height: fit-content; max-height: 86dvh; border-radius: 20px 20px 0 0; animation-name: from-below; }
+  .flaws header { padding-left: 20px; } .f-body { padding-inline: 20px; } html:has(.flaws) { overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) { .flaws { animation: none; } }
 
 /* ── 4. Frise des installations prévues ── */
 .plan { position: relative; margin: 14px 20px 10px; }

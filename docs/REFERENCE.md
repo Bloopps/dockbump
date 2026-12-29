@@ -700,7 +700,7 @@ que la page web montrera : la réponse en tête de page, une ligne par applicati
 installations prévues, ce qui n'est pas suivi. Le fichier est remplacé de façon atomique. Tout y est déjà composé en
 français ; les heures sont des secondes epoch UTC ; les liens sont construits par dockbump à partir d'identifiants validés
 (`github.com/<dépôt>/releases/tag/<tag>`, avis et issues GitHub, `cve.org`), jamais recopiés d'un texte extérieur. Le champ
-`schema` donne le numéro du format (6) ; il est défini dans `internal/page/page.go`.
+`schema` donne le numéro du format (7) ; il est défini dans `internal/page/page.go`.
 
 - **Natures** (`kind`), de la plus pressante à la moins pressante : `fail` (échec d'une mise à jour ou d'un retour), `issue` (issue
   signalée depuis une installation), `grave` (faille grave ou critique), `sec` (autre faille), `new` (version à installer soi-même),
@@ -720,9 +720,11 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 - **Plugins Traefik** : un plugin bloqué donne chaque raison, et chaque issue avec la commande pour l'ignorer ; un échec reste 24 h ;
   une issue trouvée par la surveillance est un problème, avec la commande pour revenir.
 - **Failles** : celles qui touchent la version en cours (avis du dépôt sans filtre de date ni de gravité, identifiants cités
-  par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige. Une seule se lit directement dans la
-  fiche ; plusieurs sont comptées par gravité, et la liste s'ouvre au toucher. Chacune a un lien, vers son avis GitHub ; son numéro CVE est
-  affiché quand elle en a un. « Restante » marque une faille dont la nouvelle version n'annonce pas le correctif.
+  par les notes des releases plus récentes, base globale de GitHub), rangées par version qui les corrige. Les mots soulignés d'une
+  ligne (`flaws` sur le morceau de texte) ouvrent un volet avec toutes les failles de l'application, les plus graves d'abord ; la page garde
+  donc sa taille quel que soit leur nombre. Dans la fiche, une seule se lit directement, plusieurs sont comptées par gravité et ouvrent le même
+  volet. Les deux numéros d'une faille sont des liens : CVE vers `cve.org`, GHSA vers GitHub. « Corrigée » : la nouvelle version la corrige ;
+  « Restante » : elle n'en annonce pas le correctif.
 - **Tag** : le tag en place est toujours la première ligne de la fiche. Celui d'une application à jour se lit sur sa ligne, à côté de la version.
 - **Tag à changer** : quand la nouvelle version demande un autre tag, la fiche montre l'ancien et le nouveau. Le nouveau a la même forme que
   l'actuel (`v1.8.1` → `v1.8.3`, `8` → `9`) et n'est montré que si le registre le connaît. Pour un tag de branche comme `9`, dockbump

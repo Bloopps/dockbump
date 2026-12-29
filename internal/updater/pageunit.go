@@ -126,19 +126,27 @@ func flawWords(vulns []Vuln, where string) []page.Part {
 	if where != "" {
 		where = " " + where
 	}
+	var out []page.Part
 	switch {
 	case grave > 0 && grave == n:
-		out := frag(red(w + " " + plural(n, "grave", "graves")))
-		if where != "" {
-			out = append(out, text(where))
-		}
-		return out
+		out = frag(flawPart(red(w + " " + plural(n, "grave", "graves"))))
 	case grave > 0:
-		return frag(text(w+where+", "), red("dont "+some(grave, "grave", "graves")))
+		return frag(flawPart(text(w+where+", ")), flawPart(red("dont "+some(grave, "grave", "graves"))))
 	case n == 1 && sevWord[sevOf(vulns[0].Sev)] != "":
-		return frag(text(w + " " + sevWord[sevOf(vulns[0].Sev)] + where))
+		out = frag(flawPart(text(w + " " + sevWord[sevOf(vulns[0].Sev)])))
+	default:
+		out = frag(flawPart(text(w)))
 	}
-	return frag(text(w + where))
+	if where != "" {
+		out = append(out, text(where))
+	}
+	return out
+}
+
+// flawPart : ces mots annoncent des failles que la fiche connaît ; la page en fait un bouton qui ouvre leur liste.
+func flawPart(p page.Part) page.Part {
+	p.Flaws = true
+	return p
 }
 
 // fixWords : ce que la nouvelle version corrige ; sans avis publié, ce sont ses notes qui le disent.
@@ -445,7 +453,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 	case s.waiting:
 		n.announce()
 		if unsure && len(s.vulns) > 0 {
-			n.say = append(n.say, frag(text("faille à confirmer")))
+			n.say = append(n.say, frag(flawPart(text("faille à confirmer"))))
 		}
 	case s.bump != nil:
 		n.inst = &install{byHand: "tag à changer"}
@@ -459,7 +467,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		if unsure && len(s.vulns) > 0 {
 			n.kind = page.KindAsk
 		}
-		n.say = say(frag(text(gapSay(s))))
+		n.say = say(gapWords(s))
 	case c.u.doneRecently(s.last):
 		c.justDone(n, s)
 	case s.major != nil:
@@ -534,20 +542,20 @@ func doneSay(at int64, fixed int) [][]page.Part {
 	return say(frag(green(what), text(" "), livePart(page.PartClock, at)))
 }
 
-func gapSay(s *pageSvc) string {
+func gapWords(s *pageSvc) []page.Part {
 	switch s.gap {
 	case gapVersion:
-		return "Failles non suivies : version illisible"
+		return frag(text("Failles non suivies : version illisible"))
 	case gapShort:
-		return "Failles non suivies : version incomplète"
+		return frag(text("Failles non suivies : version incomplète"))
 	case gapNoRepo:
-		return "Failles non suivies : dépôt à indiquer"
+		return frag(text("Failles non suivies : dépôt à indiquer"))
 	case gapAmbiguous:
 		if len(s.vulns) > 0 {
-			return plural(len(s.vulns), "Faille", "Failles") + " à confirmer : " + reposCount(s)
+			return frag(flawPart(text(plural(len(s.vulns), "Faille", "Failles")+" à confirmer")), text(" : "+reposCount(s)))
 		}
 	}
-	return "Dépôt à confirmer"
+	return frag(text("Dépôt à confirmer"))
 }
 
 func reposCount(s *pageSvc) string {
@@ -671,8 +679,7 @@ func (c *composer) editPath(s *pageSvc) []string {
 	return append(path, "Réglages avancés", "Dépôt GitHub")
 }
 
-// vulnRows : les failles, en deux lignes quand la nouvelle version n'en corrige qu'une partie. Un correctif que seules les notes
-// annoncent n'est celui d'aucune faille connue : elles restent.
+// vulnRows : les failles du service. Pas sûr que ce soient les siennes : elles ne sont ni corrigées, ni restantes.
 func (n *unit) vulnRows(c *composer, s *pageSvc, fixed, left []Vuln) {
 	of := ""
 	if s.gap == gapAmbiguous {
@@ -687,13 +694,21 @@ func (n *unit) vulnRows(c *composer, s *pageSvc, fixed, left []Vuln) {
 			}
 		}
 	}
-	if len(left) > 0 && (len(fixed) > 0 || n.words) {
-		add(plural(len(fixed), "Corrigée", "Corrigées"), fixed)
+	if s.gap == gapAmbiguous {
+		fixed, left = nil, append(slices.Clone(fixed), left...)
+	}
+	n.split(fixed, left, add)
+}
+
+// split : ce que la nouvelle version corrige, puis ce qui reste. Un correctif que seules les notes annoncent n'est celui d'aucune
+// faille connue : elles restent.
+func (n *unit) split(fixed, left []Vuln, add func(label string, list []Vuln)) {
+	add(plural(len(fixed), "Corrigée", "Corrigées"), fixed)
+	if len(fixed) > 0 || n.words {
 		add(plural(len(left), "Restante", "Restantes"), left)
 		return
 	}
-	all := append(slices.Clone(fixed), left...)
-	add(plural(len(all), "Faille", "Failles"), all)
+	add(plural(len(left), "Faille", "Failles"), left)
 }
 
 // notesRow : le lien des notes de la version proposée, avec les mots qui annoncent un correctif quand aucun avis ne le dit.

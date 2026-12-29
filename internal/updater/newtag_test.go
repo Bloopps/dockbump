@@ -65,7 +65,7 @@ func TestNewTag_ABranchTagAnnouncesTheVersionItReallyGives(t *testing.T) {
 	b.voit(s, "web", `
 		grave | 8.1.13 → 9.2.2 | Corrige !1 faille grave! · version majeure
 		Tag : [8] → [9]
-		Faille : 9.1.2 : high/`+ghsaA+`
+		Corrigée : 9.1.2 : high/`+ghsaA+`
 		Notes : 9.2.2<example/app/releases/tag/9.2.2>`)
 
 	// la branche existe, mais n'a pas encore la version qui corrige, ou sa version est illisible : 9 n'est dit nulle part
@@ -75,7 +75,7 @@ func TestNewTag_ABranchTagAnnouncesTheVersionItReallyGives(t *testing.T) {
 		b.voit(b.snap(b.mkPage(list), false), "web", `
 			grave | 8.1.13 → 9.1.2 | Corrige !1 faille grave! · version majeure
 			Tag : [8]
-			Faille : 9.1.2 : high/`+ghsaA+`
+			Corrigée : 9.1.2 : high/`+ghsaA+`
 			Notes : 9.1.2<example/app/releases/tag/9.1.2>`)
 	}
 }

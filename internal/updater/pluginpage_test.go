@@ -402,6 +402,16 @@ func TestPluginPage_AFlawTheNewVersionDoesNotFixIsSaidOnTheLine(t *testing.T) {
 	a := appNamed(t, s, "traefik")
 	w.eq(a.Kind, page.KindSec)
 	w.eq(sayText(s.End, a.Say), "1 faille moyenne dans bouncer · non corrigée par la nouvelle version")
+	w.eq(rowOf(t, a, "Faille").Vulns.Groups[0].Items[0].GHSA, ghsaA)
+
+	// elle en corrige une autre : la fiche dit laquelle, et laquelle reste
+	fix := w.adv(advGHSA(ghsaB), advSev("high"), advRange("< 1.8.3"))
+	fix["vulnerabilities"] = []any{M{"package": M{"ecosystem": "go", "name": "x"}, "vulnerable_version_range": "< 1.8.3", "patched_versions": "1.8.3"}}
+	w.gh[plugRepo] = ghReply{200, []any{adv, fix}, "a3"}
+	w.clock.t += 7200
+	a = appNamed(t, w.passage(true, "notify"), "traefik")
+	w.eq(rowOf(t, a, "Corrigée").Vulns.Groups[0].Items[0].GHSA, ghsaB)
+	w.eq(rowOf(t, a, "Restante").Vulns.Groups[0].Items[0].GHSA, ghsaA)
 }
 
 func TestPluginPage_TheHistoryMixesImagesAndPluginsAndKeepsThree(t *testing.T) {

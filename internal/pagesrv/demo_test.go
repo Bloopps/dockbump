@@ -23,6 +23,7 @@ func ep(now time.Time, d time.Duration) int64 { return now.Add(d).Unix() }
 
 func p(k, t string) page.Part               { return page.Part{K: k, T: t} }
 func txt(t string) page.Part                { return p(page.PartText, t) }
+func flaws(x page.Part) page.Part           { x.Flaws = true; return x }
 func tag(t string) page.Part                { return p(page.PartTag, t) }
 func at(k string, sec int64) page.Part      { return page.Part{K: k, At: sec} }
 func link(t, url string) page.Part          { return page.Part{K: page.PartLink, T: t, URL: url} }
@@ -92,8 +93,8 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 	case "readme": // l'image du README : tout en « prévenir », comme après l'installation
 		since := func(d time.Duration) page.Part { return at(page.PartSince, ep(now, -d)) }
 		s.Apps = []page.App{
-			{Name: "wiki", Kind: page.KindGrave, Ver: ver("2.3.4", "2.4.1"), Sig: "grave", Say: say(f(txt("Corrige 5 failles, "), p(page.PartRed, "dont 2 graves")), f(txt("depuis "), since(5*time.Hour))),
-				Sheet: &page.Sheet{Rows: []page.Row{row("Tag", tag("2")), {Label: "Failles", Vulns: demoVulns()}}}},
+			{Name: "wiki", Kind: page.KindGrave, Ver: ver("2.3.4", "2.4.1"), Sig: "grave", Say: say(f(txt("Corrige "), flaws(txt("5 failles, ")), flaws(p(page.PartRed, "dont 2 graves"))), f(txt("depuis "), since(5*time.Hour))),
+				Sheet: &page.Sheet{Rows: []page.Row{row("Tag", tag("2")), {Label: "Corrigées", Vulns: demoVulns()}}}},
 			{Name: "photos", Kind: page.KindNew, Ver: ver("3.8.1", "3.8.2"), Sig: "new", Say: say(f(txt("Disponible depuis "), since(26*time.Hour))),
 				Sheet: &page.Sheet{Rows: []page.Row{row("Tag", tag("3")), row("Notes", link("3.8.2", page.ReleaseURL("example-org/photos", "v3.8.2")))}}}}
 		calm("agenda", "blog", "musique", "rss")
@@ -135,11 +136,11 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 		s.Apps = []page.App{
 			{Name: "blog", Kind: page.KindFail, Ver: ver("6.4.1", "6.4.2"), Sig: "fail", Say: say(f(p(page.PartRed, "Échec"), txt(" : 6.4.2 ne repart pas"))), Sheet: &page.Sheet{
 				Rows: []page.Row{row("Tag", tag("6")), row("Problème", reason), row("Revenir", txt("à la 6.4.1 : "), cmd("sudo dockbump revert blog/web")), row("Journal", cmd("sudo docker logs --tail 50 blog-web")), {Label: "Historique", Hist: []page.Hist{{At: ep(now, -20*time.Hour), Text: "6.4.2 ne repart pas"}, {At: ep(now, -9*24*time.Hour), Text: "6.4.0 → 6.4.1"}}}}}},
-			{Name: "wiki", Kind: page.KindGrave, Ver: ver("2.3.4", "2.4.1"), Sig: "grave", Say: say(f(txt("Corrige 5 failles, "), p(page.PartRed, "dont 2 graves")), f(at(page.PartIn, ep(now, 4*time.Hour+10*time.Minute)))),
-				Halt: say(f(txt("Corrige 5 failles, "), p(page.PartRed, "dont 2 graves")), f(txt("installation suspendue"))), Sheet: &page.Sheet{
+			{Name: "wiki", Kind: page.KindGrave, Ver: ver("2.3.4", "2.4.1"), Sig: "grave", Say: say(f(txt("Corrige "), flaws(txt("5 failles, ")), flaws(p(page.PartRed, "dont 2 graves"))), f(at(page.PartIn, ep(now, 4*time.Hour+10*time.Minute)))),
+				Halt: say(f(txt("Corrige "), flaws(txt("5 failles, ")), flaws(p(page.PartRed, "dont 2 graves"))), f(txt("installation suspendue"))), Sheet: &page.Sheet{
 					Rows: []page.Row{row("Tag", tag("2")), {Label: "Installation", Plan: true, Parts: f(at(page.PartIn, ep(now, 4*time.Hour+10*time.Minute)), txt(", "), at(page.PartClock, ep(now, 4*time.Hour+10*time.Minute)))},
-						{Label: "Failles", Vulns: demoVulns()}, row("Notes", link("2.4.1", page.ReleaseURL("example-org/wiki", "v2.4.1")))}}},
-			{Name: "forum", Kind: page.KindSec, Ver: cur("6.1.0"), Sig: "sec", Say: say(f(txt("1 faille moyenne")), f(txt("pas encore de correctif"))), Sheet: &page.Sheet{
+						{Label: "Corrigées", Vulns: demoVulns()}, row("Notes", link("2.4.1", page.ReleaseURL("example-org/wiki", "v2.4.1")))}}},
+			{Name: "forum", Kind: page.KindSec, Ver: cur("6.1.0"), Sig: "sec", Say: say(f(flaws(txt("1 faille moyenne"))), f(txt("pas encore de correctif"))), Sheet: &page.Sheet{
 				Rows: []page.Row{row("Tag", tag("latest")), row("À faire", txt("rien, aucune version ne la corrige encore")), {Label: "Faille", Vulns: &page.Vulns{Groups: []page.VGroup{{Items: []page.VItem{
 					{Sev: page.SevMedium, Title: "Injection in the search engine", GHSA: "GHSA-pqrv-wx23-4567", URL: page.AdvisoryURL("example-org/forum", "GHSA-pqrv-wx23-4567")}}}}}}}}},
 			{Name: "mail", Kind: page.KindNew, Ver: ver("4.3.0", "4.4.0"), Sig: "new", Say: say(f(txt("Tag à changer"))), Sheet: &page.Sheet{
@@ -147,7 +148,7 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 			{Name: "photos", Kind: page.KindNew, Sig: "new", Say: say(f(txt("server : disponible depuis "), at(page.PartSince, ep(now, -3*time.Hour)))), Sheet: &page.Sheet{
 				Items: []page.Item{{Name: "server", Kind: page.KindNew, Ver: page.Ver{Img: true}, Rows: []page.Row{row("Tag", tag("release")), row("Version", txt("non indiquée par l'image"))}}},
 				Rest:  []page.Svc{{Name: "machine-learning", Ver: "3.4.3", Tag: "v3"}}}},
-			{Name: "agenda", Kind: page.KindAsk, Ver: cur("1.29.2"), Sig: "ask", Say: say(f(txt("Faille à confirmer : deux dépôts possibles"))), Sheet: &page.Sheet{
+			{Name: "agenda", Kind: page.KindAsk, Ver: cur("1.29.2"), Sig: "ask", Say: say(f(flaws(txt("Faille à confirmer")), txt(" : deux dépôts possibles"))), Sheet: &page.Sheet{
 				Rows: []page.Row{row("Tag", tag("latest")), {Label: "Faille", Vulns: &page.Vulns{Of: "example-org/agenda", Groups: []page.VGroup{{Version: "1.30.0", Notes: page.ReleaseURL("example-org/agenda", "v1.30.0"), Items: []page.VItem{
 					{Sev: page.SevHigh, Title: "Stored XSS through the `title` of an event", GHSA: "GHSA-qrvw-2345-6789", URL: page.AdvisoryURL("example-org/agenda", "GHSA-qrvw-2345-6789")}}}}}},
 					row("Possibles", txt("example-org/agenda"), p(page.PartBreak, ""), txt("example-org/calendar")),
@@ -163,9 +164,9 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 				Rest: []page.Svc{{Name: "app", Ver: "29.0.1"}, {Name: "cron", Ver: "29.0.1"}}, Plain: true}},
 			quiet("outils", "1.9.8"),
 			{Name: "radio", Kind: page.KindOK, Ver: cur("4.0.2"), Tag: "4", Sig: "ok", Sheet: &page.Sheet{Rows: []page.Row{{Label: "Historique", Hist: []page.Hist{{At: ep(now, -30*time.Hour), Text: "4.0.1 → 4.0.2"}}}}, Plain: true}},
-			{Name: "studio", Kind: page.KindGrave, Sig: "grave", Say: say(f(txt("Corrige "), p(page.PartRed, "1 faille grave"), txt(" dans cache")), f(txt("version majeure"))), Sheet: &page.Sheet{
+			{Name: "studio", Kind: page.KindGrave, Sig: "grave", Say: say(f(txt("Corrige "), flaws(p(page.PartRed, "1 faille grave")), txt(" dans cache")), f(txt("version majeure"))), Sheet: &page.Sheet{
 				Items: []page.Item{
-					{Name: "cache", Kind: page.KindGrave, Ver: ver("8.1.13", "9.2.2"), Say: say(f(txt("Corrige "), p(page.PartRed, "1 faille grave")), f(txt("version majeure"))),
+					{Name: "cache", Kind: page.KindGrave, Ver: ver("8.1.13", "9.2.2"), Say: say(f(txt("Corrige "), flaws(p(page.PartRed, "1 faille grave"))), f(txt("version majeure"))),
 						Rows: []page.Row{toTag("8", "9"), row("Notes", link("9.2.2", page.ReleaseURL("example-org/cache", "9.2.2")))}},
 					{Name: "server, worker", Kind: page.KindNew, Ver: ver("1.8.1", "1.8.3"), Say: say(f(txt("Tag à changer"))),
 						Rows: []page.Row{toTag("v1.8.1", "v1.8.3"), row("Notes", link("1.8.3", page.ReleaseURL("example-org/studio", "v1.8.3")))}}},

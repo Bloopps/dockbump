@@ -22,7 +22,7 @@ import (
 )
 
 // Schema est le numéro de format de l'instantané. Une page qui reçoit un autre numéro l'annonce au lieu de dessiner.
-const Schema = 6
+const Schema = 7
 
 // Dir est le sous-dossier du dossier d'état qui contient l'instantané : le serveur de la page n'y voit que lui.
 const Dir = "page"
@@ -178,7 +178,7 @@ type Item struct {
 	Rows []Row    `json:"rows,omitempty"`
 }
 
-// Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (leur compte, puis la liste), des issues,
+// Row : une ligne de fiche « libellé → réponse » : des morceaux de texte, des failles (leur compte, qui ouvre la liste), des issues,
 // ou l'historique. Plan : la ligne annonce une installation, elle n'a plus de sens quand l'outil ne tourne plus.
 type Row struct {
 	Label  string  `json:"label,omitempty"`
@@ -195,6 +195,8 @@ type Part struct {
 	T   string `json:"t,omitempty"`
 	URL string `json:"url,omitempty"`
 	At  int64  `json:"at,omitempty"`
+	// Flaws : ces mots annoncent des failles ; les toucher ouvre leur liste.
+	Flaws bool `json:"flaws,omitempty"`
 }
 
 // Vulns : des failles rangées par version qui les corrige, de la plus ancienne à la plus récente. Of : dépôt supposé, quand

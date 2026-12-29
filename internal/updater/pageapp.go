@@ -289,6 +289,8 @@ func named(n *unit, stopped bool) [][]page.Part {
 	switch {
 	case n.kind == page.KindFail && len(head) > 1: // « Échec : 1.1.0 ne repart pas »
 		head[1].T = " : " + n.name + " " + strings.TrimPrefix(head[1].T, " : ")
+	case n.kind == page.KindAsk: // « Failles à confirmer pour db : deux dépôts possibles »
+		head = slices.Insert(head, 1, text(" pour "+n.name))
 	default:
 		if gap, why, ok := strings.Cut(head[0].T, " : "); ok { // « Failles non suivies pour db : dépôt à indiquer »
 			head[0].T = gap + " pour " + n.name + " : " + why

@@ -77,7 +77,7 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 		} else {
 			n.row("À faire", noRelease)
 		}
-		n.pluginVulns(c, p.Vulns)
+		n.pluginVulns(c, p.Vulns, nil)
 	case !p.UpToDate:
 		n.kind = page.KindPart
 		why, do := "versions GitHub illisibles", "nouvel essai à la prochaine vérification"
@@ -165,7 +165,7 @@ func (c *composer) pluginWatched(n *unit) {
 		n.line = say(frag(amber(some(n.many, "issue", "issues")), text(" depuis l'installation")))
 	}
 	n.issueRow(w.Issues)
-	n.pluginVulns(c, p.Vulns)
+	n.pluginVulns(c, p.Vulns, nil)
 	c.pluginBack(n)
 	n.ignoreRow(p.Repo, w.Issues)
 	if p.Latest != "" && p.Latest != w.To {
@@ -197,13 +197,16 @@ func (n *unit) ignoreRow(repo string, list []WatchIssue) {
 	n.row("Ignorer", parts...)
 }
 
-func (n *unit) pluginVulns(c *composer, list []Vuln) {
-	if v := c.u.groupVulns(list, []string{n.plug.Repo}); v != nil {
-		n.rows = append(n.rows, page.Row{Label: plural(len(list), "Faille", "Failles"), Vulns: v})
-		for _, x := range list {
-			n.mark(orDefault(x.ID, x.CVE))
+// pluginVulns : les failles de la version en place ; fixed : celles que la nouvelle version corrige.
+func (n *unit) pluginVulns(c *composer, list, fixed []Vuln) {
+	n.split(fixed, vulnsWithout(list, fixed), func(label string, list []Vuln) {
+		if v := c.u.groupVulns(list, []string{n.plug.Repo}); v != nil {
+			n.rows = append(n.rows, page.Row{Label: label, Vulns: v})
+			for _, x := range list {
+				n.mark(orDefault(x.ID, x.CVE))
+			}
 		}
-	}
+	})
 }
 
 // pluginLate : une version plus récente existe.
@@ -303,7 +306,7 @@ func (c *composer) pluginLate(n *unit) {
 			n.rows = append(n.rows, page.Row{Label: "Dans la " + to, Vulns: v})
 		}
 	}
-	n.pluginVulns(c, p.Vulns)
+	n.pluginVulns(c, p.Vulns, n.flaws)
 	switch {
 	case k == nil:
 	case len(k.issues) > 0:
