@@ -355,11 +355,43 @@ func (m *menu) hasTraefik(t target) bool {
 
 func (m *menu) settingRow(t target, s *setting) menuRow {
 	v, note := m.text(m.cur, t, s)
+	if n := m.unsavedNote(t, s); n != unsaved {
+		note = n
+	}
 	r := menuRow{pick: true, label: s.label, value: v, note: note, set: s, t: t, help: s.help}
 	if s.kind == kindList {
 		r.open = &screen{kind: screenList, t: t, set: s}
 	}
 	return r
+}
+
+// unsaved : la marque d'un changement qui n'est pas encore dans le fichier.
+const unsaved = "● non enregistré"
+
+// unsavedNote : la marque, avec la valeur du fichier si c'est ce réglage qui change.
+func (m *menu) unsavedNote(t target, s *setting) string {
+	for _, c := range m.changesOf(t) {
+		if c.label == s.label {
+			return unsaved + " (avant : " + c.before + ")"
+		}
+	}
+	return unsaved
+}
+
+// serviceChanged : un de ces services change, par ses réglages ou parce qu'il est suivi ou non.
+func (m *menu) serviceChanged(st *menuStack, names []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool {
+		return len(m.changesOf(target{st.name, []string{n}})) > 0 || slices.Contains(st.ign, n) != slices.Contains(st.ignOrig, n)
+	})
+}
+
+// pending : « 2 changements non enregistrés » ; "" sans changement.
+func (m *menu) pending() string {
+	n := m.changeCount()
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d %s", n, plural(n, "changement non enregistré", "changements non enregistrés"))
 }
 
 // settingRows : les réglages d'une cible, courants (adv faux) ou avancés.
@@ -432,11 +464,20 @@ func (m *menu) rows() []menuRow {
 				}
 			}
 			v := fmt.Sprintf("%d %s", n, plural(n, "suivi", "suivis"))
-			out = append(out, menuRow{pick: true, label: "Services", value: v, open: &screen{kind: screenServices, t: sc.t},
+			note := ""
+			for _, t := range st.serviceTargets() {
+				if m.serviceChanged(st, t.services) {
+					note = unsaved
+				}
+			}
+			out = append(out, menuRow{pick: true, label: "Services", value: v, note: note, open: &screen{kind: screenServices, t: sc.t},
 				help: "Choisir les services à suivre, ou donner à l'un d'eux ses propres réglages."})
 		}
-		n := 0
+		n, note := 0, ""
 		for _, r := range m.settingRows(sc.t, true) {
+			if strings.HasPrefix(r.note, unsaved) {
+				note = unsaved
+			}
 			if r.set != nil && m.cur[r.t.scopes()[0]][r.set.key] != nil {
 				n++
 			}
@@ -445,7 +486,7 @@ func (m *menu) rows() []menuRow {
 		if n > 0 {
 			v = fmt.Sprintf("%d %s", n, plural(n, "réglé", "réglés"))
 		}
-		out = append(out, menuRow{pick: true, label: "Réglages avancés", value: v, open: &screen{kind: screenAdvanced, t: sc.t},
+		out = append(out, menuRow{pick: true, label: "Réglages avancés", value: v, note: note, open: &screen{kind: screenAdvanced, t: sc.t},
 			help: "Sécurité, notes de version, dépôt GitHub, adresse à tester : à changer seulement en cas de besoin."})
 		if st != nil && len(sc.t.services) == 0 {
 			out = append(out, gap, menuRow{pick: true, label: "Ne plus suivre " + st.name, act: func() { m.toggleStack(st) },
@@ -486,7 +527,7 @@ func (m *menu) homeRows() []menuRow {
 	hours, _ := m.text(m.cur, root, settingOf("fenetre"))
 	mark := ""
 	if len(m.changesOf(root)) > 0 {
-		mark = "● modifié"
+		mark = unsaved
 	}
 	out := []menuRow{{pick: true, label: "Toutes les applications", value: "Délai " + delay + " · " + lowerFirst(hours), note: mark, open: &screen{kind: screenTarget},
 		help: "Réglages communs. Chaque application peut aussi avoir les siens."}, {}}
@@ -497,7 +538,7 @@ func (m *menu) homeRows() []menuRow {
 		t := target{stack: st.name}
 		r := menuRow{pick: true, label: st.name, stack: st, open: &screen{kind: screenTarget, t: t}, set: settingOf(keyMode), t: t}
 		if !st.on {
-			r.value, r.note, r.open, r.set = "ne sera plus suivie", "● modifié", nil, nil
+			r.value, r.note, r.open, r.set = "ne sera plus suivie", unsaved, nil, nil
 			r.help = "x ou Entrée : suivre de nouveau cette application."
 			out = append(out, r)
 			continue
@@ -507,9 +548,9 @@ func (m *menu) homeRows() []menuRow {
 		var notes []string
 		switch {
 		case !st.orig:
-			notes = append(notes, "● nouvelle")
+			notes = append(notes, "● nouvelle, non enregistrée")
 		case len(m.stackChanges(st)) > 0:
-			notes = append(notes, "● modifié")
+			notes = append(notes, m.unsavedNote(t, settingOf(keyMode)))
 		}
 		for _, k := range []string{"delai", "fenetre"} {
 			if v := m.cur[scope{stack: st.name}][k]; v != nil {
@@ -549,11 +590,15 @@ func (m *menu) serviceRows(st *menuStack) []menuRow {
 		if own := len(keys); own > 0 {
 			r.note = fmt.Sprintf("%d %s", own, plural(own, "réglage à part", "réglages à part"))
 		}
+		changed := m.serviceChanged(st, sr.names)
+		if changed {
+			r.note = strings.TrimSuffix(unsaved+" · "+r.note, " · ")
+		}
 		if len(sr.names) > 1 {
 			r.note = strings.TrimPrefix(r.note+" · même image : mis à jour ensemble", " · ")
 		}
 		if !st.follows(sr) {
-			r.label, r.value, r.note, r.open = "[ ]"+strings.TrimPrefix(r.label, "[x]"), "non suivi", "", nil
+			r.label, r.value, r.note, r.open = "[ ]"+strings.TrimPrefix(r.label, "[x]"), "non suivi", map[bool]string{true: unsaved}[changed], nil
 			r.help = "Espace : le suivre."
 		}
 		out = append(out, r)
@@ -707,8 +752,11 @@ func (m *menu) key(k string) int {
 	}
 	if m.leaving {
 		m.leaving, m.msg = false, ""
-		if k == "o" || k == "O" || k == "y" {
+		switch k {
+		case "o", "O", "y":
 			return keyQuit
+		case "s":
+			return keyDone
 		}
 		return keyContinue
 	}
@@ -728,9 +776,9 @@ func (m *menu) key(k string) int {
 			m.screens = m.screens[:len(m.screens)-1]
 			return keyContinue
 		}
-		if n := m.changeCount(); n > 0 {
+		if m.changeCount() > 0 {
 			m.leaving = true
-			m.msg = fmt.Sprintf("Abandonner %d %s ? o : oui · une autre touche : non", n, plural(n, "changement", "changements"))
+			m.msg = m.pending() + ". Quitter sans enregistrer ? o : oui · s : enregistrer · une autre touche : rester"
 			return keyContinue
 		}
 		return keyQuit

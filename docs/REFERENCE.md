@@ -208,9 +208,10 @@ d'une application (délai, exceptions…) se change avec `edit`, qui montre un r
 | `x` ou Espace | ne plus suivre, ou suivre de nouveau, une application ou un service |
 | `r` | remettre un réglage à sa valeur par défaut |
 | `s` | résumé, puis « Enregistrer ? » |
-| Échap, `q` | retour, quitter (demande confirmation s'il y a des changements) |
+| Échap, `q` | revenir à l'écran précédent ; sur le premier écran, quitter. Un changement en cours n'est ni enregistré ni annulé, et rien ne se perd sans une question |
 
-- **Rien n'est écrit avant le « o » final.** Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
+- **Rien n'est écrit avant le « o » final.** D'ici là, chaque changement porte la mention « non enregistré », avec l'ancienne valeur, et une ligne en
+  bas de l'écran le rappelle. Le résumé dit ce qui change et, à part, ce qui **s'installera désormais seul**.
 - Une valeur saisie est vérifiée par les mêmes règles que le fichier ; une valeur refusée ne peut pas être enregistrée.
 - Seules les clés changées bougent dans le fichier : commentaires et mise en forme restent. Revenir à la valeur d'origine ne laisse
   aucun changement.

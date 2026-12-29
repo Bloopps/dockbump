@@ -87,6 +87,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Limite de GitHub atteinte : `check` le dit en une seule ligne, au lieu d'une par dépôt. La lecture est vraiment reprise à la vérification suivante ;
   avant, elle pouvait attendre une heure de plus. Un dépôt qui refuse l'accès n'empêche plus de lire les autres.
 - `edit` : l'explication d'un réglage avancé n'est plus écrite deux fois.
+- `edit` : un changement porte la mention « non enregistré » avec l'ancienne valeur, et une ligne le rappelle dans tous les écrans. Avant, on
+  pouvait croire que revenir en arrière avec Échap l'avait enregistré. En quittant, on peut aussi enregistrer directement avec `s`.
 
 ## 0.2.1 (23/12/2026)
 

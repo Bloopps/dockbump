@@ -2,7 +2,6 @@ package cli
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -102,13 +101,9 @@ func (m *menu) keysHelp(r menuRow) string {
 func (m *menu) lines(p palette, width int) []string {
 	p = p.screen(width, wideFrame)
 	inner := p.room(width, 5)
-	aside := ""
-	if n := m.changeCount(); n > 0 {
-		aside = fmt.Sprintf("%d %s", n, plural(n, "changement", "changements"))
-	}
-	out := []string{fit(p.title(m.title(), ""), "   "+p.warn(aside), width), p.bar("")}
+	out := []string{fit(p.title(m.title(), ""), "", width), p.bar("")}
 	if p.frame {
-		out[0] = p.top(p.badge()+" "+p.wrap("1", m.title()), p.warn(aside))
+		out[0] = p.top(p.badge()+" "+p.wrap("1", m.title()), "")
 	}
 	sc := m.top()
 	rows := m.rows()
@@ -197,7 +192,14 @@ func (m *menu) lines(p palette, width int) []string {
 		}
 	}
 	if m.msg != "" {
+		if m.leaving { // une question : à part de l'aide
+			foot = append(foot, p.bar(""))
+		}
 		wrap(m.msg, p.warn)
+	}
+	if n := m.pending(); n != "" && !m.leaving { // toujours visible : Échap revient en arrière sans enregistrer ni annuler
+		foot = append(foot, p.bar(""))
+		wrap("● "+n+". Pour enregistrer : touche s", p.warn)
 	}
 	foot = append(foot, p.bar(""))
 	return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, strings.Split(m.keysHelp(cur), " · "), inner))

@@ -122,10 +122,10 @@ func TestMenuChangesOneValueAndNothingElse(t *testing.T) {
 	if got := applied(t, m, menuFile); got != want {
 		t.Fatalf("obtenu :\n%s", got)
 	}
-	mustHave(t, screenText(m), "1 changement", "● modifié")
+	mustHave(t, screenText(m), "● 1 changement non enregistré. Pour enregistrer : touche s", "● non enregistré (avant : Prévenir)")
 	// revenu à la valeur du fichier : plus aucun changement
 	press(m, "m", "m")
-	if m.changeCount() != 0 || applied(t, m, menuFile) != menuFile {
+	if m.changeCount() != 0 || strings.Contains(screenText(m), "non enregistré") || applied(t, m, menuFile) != menuFile {
 		t.Fatalf("%d changement(s)\n%s", m.changeCount(), applied(t, m, menuFile))
 	}
 	if press(m, "s") != keyContinue || m.msg != "Aucun changement à enregistrer." {
@@ -335,11 +335,17 @@ func TestMenuLeavingWithChangesAsksFirst(t *testing.T) {
 	m := testMenu(t, menuFile, "")
 	goTo(t, m, "app")
 	press(m, "m")
-	if press(m, "q") != keyContinue || !strings.Contains(m.msg, "Abandonner 1 changement ?") {
+	if press(m, "q") != keyContinue || !strings.Contains(m.msg, "1 changement non enregistré. Quitter sans enregistrer ?") {
 		t.Fatalf("q : %q", m.msg)
+	}
+	if n := strings.Count(screenText(m), "changement non enregistré"); n != 1 {
+		t.Fatalf("la question suffit, dit %d fois :\n%s", n, screenText(m))
 	}
 	if press(m, "n") != keyContinue || m.changeCount() != 1 {
 		t.Fatal("non : on reste")
+	}
+	if press(m, "q", "s") != keyDone || press(m, keyEsc, "S") != keyDone {
+		t.Fatal("s : on enregistre")
 	}
 	if press(m, "q", "o") != keyQuit {
 		t.Fatal("oui : on quitte")
@@ -738,5 +744,53 @@ func TestGithubHintComesFromTheLastCheck(t *testing.T) {
 	_, deps := r.record()
 	if code := r.run("check"); code != 0 || deps.Cfg.Settings.AdvisoryPoll != 3*3600 {
 		t.Fatalf("code %d, intervalle %d : %s", code, deps.Cfg.Settings.AdvisoryPoll, r.errOut)
+	}
+}
+
+// Échap revient en arrière : le changement reste, et tous les écrans disent qu'il n'est pas enregistré.
+func TestMenuSaysEverywhereThatAChangeIsNotSaved(t *testing.T) {
+	const line = "● 1 changement non enregistré. Pour enregistrer : touche s"
+	m := testMenu(t, menuFile, "")
+	if strings.Contains(screenText(m), "non enregistré") {
+		t.Fatal("rien n'a changé")
+	}
+	openRow(t, m, "app")
+	goTo(t, m, "Délai")
+	press(m, keyRight)
+	mustHave(t, screenText(m), line, "7 jours", "● non enregistré (avant : 3 jours)")
+	press(m, keyEsc)
+	mustHave(t, screenText(m), line)
+	for _, r := range m.rows() {
+		if got := strings.HasPrefix(r.note, "● non enregistré"); got != (r.label == "app") {
+			t.Errorf("accueil, %s : %q", r.label, r.note)
+		}
+	}
+
+	// dans un service, ou dans les réglages avancés : le chemin est marqué
+	marks := func() (out []string) {
+		for _, r := range m.rows() {
+			if strings.HasPrefix(r.note, "● non enregistré") {
+				out = append(out, r.label)
+			}
+		}
+		return out
+	}
+	m = testMenu(t, menuFile, "")
+	openRow(t, m, "app", "Services", "[x] web", "Réglages avancés")
+	goTo(t, m, "Gravité minimale")
+	press(m, keyRight)
+	for i, want := range []string{"Gravité minimale", "Réglages avancés", "[x] web", "Services", "app"} {
+		if got := marks(); len(got) != 1 || !strings.HasPrefix(got[0], want) {
+			t.Errorf("écran %d : %q marqué, attendu %q", i, got, want)
+		}
+		mustHave(t, screenText(m), line)
+		press(m, keyEsc)
+	}
+	m = testMenu(t, menuFile, "")
+	openRow(t, m, "app", "Services")
+	goTo(t, m, "[x] web")
+	press(m, " ")
+	if got := marks(); len(got) != 1 || got[0] != "[ ] web" {
+		t.Errorf("service écarté : %q", got)
 	}
 }
