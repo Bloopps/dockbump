@@ -1163,7 +1163,13 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		log("")
 		log(f.title("Applications détectées", ""))
 		log(f.gap())
-		stacksTable(f, cands, log)
+		if none {
+			for _, l := range f.unfollowable(cands, f.room(p.width, 4)) {
+				log(l)
+			}
+		} else {
+			stacksTable(f, cands, log)
+		}
 		f.close(log)
 	}
 	if none && !s.yes {

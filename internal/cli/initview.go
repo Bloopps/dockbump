@@ -400,13 +400,21 @@ func shortReason(excluded string) string {
 
 var missingFile = regexp.MustCompile(`open ([^:\s]+): no such file or directory`)
 
+// absentFile : le fichier absent dont parle ce problème ; "" : un autre problème.
+func absentFile(pb string) string {
+	if m := missingFile.FindStringSubmatch(pb); m != nil {
+		return textutil.CleanText(m[1], 200)
+	}
+	return ""
+}
+
 // shortProblem : un problème de détection en peu de mots (fichier absent : son nom, et où il est attendu).
 func shortProblem(pb string) string {
-	if m := missingFile.FindStringSubmatch(pb); m != nil {
-		if dir, name := filepath.Split(m[1]); dir != "" {
+	if file := absentFile(pb); file != "" {
+		if dir, name := filepath.Split(file); dir != "" {
 			return name + " introuvable dans " + filepath.Clean(dir)
 		}
-		return m[1] + " introuvable"
+		return file + " introuvable"
 	}
 	return textutil.CleanText(pb, 200)
 }

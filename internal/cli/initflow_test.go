@@ -223,12 +223,74 @@ func TestInitShowsWhyAnApplicationCannotBeFollowed(t *testing.T) {
 				}
 			}
 			got := flat(strings.ReplaceAll(strings.Join(screen, "\n"), "│", " "))
-			mustHave(t, got, "✗ db, http : compose.base.yml introuvable dans /srv/magasin/deploy", "✗ job : compose.jobs.yml introuvable dans /srv/blog")
+			lost := "✗ db, http : compose.base.yml introuvable dans /srv/magasin/deploy"
+			if name == "simple" { // ce qui ne peut pas être suivi du tout est à part, par raison
+				lost = "✗ Fichier introuvable magasin /srv/magasin/deploy/"
+			}
+			mustHave(t, got, lost, "compose.base.yml", "✗ job : compose.jobs.yml introuvable dans /srv/blog")
 		}
 	}
 	l := newPickList(world(), defaultDelay) // terminal bas : la liste défile toujours sans dépasser
 	if l.simple, l.height = true, 14; len(l.lines(ttyPalette(80), 80)) >= l.height {
 		t.Errorf("%d lignes sur %d", len(l.lines(ttyPalette(80), 80)), l.height)
+	}
+}
+
+// Chaque application n'est nommée qu'une fois, avec les autres de même raison ; de quoi corriger le reste vient après.
+func TestUnfollowableByReason(t *testing.T) {
+	const local, base = "image construite sur ce serveur : aucune nouvelle version à rechercher", "base de données sans version précise : avec le tag « 17 »"
+	open := func(file string) string {
+		return "docker compose config a échoué : open " + file + ": no such file or directory"
+	}
+	app := func(name string, excluded []string, problems ...string) *stacks.Stack {
+		st := &stacks.Stack{Name: name}
+		for _, e := range excluded {
+			st.Services = append(st.Services, &stacks.Service{Name: "s", Excluded: e})
+		}
+		for _, pb := range problems {
+			st.Services = append(st.Services, &stacks.Service{Name: "s", Problem: pb})
+		}
+		return st
+	}
+	cands := describeCandidates([]*stacks.Stack{
+		app("agenda", []string{local}), app("base", []string{base}), app("cave", []string{local}, open("/srv/cave/deploy/compose.base.yml"), open("/srv/cave/deploy/compose.base.yml"), open("/srv/cave/compose.yml")),
+		app("dessin", []string{base, local}), app("essai", nil), app("forum", nil, "fichier compose illisible", open("/srv/forum/compose.yml")),
+		app("veille", []string{"Watchtower : cet outil met déjà à jour des conteneurs"})})
+	got := strings.Join(palette{flat: true}.unfollowable(cands, 0), "\n")
+	want := `     Image locale                agenda, dessin
+     Base sans version précise   base
+     Aucun service en marche     essai
+     Outil de mise à jour        veille
+   ✗ Fichier introuvable         cave
+                                   /srv/cave/deploy/compose.base.yml
+                                   /srv/cave/compose.yml
+                                 forum
+                                   /srv/forum/compose.yml
+   ✗ En erreur                   forum
+                                   fichier compose illisible`
+	if got != want {
+		t.Errorf("obtenu :\n%s\nattendu :\n%s", got, want)
+	}
+	if alone := strings.Join(palette{flat: true}.unfollowable(cands[:1], 0), "\n"); alone != "     Image locale   agenda" { // la colonne suit les raisons présentes
+		t.Errorf("une seule raison : %q", alone)
+	}
+	// étroit : les noms se replient sous eux-mêmes, un chemin se coupe après une barre
+	narrow := strings.Join(palette{flat: true}.unfollowable(cands[2:4], 46), "\n")
+	mustHave(t, narrow, "\n                             /srv/cave/deploy/\n                             compose.base.yml\n")
+	if strings.Count(got, "cave\n") != 1 {
+		t.Error("une seule fois")
+	}
+}
+
+func TestWrapPath(t *testing.T) {
+	for in, want := range map[string]string{"/srv/cave/deploy/compose.yml": "/srv/cave/|deploy/|compose.yml", "/a/b": "/a/b", "un nom, un autre": "un nom, un|autre",
+		"/srv/unnomtreslongsansbarre": "/srv/|unnomtreslongsansbarre", "/unnomtreslongsansbarre": "/unnomtreslongsansbarre", "/été/été/été/été": "/été/été/|été/été"} {
+		if got := strings.Join(wrapPath(in, 12), "|"); got != want {
+			t.Errorf("%q : %q, attendu %q", in, got, want)
+		}
+	}
+	if got := wrapPath("/srv/cave/deploy/compose.yml", 0); len(got) != 1 {
+		t.Errorf("sans limite : %q", got)
 	}
 }
 
@@ -242,7 +304,7 @@ func TestInitExplainsWhyNothingCanBeFollowed(t *testing.T) {
 	if code := r.run("init"); code != 1 || len(r.docker.mutated) != 0 {
 		t.Fatalf("code %d, %v", code, r.docker.mutated)
 	}
-	mustHave(t, screen(), "✗ web : compose.yml introuvable dans /srv/blog", "image locale", "Aucune de ces applications ne peut être suivie. Rien n'a été installé.",
+	mustHave(t, screen(), "    Image locale          maison ", "  ✗ Fichier introuvable   blog ", " /srv/blog/compose.yml ", "Aucune de ces applications ne peut être suivie. Rien n'a été installé.",
 		"Corrigez les points marqués ✗, puis relancez la commande.")
 	if strings.Contains(screen(), "Installation annulée") {
 		t.Fatal(screen())

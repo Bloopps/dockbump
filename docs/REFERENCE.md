@@ -33,8 +33,8 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    aussitôt et donne la commande à relancer.
 2. **Applications à suivre.** Les applications détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
    pour tout cocher ou décocher. Il en faut au moins une pour valider. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
-   pourquoi, et les erreurs de détection sont écrites en entier dessous (fichier compose absent : son nom et son dossier). Si aucune
-   application ne peut être suivie, `init` donne les raisons et s'arrête. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
+   pourquoi, et les erreurs de détection sont écrites en entier dessous (fichier compose absent : son nom et son dossier). Celles qui ne
+   peuvent pas être suivies viennent après la liste, rassemblées par raison. Si aucune application ne peut être suivie, `init` donne les raisons et s'arrête. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
    Avant la question, `init` demande à chaque registre si ces images peuvent être lues (leur existence seulement, 10 secondes au plus). Une
    application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, cette

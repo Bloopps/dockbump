@@ -50,7 +50,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` ne signale plus Watchtower que si une application s'installe automatiquement, et donne les commandes pour l'arrêter durablement. Avec
   `docker stop` seul, il pouvait redémarrer avec le serveur.
 - `init` vérifie que systemd est en marche avant de poser ses questions. Avant, l'installation échouait en cours de route et laissait des fichiers.
-- `init` écrit en entier pourquoi une application ne peut pas être suivie, avec le dossier du fichier compose absent. S'il n'y en a aucune à
+- `init` rassemble par raison les applications qui ne peuvent pas être suivies, et donne le chemin des fichiers compose absents. S'il n'y en a aucune à
   suivre, il donne les raisons et s'arrête.
 - `init` : sans accès à Internet, l'attente est annoncée et deux fois plus courte.
 - Une notification qui n'a pas pu partir dit pourquoi en clair (« refusé par le serveur (HTTP 404) ») au lieu de `HTTPError`. Dans `init`, une

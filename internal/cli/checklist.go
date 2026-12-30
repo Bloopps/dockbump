@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"unicode/utf8"
 	"unsafe"
+
+	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
 // Les deux listes de `init`. Simple : quelles applications suivre (Espace, a, Entrée, q), et lesquels de leurs services (→) ; ce qui peut
@@ -424,7 +426,7 @@ func (l *pickList) lines(p palette, width int) []string {
 	}
 	head := len(out)
 	nameW := 0
-	for _, c := range append(append([]*candidate{}, l.rows...), l.other...) {
+	for _, c := range l.rows {
 		nameW = max(nameW, utf8.RuneCountInString(c.st.Name)+2) // + « ▸ »
 		if !l.simple && l.openable(c) {
 			for _, sr := range l.subs(c) {
@@ -451,10 +453,7 @@ func (l *pickList) lines(p palette, width int) []string {
 		}
 	}
 	if len(l.other) > 0 {
-		out = append(out, p.gap(), p.bar(fit(p.dim("Ne peuvent pas être suivies :"), "", inner)))
-	}
-	for _, c := range l.other {
-		out = append(out, p.beside("      "+p.dim(padRight(c.st.Name, nameW))+"   ", append(reasons(p, c), problems(p, c)...), inner)...)
+		out = append(append(out, p.gap(), p.bar(fit("Ne peuvent pas être suivies", "", inner))), p.unfollowable(l.other, inner)...)
 	}
 	total := l.answer()
 	if l.simple {
@@ -632,6 +631,101 @@ func reasons(p palette, c *candidate) []remark {
 	}
 	if len(out) == 0 && nothing {
 		out = append(out, remark{"aucun service en marche", p.dim})
+	}
+	return out
+}
+
+// unfollowable : les applications qui ne peuvent pas être suivies, rassemblées par raison, chacune avec la sienne ; ce qui est à corriger vient
+// après, marqué ✗, avec le chemin des fichiers absents. room : la place d'une ligne (0 : sans limite).
+func (p palette) unfollowable(cands []*candidate, room int) []string {
+	type line struct {
+		text   string
+		detail bool // sous le nom d'une application
+	}
+	type group struct {
+		label string
+		fix   bool // à corriger
+		lines []line
+	}
+	var causes []*group
+	lost, broken := &group{label: "fichier introuvable", fix: true}, &group{label: "en erreur", fix: true}
+	for _, c := range cands {
+		if len(c.problemsRaw) == 0 {
+			why := mainReason(c)
+			if i := slices.IndexFunc(causes, func(g *group) bool { return g.label == why }); i >= 0 {
+				causes[i].lines[0].text += ", " + c.st.Name
+			} else {
+				causes = append(causes, &group{label: why, lines: []line{{text: c.st.Name}}})
+			}
+			continue
+		}
+		for _, g := range []*group{lost, broken} {
+			var said []line
+			for _, pb := range c.problemsRaw {
+				l := line{absentFile(pb.reason), true}
+				if g == broken {
+					l.text = map[bool]string{true: shortProblem(pb.reason)}[l.text == ""]
+				}
+				if l.text != "" && !slices.Contains(said, l) {
+					said = append(said, l)
+				}
+			}
+			if len(said) > 0 {
+				g.lines = append(append(g.lines, line{text: c.st.Name}), said...)
+			}
+		}
+	}
+	groups := slices.DeleteFunc(append(causes, lost, broken), func(g *group) bool { return len(g.lines) == 0 })
+	labelW := 0
+	for _, g := range groups {
+		labelW = max(labelW, visible(g.label))
+	}
+	var out []string
+	for _, g := range groups {
+		head := "  " + p.dim(padRight(textutil.UpperFirst(g.label), labelW))
+		if g.fix {
+			head = p.bad("✗ " + padRight(textutil.UpperFirst(g.label), labelW))
+		}
+		for _, l := range g.lines {
+			margin := map[bool]string{true: "  "}[l.detail]
+			for _, part := range wrapPath(l.text, less(room, labelW+len(margin)+6)) {
+				if l.detail {
+					part = p.dim(part)
+				}
+				out, head = append(out, p.bar(fit(head+"   "+margin+part, "", room))), strings.Repeat(" ", labelW+2)
+			}
+		}
+	}
+	return out
+}
+
+// mainReason : pourquoi rien n'est suivi dans cette pile. Celle d'une base de données ne compte que si elle est seule.
+func mainReason(c *candidate) string {
+	why := "aucun service en marche"
+	for i, ex := range c.excludedRaw {
+		r := shortReason(ex.reason)
+		if i == 0 {
+			why = r
+		}
+		if !strings.HasPrefix(r, "base ") {
+			return r
+		}
+	}
+	return why
+}
+
+// wrapPath est wrapWords, et coupe aussi un chemin trop long, après une barre.
+func wrapPath(s string, room int) []string {
+	var out []string
+	for _, l := range wrapWords(s, room) {
+		for room > 0 && visible(l) > room {
+			cut := strings.LastIndex(string([]rune(l)[:room]), "/") + 1
+			if cut < 2 || cut == len(l) {
+				break
+			}
+			out, l = append(out, l[:cut]), l[cut:]
+		}
+		out = append(out, l)
 	}
 	return out
 }
