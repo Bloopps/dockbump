@@ -23,7 +23,7 @@ func TestInitAutomaticLeavesTheDatabasesInNotify(t *testing.T) {
 	r.screens(func(l *pickList) {
 		keys(l, "\x1b[C")
 		mustHave(t, strings.Join(l.lines(palette{}, 0), "\n"), "[x] db", "base de données")
-	}, nil, 1, 1, 1) // tout automatique, 3 jours, pas de page
+	}, nil, 1, 1, 0, 1) // tout automatique, 3 jours, à toute heure, pas de page
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)

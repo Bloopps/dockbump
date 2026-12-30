@@ -39,7 +39,9 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    **connexion à ce registre** est demandée juste après, une fois par registre (voir « Images privées »). « Plus tard » ne bloque rien.
 3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
-   sauf avec `--delai`.
+   sauf avec `--delai`. La question et le récapitulatif rappellent qu'un correctif de sécurité confirmé attend seulement `delai_securite` (6 h).
+   Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), ou la nuit, de 2 h à 5 h. La question montre l'heure
+   du serveur. Une autre plage se règle avec `edit`. Rien de cela n'est demandé si aucune application n'est en `auto`.
    Application par application, au terminal : `m` change le mode de la ligne (Prévenir → Installer automatiquement → Ignorer), `d` son délai (3 → 7 → 14 →
    1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), ils lui donnent un mode ou un délai à part (table
    `[application.service]`). Hors terminal : `2=auto, 5=manual`.

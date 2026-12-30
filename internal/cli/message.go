@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -60,6 +61,37 @@ func (p palette) aligned(log func(string)) func(string) {
 		}
 		log(s)
 	}
+}
+
+// webAddress : une adresse dans un texte. Seuls les caractères permis dans une adresse sont pris : jamais un caractère de contrôle.
+var webAddress = regexp.MustCompile(`https?://[A-Za-z0-9\[][A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*`)
+
+// clickable fait de chaque adresse un lien du terminal (séquence OSC 8, que les autres terminaux ignorent). L'adresse reste écrite en
+// entier : elle se copie toujours. À n'appeler qu'au moment d'écrire, une fois le texte replié et mis en forme.
+func (p palette) clickable(s string) string {
+	if !p.links {
+		return s
+	}
+	var out strings.Builder
+	end := 0
+	for _, m := range webAddress.FindAllStringIndex(s, -1) {
+		url := strings.TrimRight(s[m[0]:m[1]], ".,;:!?')")
+		stop := m[0] + len(url)
+		if rest := s[stop:]; strings.HasPrefix(rest, "<") || strings.HasPrefix(rest, "…") { // un modèle à remplir, ou une adresse coupée
+			continue
+		}
+		out.WriteString(s[end:m[0]] + "\x1b]8;;" + url + "\x07" + url + "\x1b]8;;\x07")
+		end = stop
+	}
+	return out.String() + s[end:]
+}
+
+// linked : les lignes d'un écran, avec leurs liens.
+func (p palette) linked(lines []string) []string {
+	for i, l := range lines {
+		lines[i] = p.clickable(l)
+	}
+	return lines
 }
 
 func (p palette) message(mark, msg string) string {

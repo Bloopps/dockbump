@@ -156,7 +156,7 @@ func TestInitWithTheChecklist(t *testing.T) {
 				t.Errorf("la liste détaillée ne montre que les applications choisies : %d", len(l.rows))
 			}
 			keys(l, "\x1b[B", "m") // edge en auto
-		}, 2, 1)
+		}, 2, 0, 1)
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -164,7 +164,7 @@ func TestInitWithTheChecklist(t *testing.T) {
 	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n\n[edge]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	if len(*asked) != 2 { // le délai se règle dans la liste détaillée
+	if len(*asked) != 3 { // le délai se règle dans la liste détaillée ; mode, heures, page
 		t.Fatalf("questions : %q", *asked)
 	}
 	r.must("Installer            après 3 jours : edge")
@@ -321,7 +321,7 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 	for _, c := range groupedCands() {
 		r.world = append(r.world, c.st)
 	}
-	r.screens(func(*pickList) {}, func(l *pickList) { keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", "m") }, 2, 1)
+	r.screens(func(*pickList) {}, func(l *pickList) { keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", "m") }, 2, 0, 1)
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -427,7 +427,7 @@ func TestInitWritesDelays(t *testing.T) {
 			t.Errorf("délai commun de la liste : %q", l.def)
 		}
 		keys(l, "m", "d", "\x1b[B", "m", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d")
-	}, 2, 1)
+	}, 2, 0, 1)
 	if code := r.run("init", "--delai", "7d"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -442,7 +442,7 @@ func TestInitWritesDelays(t *testing.T) {
 	r.must("   Autre délai          1 jour : boutique/web, boutique/admin\n   Autre délai          14 jours : edge, boutique/migrate\n")
 
 	r = newInitRig(t) // tout en auto : le délai est demandé, et peut être changé
-	asked := r.screens(func(*pickList) {}, nil, 1, 0, 1)
+	asked := r.screens(func(*pickList) {}, nil, 1, 0, 0, 1)
 	r.env.Stdin = lines("", "")
 	r.run("init")
 	if got := r.read(); !strings.Contains(got, "\ndelai = \"1d\"\n") || strings.Count(got, "mode = \"auto\"") != 3 {
@@ -462,9 +462,9 @@ func TestInitWritesDelays(t *testing.T) {
 // --delai remplace la question ; une durée illisible est refusée avant tout.
 func TestInitDelayFlag(t *testing.T) {
 	r := newInitRig(t)
-	asked := r.screens(func(*pickList) {}, nil, 1, 1) // mode, page : pas de question sur le délai
+	asked := r.screens(func(*pickList) {}, nil, 1, 0, 1) // mode, heures, page : pas de question sur le délai
 	r.env.Stdin = lines("", "")
-	if code := r.run("init", "--delai", "1d"); code != 0 || len(*asked) != 2 {
+	if code := r.run("init", "--delai", "1d"); code != 0 || len(*asked) != 3 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	if got := r.read(); !strings.Contains(got, "\ndelai = \"1d\"\n") || strings.Contains(got, "\"3d\"") {

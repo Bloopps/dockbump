@@ -23,7 +23,7 @@ sudo dockbump init
 | Étape | Réponse |
 | --- | --- |
 | Applications à suivre | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services. Si des images sont privées, `init` propose ensuite de se connecter à leur registre |
-| Traitement des nouvelles versions | Entrée : Prévenir, sans installer |
+| Traitement des nouvelles versions | Entrée : Prévenir, sans installer. Si vous choisissez l'installation automatique, `init` demande aussi le délai et les heures d'installation |
 | Notifications | l'adresse du webhook (saisie masquée) ; un message de test est envoyé. Entrée : configurer plus tard |
 | Activer la page web ? | « Oui » si vous la voulez. Entrée : non, car elle n'a pas de mot de passe |
 

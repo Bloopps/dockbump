@@ -34,6 +34,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+- `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.
+- `init` rappelle qu'un correctif de sécurité confirmé attend seulement 6 heures avant de s'installer, et non le délai choisi.
 - `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.
 - Nouvel habillage dans le terminal pour `init`, `check`, `run`, `edit` et `uninstall` : des cadres, l'avancement des questions, la ligne choisie
   surlignée, les touches utiles en bas, et des couleurs plus douces. `NO_COLOR` retire les couleurs et garde les cadres. Hors terminal (tube,
@@ -73,6 +75,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `uninstall` demande maintenant s'il faut tout supprimer ou garder les réglages et l'historique. « Annuler » est choisi d'avance. Avant, il
   fallait connaître l'option `--keep-data`, qui existe toujours. Avec `--yes` ou hors terminal, rien ne change.
 - `uninstall` supprime aussi les anciennes copies du programme (`/usr/local/sbin/dockbump.bak-…`), après les avoir montrées dans sa liste.
+- Au terminal, les adresses affichées sont de vrais liens : un clic, ou Ctrl + clic selon le terminal, les ouvre.
 - Au terminal, toutes les commandes écrivent dans la même colonne : les messages « ✓ », « ✗ » et « ⚠ », les questions et les cadres sont alignés.
 - `check` lancé pendant une autre vérification attend qu'elle finisse, puis vérifie. Avant, il s'arrêtait sur « rien à faire ».
 

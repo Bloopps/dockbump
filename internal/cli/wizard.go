@@ -48,6 +48,8 @@ type setup struct {
 	page  bool
 	// github : intervalle de lecture de GitHub ("" : celui par défaut, qui suffit presque toujours)
 	github string
+	// window : plage horaire des installations automatiques ("" : à toute heure)
+	window string
 	// readable : les images lisibles ou non au départ ; logins : les connexions à enregistrer ; unread : celles laissées pour plus tard
 	readable map[string]bool
 	logins   []login
@@ -300,17 +302,52 @@ func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (stri
 	case each:
 		s.gap()
 		if s.env.PickStacks != nil {
-			return delay, s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Réglages par application", label: "Réglages", step: s.step()})
-		}
-		if err := s.askEach(cands); err != nil {
+			delayGiven = true // il se règle dans la liste
+			if err := s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Réglages par application", label: "Réglages", step: s.step()}); err != nil {
+				return delay, err
+			}
+		} else if err := s.askEach(cands); err != nil {
 			return delay, err
 		}
 	}
-	if delayGiven || !slices.ContainsFunc(chosen, (*candidate).hasAuto) {
+	if !slices.ContainsFunc(chosen, (*candidate).hasAuto) {
 		return delay, nil
 	}
-	return s.askDelay(delay)
+	if !delayGiven {
+		var err error
+		if delay, err = s.askDelay(delay); err != nil {
+			return delay, err
+		}
+	}
+	return delay, s.askHours()
 }
+
+// askHours : quand installer. Une application redémarre pendant son installation : la question n'est posée que si l'une d'elles
+// s'installe automatiquement. L'heure du serveur est montrée, car il n'est pas toujours réglé sur celle de l'utilisateur.
+func (s *setup) askHours() error {
+	c := &choice{step: s.under(), title: "À quel moment installer ?", label: "Heures",
+		text: []string{"Une application redémarre pendant son installation. Un correctif pour une faille critique n'attend pas la plage choisie.",
+			"Ces heures sont celles du serveur, où il est " + s.env.Now().Format("15:04") + "."}}
+	values := []string{"", nightHours}
+	c.opts = []reply{{"À toute heure", ""}, {"La nuit", between(nightHours)}}
+	if i := slices.Index(values, s.window); i >= 0 {
+		c.cur = i
+	} else { // reprise d'une version 0.1
+		values, c.cur = append(values, s.window), len(values)
+		c.opts = append(c.opts, reply{"Garder la plage actuelle", between(s.window)})
+	}
+	if err := s.ask(c); err != nil {
+		return err
+	}
+	s.window = values[c.cur]
+	return nil
+}
+
+// between : « entre 02:00 et 05:00 ».
+func between(window string) string { return "entre " + strings.Replace(window, "-", " et ", 1) }
+
+// fixDelay : le délai d'un correctif de sécurité confirmé, quand init n'en règle pas d'autre.
+var fixDelay = fmt.Sprintf("%d heures", config.DefaultDelaiSecurite/3600)
 
 func (s *setup) askDelay(delay string) (string, error) {
 	values := slices.Clone(delayChoices)
@@ -318,7 +355,8 @@ func (s *setup) askDelay(delay string) (string, error) {
 		values = append([]string{delay}, values...)
 	}
 	c := &choice{title: "Délai avant l'installation automatique", label: "Délai", cur: slices.Index(values, delay),
-		text: []string{"Si la version est retirée ou remplacée pendant ce délai, elle n'est pas installée."}}
+		text: []string{"Si la version est retirée ou remplacée pendant ce délai, elle n'est pas installée.",
+			"Un correctif de sécurité confirmé attend seulement " + fixDelay + "."}}
 	if s.pal.tty {
 		c.step = s.step() // la suite de la même question
 	}
@@ -436,8 +474,11 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	for _, d := range delayChoicesAnd(byDelay) {
 		row("Autre délai", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
 	}
+	if n, err := textutil.ParseDuration(def); err == nil && n > config.DefaultDelaiSecurite && len(byMode["auto"]) > 0 {
+		row("Sécurité", "correctifs confirmés installés après "+fixDelay)
+	}
 	if window != "" && len(byMode["auto"]) > 0 {
-		row("Plage horaire", "installations automatiques entre "+strings.Replace(window, "-", " et ", 1))
+		row("Plage horaire", "installations automatiques "+between(window))
 	}
 	if len(skipped) > 0 {
 		row("Services non suivis", strings.Join(skipped, ", "))
@@ -761,9 +802,8 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		return 1, nil
 	}
 	old := legacyChoices(config.OldFile(s.p.Config), cands)
-	window := ""
 	if old != nil {
-		window = old.window
+		s.window = old.window
 		if !delayGiven {
 			delay = old.delay
 		}
@@ -827,12 +867,12 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		}
 		s.timer = s.wantsTimer()
 	}
-	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, window, s.github))
+	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, s.window, s.github))
 	if _, err := checkChoices(text); err != nil {
 		log("✗ Erreur interne : les réglages produits ne sont pas valides. Rien n'a été enregistré.\n  " + err.Error())
 		return 1, nil
 	}
-	if !s.agree("Récapitulatif", map[bool]string{true: "Installer ?", false: "Enregistrer ?"}[len(s.steps) > 0], s.recap(chosen, delay, window, replacing)) {
+	if !s.agree("Récapitulatif", map[bool]string{true: "Installer ?", false: "Enregistrer ?"}[len(s.steps) > 0], s.recap(chosen, delay, s.window, replacing)) {
 		return s.cancelled()
 	}
 	if s.g.dryRun {

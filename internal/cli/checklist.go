@@ -248,7 +248,7 @@ func (l *pickList) key(k string) int {
 	return keyContinue
 }
 
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x07]*\x07`) // couleurs, mouvements du curseur et liens (clickable)
 
 // fit coupe une ligne trop large pour le terminal (une ligne repliée fausserait le redessin) : les détails d'abord, dont il reste
 // le début quand il y a la place.
