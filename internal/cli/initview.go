@@ -311,12 +311,15 @@ func shortReason(excluded string) string {
 
 var missingFile = regexp.MustCompile(`open ([^:\s]+): no such file or directory`)
 
-// shortProblem : un problème de détection en une ligne (fichier absent : son nom).
+// shortProblem : un problème de détection en peu de mots (fichier absent : son nom, et où il est attendu).
 func shortProblem(pb string) string {
 	if m := missingFile.FindStringSubmatch(pb); m != nil {
-		return filepath.Base(m[1]) + " introuvable"
+		if dir, name := filepath.Split(m[1]); dir != "" {
+			return name + " introuvable dans " + filepath.Clean(dir)
+		}
+		return m[1] + " introuvable"
 	}
-	return textutil.CleanText(pb, 70)
+	return textutil.CleanText(pb, 200)
 }
 
 func plural(n int, one, many string) string {
@@ -339,10 +342,19 @@ func stacksTable(p palette, cands []*candidate, log func(string)) {
 			note = "   " + p.dim("non suivie : ") + strings.TrimSpace(note)
 		}
 		line := fmt.Sprintf("%*d. %s", numW, i+1, padRight(c.st.Name, width))
-		if p.frame {
-			line, note = fit(line, note, p.room(p.width, 4)), ""
+		pbs := problems(p, c)
+		if !p.frame {
+			for i, pb := range pbs {
+				note += map[bool]string{true: "   ", false: " · "}[i == 0 && note == ""] + pb.style(pb.text)
+			}
+			log(p.bar(strings.TrimRight(line+note, " ")))
+			continue
 		}
-		log(p.bar(strings.TrimRight(line+note, " ")))
+		room := p.room(p.width, 4)
+		log(p.bar(strings.TrimRight(fit(line, note, room), " ")))
+		for _, l := range p.beside(strings.Repeat(" ", numW+2), pbs, room) {
+			log(l)
+		}
 	}
 }
 

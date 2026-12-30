@@ -199,7 +199,7 @@ func (c *Client) authorize(r Ref, challenge string) (string, error) {
 	switch scheme {
 	case "basic":
 		if basic == "" {
-			return "", fmt.Errorf("registre %s : identifiants requis", r.Host)
+			return "", fmt.Errorf("registre %s : identifiants requis : %w", r.Host, ErrDenied)
 		}
 		return basic, nil
 	case "bearer":

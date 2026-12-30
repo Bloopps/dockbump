@@ -271,19 +271,20 @@ func TestInitInteractiveSession(t *testing.T) {
 	for _, want := range []string{
 		"◆ 1/4  Applications à suivre", "Réponse non valide : des numéros entre 1 et 3.", "✓ app, other\n",
 		"◆ 2/4  Quand une nouvelle version sort", "1. Me prévenir (recommandé)", "Réponse non valide : un numéro entre 1 et 3.",
-		"Réponse non valide. Exemple : 2=auto, 5=manual", "◆ Délai avant l'installation automatique", "2. 3 jours (recommandé)",
-		"Un correctif de sécurité confirmé attend seulement 6 heures.",
-		"◆ 3/4  Notifications", "◆ 4/4  Activer la page web ?",
-		"   Applications         app, other\n",
+		"◆ 3/5  Réglages par application", "Réponse non valide. Exemple : 2=auto, 5=manual", "◆ 4/7  Délai avant l'installation automatique", "2. 3 jours (recommandé)",
+		"Un correctif pour une faille grave ou critique attend seulement 6 heures.",
+		"◆ 6/7  Notifications", "◆ 7/7  Activer la page web ?",
 		"   Prévenir             app\n",
-		"   Installer            après 7 jours : other\n   Sécurité             correctifs confirmés installés après 6 heures\n   Plage horaire        installations automatiques entre 02:00 et 05:00\n",
-		"◆ À quel moment installer ?", "1. À toute heure\n", "2. La nuit (entre 02:00 et 05:00)", "celles du serveur, où il est 15:04.",
+		"   Installer            après 7 jours : other\n   Sécurité             faille grave ou critique corrigée après 6 heures\n" +
+			"   Plage horaire        entre 02:00 et 05:00, sauf faille critique\n",
+		"◆ 5/7  À quel moment installer ?", "1. À toute heure\n", "2. La nuit (entre 02:00 et 05:00)", "celles du serveur, où il est 15:04.",
 		"   Vérification         toutes les heures\n   Notifications        à configurer plus tard\n   Page web             non activée\n",
 		"Réponse non valide : répondez par o ou n.", "✓ Réglages enregistrés", " ✓ Installation terminée\n",
 	} {
 		r.must(want)
 	}
 	r.mustNot("Services non suivis")
+	r.mustNot("   Applications   ") // chaque application est nommée une seule fois
 	for mode, want := range map[string]string{"": "[app]\nmode = \"notify\"\n\n[edge]\nmode = \"notify\"\n\n[other]\nmode = \"notify\"\n",
 		"2": "[app]\nmode = \"auto\"\n\n[edge]\nmode = \"auto\"\n\n[other]\nmode = \"auto\"\n"} {
 		r = newInitRig(t)
@@ -297,7 +298,7 @@ func TestInitInteractiveSession(t *testing.T) {
 		if asked := strings.Contains(r.out.String(), "Délai avant l'installation automatique"); asked != (mode == "2") {
 			t.Fatalf("mode %q : délai demandé = %v", mode, asked)
 		}
-		if told := strings.Contains(r.out.String(), "correctifs confirmés installés"); told != (mode == "2") { // rien ne s'installe tout seul en « Prévenir »
+		if told := strings.Contains(r.out.String(), "faille grave ou critique corrigée"); told != (mode == "2") { // rien ne s'installe tout seul en « Prévenir »
 			t.Fatalf("mode %q : correctifs annoncés = %v", mode, told)
 		}
 		if asked := strings.Contains(r.out.String(), "À quel moment installer ?"); asked != (mode == "2") {
@@ -559,7 +560,7 @@ func TestParseModes(t *testing.T) {
 }
 
 func TestShortTexts(t *testing.T) {
-	if got := shortProblem(`docker compose config a échoué : compose file "/srv/w/compose.base.yml" is invalid: open /srv/w/compose.base.yml: no such file or directory`); got != "compose.base.yml introuvable" {
+	if got := shortProblem(`docker compose config a échoué : compose file "/srv/w/compose.base.yml" is invalid: open /srv/w/compose.base.yml: no such file or directory`); got != "compose.base.yml introuvable dans /srv/w" {
 		t.Errorf("problème : %q", got)
 	}
 	for in, want := range map[string]string{

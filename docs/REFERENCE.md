@@ -25,32 +25,38 @@ attestation d'origine (`gh attestation verify`) et des notes, les changements qu
 accord : rien n'est écrit, installé ni activé avant. `q`, Ctrl-C ou une réponse absente annule tout. Au terminal, chaque question se répond
 avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors terminal (entrée par un tube), avec le numéro de la réponse.
 
-1. **Contrôles** (lecture seule) : Docker et `compose`, `buildx` ou `regctl`, binaire, dossiers et droits, fichiers du webhook et
-   du jeton, unités systemd et minuteur, accès au registre et à GitHub. Une seule ligne si tout va bien ; sinon chaque point ✗ (bloquant :
+1. **Contrôles** (lecture seule) : Docker et `compose`, `buildx` ou `regctl`, systemd, binaire, dossiers et droits, fichiers du webhook et
+   du jeton, unités et minuteur, accès au registre et à GitHub. Une seule ligne si tout va bien ; sinon chaque point ✗ (bloquant :
    `init` s'arrête) ou ⚠ (n'empêche pas), avec la commande qui le corrige. `init --check` rejoue ces contrôles seuls, en détail, à tout
-   moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants. Sans root, `init` s'arrête
+   moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants. Sans systemd en
+   marche, seul `--no-install` convient : il enregistre les réglages, sans la vérification de chaque heure. Sans root, `init` s'arrête
    aussitôt et donne la commande à relancer.
 2. **Applications à suivre.** Les applications détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
-   pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
-   pourquoi, et les erreurs de détection. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
+   pour tout cocher ou décocher. Il en faut au moins une pour valider. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
+   pourquoi, et les erreurs de détection sont écrites en entier dessous (fichier compose absent : son nom et son dossier). Si aucune
+   application ne peut être suivie, `init` donne les raisons et s'arrête. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
    Avant la question, `init` demande à chaque registre si ces images peuvent être lues (leur existence seulement, 10 secondes au plus). Une
    application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, la
    **connexion à ce registre** est demandée juste après, une fois par registre (voir « Images privées »). « Plus tard » ne bloque rien.
+   Un compte ou un jeton refusé se corrige sur place ; Échap revient du jeton au nom du compte.
 3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
-   sauf avec `--delai`. La question et le récapitulatif rappellent qu'un correctif de sécurité confirmé attend seulement `delai_securite` (6 h).
+   sauf avec `--delai`. La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
+   `delai_securite` (6 h).
    Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), ou la nuit, de 2 h à 5 h. La question montre l'heure
-   du serveur. Une autre plage se règle avec `edit`. Rien de cela n'est demandé si aucune application n'est en `auto`.
+   du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Une autre plage se règle avec `edit`. Rien de cela n'est demandé si aucune application n'est en `auto`.
    Application par application, au terminal : `m` change le mode de la ligne (Prévenir → Installer automatiquement → Ignorer), `d` son délai (3 → 7 → 14 →
    1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), ils lui donnent un mode ou un délai à part (table
    `[application.service]`). Hors terminal : `2=auto, 5=manual`.
 4. **Notifications.** L'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
-   ou si l'adresse est refusée, la question est reposée. L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard. Rien n'est
+   ou si l'adresse est refusée, la question est reposée avec la raison. Une adresse gardée malgré un échec est signalée jusqu'à l'écran de fin. L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard. Rien n'est
    demandé si une adresse est déjà enregistrée, ou si la vérification observe seulement (aucun message ne part).
 5. **Activer la page web ?** Non d'avance : elle n'a pas de mot de passe. Rien n'est demandé si elle est déjà en marche, ou si
    le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
-6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). `init` fait alors, dans l'ordre :
+6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). Il avertit si ni les notifications ni la page web ne sont
+   configurées, car rien ne signalera alors les nouvelles versions, et si Watchtower est en marche alors qu'une application s'installe
+   automatiquement. `init` fait ensuite, dans l'ordre :
    - il crée les dossiers de dockbump (section « Fichiers de dockbump »), copie le binaire en cours dans `/usr/local/sbin/dockbump`
      (remplacé s'il diffère), écrit ses unités dans `/etc/systemd/system`, puis `systemctl daemon-reload`. Une unité déjà présente n'est
      remplacée que si elle est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité
@@ -59,12 +65,15 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    - il enregistre les connexions aux registres et l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
      page si vous l'avez voulue. Sans historique, la première vérification part aussitôt : elle ne peut rien installer, le délai commence.
 
+Au terminal, chaque question porte son numéro. Le total suit vos réponses : l'installation automatique, par exemple, ajoute deux questions.
+
 **Revenir en arrière.** Au terminal, Échap ramène à la question précédente, du récapitulatif jusqu'à la première question. La réponse déjà donnée est
 sélectionnée d'avance : une adresse, une connexion ou des réglages par application ne sont pas à refaire. Une réponse abandonnée ne laisse rien dans
 le fichier de choix. Après « Installer », il n'y a plus de retour : les réglages se changent avec `edit`.
 
 L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : notifications non configurées, minuteur arrêté.
-Il rappelle les connexions laissées pour plus tard, et signale un Watchtower en marche, sans l'arrêter.
+Il rappelle les connexions laissées pour plus tard et un message de test qui n'est pas parti. Si une application s'installe automatiquement, il
+signale aussi un Watchtower en marche, sans l'arrêter, et donne les commandes pour qu'il ne redémarre pas avec le serveur.
 
 Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.
 

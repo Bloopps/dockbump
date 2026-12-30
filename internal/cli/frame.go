@@ -185,9 +185,12 @@ func (p palette) keys(names []string, width int) []string {
 const labelWidth = 21
 
 // answered : une question à laquelle on a répondu, en une ligne sous les précédentes.
-func (p palette) answered(label, s string) []string {
+func (p palette) answered(label, s string) []string { return p.replied(p.ok("✓"), label, s) }
+
+// replied : la même ligne, avec une autre marque quand la réponse laisse un doute.
+func (p palette) replied(mark, label, s string) []string {
 	var out []string
-	first := " " + p.ok("✓") + " "
+	first := " " + mark + " "
 	w := 0
 	if p.width > 0 {
 		w = max(20, min(p.width-1, frameWidth)-4-labelWidth)

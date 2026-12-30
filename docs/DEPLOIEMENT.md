@@ -32,7 +32,8 @@ vérifie toutes les heures. L'installation ne met rien à jour et ne modifie auc
 
 Les notifications et la page peuvent être configurées plus tard : relancez `sudo dockbump init`, il ne repose que les questions restées sans réponse.
 
-Si un autre outil met déjà vos conteneurs à jour, arrêtez-le (`init` le signale si c'est Watchtower) : deux outils ne doivent pas gérer les mêmes services.
+Si vous choisissez l'installation automatique et qu'un autre outil met déjà vos conteneurs à jour, arrêtez-le : deux outils ne doivent pas gérer les
+mêmes services. Si c'est Watchtower, `init` le signale et donne les commandes.
 
 ## Vérifier que tout va bien
 

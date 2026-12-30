@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,16 +18,17 @@ import (
 
 // Revenir en arrière dans init : Échap ramène à la question précédente, sa réponse proposée d'avance.
 
-// turn : un écran attendu, par son titre, et ce qu'on y fait : un int (le choix), enter (Entrée, sur la réponse attendue), une string
-// (la saisie), une func(*pickList), ou goBack (Échap).
+// turn : un écran attendu, par son titre, et ce qu'on y fait : un int (le choix), enter ou enterText (Entrée, sur la réponse attendue), une
+// string (la saisie), une func(*pickList), ou goBack (Échap).
 type turn struct {
 	title string
 	do    any
 }
 
 type (
-	enter  int
-	goBack struct{}
+	enter     int
+	enterText string
+	goBack    struct{}
 )
 
 // plays joue ces écrans dans l'ordre, au terminal, et rend de quoi lire l'écran à la fin.
@@ -46,12 +48,15 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 	})
 	r.env.Stdout = f
 	r.env.IsTerminal = func(io.Reader) bool { return true }
-	steps := map[string]progress{} // une question garde son numéro
+	var last progress
 	next := func(title string, step progress, back bool) any {
-		if old, seen := steps[title]; seen && old != step {
-			t.Errorf("%q : numéro %v, puis %v", title, old, step)
+		if r.steps = append(r.steps, title+" "+step.String()); title == qRecap {
+			if last.n != last.total { // toutes les questions annoncées ont été posées
+				t.Errorf("dernière question avant le récapitulatif : %v", last)
+			}
+		} else if last = step; step.total > 0 && (step.n < 1 || step.n > step.total) {
+			t.Errorf("%q : numéro %v", title, step)
 		}
-		steps[title] = step
 		if len(turns) == 0 {
 			t.Errorf("écran en trop : %q", title)
 			return nil
@@ -105,6 +110,12 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 		switch do := next(in.title, in.step, in.back).(type) {
 		case goBack:
 			return errBack
+		case enterText:
+			if in.buf != string(do) {
+				t.Errorf("%q : %q proposé, attendu %q", in.title, in.buf, do)
+			}
+			in.done = true
+			return left(in.lines(p, 100))
 		case string:
 			in.buf, in.done = do, true
 			return left(in.lines(p, 100))
@@ -273,7 +284,7 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	r.vars["SUDO_USER"] = "" // aucune connexion sur le serveur : le jeton est saisi
 	account, token := "Compte pour ghcr.io", "Jeton d'accès à ghcr.io"
 	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}},
-		turn{qConnect, 0}, turn{account, "moi"}, turn{token, "SECRET-bon"}, turn{qMode, goBack{}},
+		turn{account, "moi"}, turn{token, "SECRET-bon"}, turn{qMode, goBack{}},
 		turn{qConnect, enter(0)}, // la connexion saisie n'est pas redemandée
 		turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
@@ -285,7 +296,7 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 
 	r = privateRig(t)
 	r.vars["SUDO_USER"] = "" // une saisie abandonnée ne laisse rien à l'écran
-	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}}, turn{qConnect, 0}, turn{account, goBack{}},
+	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}}, turn{account, goBack{}},
 		turn{qConnect, 1}, turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
@@ -295,22 +306,28 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	}
 
 	r = privateRig(t)
-	r.vars["SUDO_USER"] = "" // un refus reste affiché jusqu'à la réponse suivante, sans ce qui avait été saisi
-	refused := ""
-	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, "SECRET-faux"},
-		turn{qConnect, 0}, turn{account, "moi"}, turn{token, "SECRET-bon"}, turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
-	choose := r.env.Choose
-	r.env.Choose = func(p palette, c *choice) error {
-		if c.title == qConnect {
-			refused = screen()
+	r.vars["SUDO_USER"] = "" // un jeton refusé, ou oublié, se corrige sur place ; le nom du compte est gardé
+	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, ""}, turn{account, "moi"}, turn{token, "SECRET-faux"},
+		turn{token, ""}, turn{token, goBack{}}, turn{account, enterText("moi")}, turn{token, "SECRET-bon"}, turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+	var warned []string
+	secret := r.env.AskSecret
+	r.env.AskSecret = func(p palette, in *secretInput) error {
+		warned = append(warned, in.label+" : "+in.warn)
+		if got := screen(); strings.Contains(got, "Ajouter un compte") || in.label == "Jeton" && strings.Count(got, "✓ Compte               moi\n") != 1 || strings.Contains(got, "vérification…") {
+			t.Errorf("au-dessus de la saisie :\n%s", got)
 		}
-		return choose(p, c)
+		return secret(p, in)
 	}
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
 	}
-	if !strings.Contains(refused, "⚠ Connexion refusée par ghcr.io") || strings.Contains(refused, "✓ Compte ") || strings.Contains(screen(), "refusée") {
-		t.Fatalf("après le refus :\n%s\n--- à la fin :\n%s", refused, screen())
+	refused := "Connexion refusée par ghcr.io, ou ce compte n'a pas accès à ces images. Rien n'a été enregistré."
+	if want := []string{"Compte : ", "Compte : Saisissez le nom du compte. Échap revient au choix précédent.", "Jeton : ", "Jeton : " + refused,
+		"Jeton : Saisissez le jeton. Échap revient au nom du compte.", "Compte : ", "Jeton : ", "Notifications : "}; !slices.Equal(warned, want) {
+		t.Fatalf("messages :\n%s", strings.Join(warned, "\n"))
+	}
+	if got := screen(); strings.Contains(got, "refusée") || strings.Contains(got, "✓ Compte ") {
+		t.Fatalf("à la fin :\n%s", got)
 	}
 }
 
@@ -431,8 +448,8 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 		switch got := screen(); i {
 		case 0:
 			first = got
-		case 7:
-			if got != first {
+		case 7: // au total près : « installer automatiquement » est encore proposé, et ajoute des questions
+			if count := regexp.MustCompile(`1 sur \d|[━─]+`); count.ReplaceAllString(got, "") != count.ReplaceAllString(first, "") {
 				t.Fatalf("la première question revient telle quelle :\n%s\n--- au lieu de\n%s", got, first)
 			}
 		}

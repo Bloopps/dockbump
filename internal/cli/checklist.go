@@ -31,7 +31,8 @@ type pickList struct {
 	step  progress
 	label string // « Applications », sur la ligne qui reste
 	title string
-	back  bool // Échap revient à la question précédente
+	back  bool   // Échap revient à la question précédente
+	warn  string // pourquoi Entrée n'a pas validé, jusqu'à la touche suivante
 	// simple : seulement suivre ou non. Sinon, avec les services, les modes et les délais.
 	simple bool
 	// height : hauteur du terminal (0 : inconnue). Plus haute que lui, la liste défile autour du curseur : le redessin
@@ -160,7 +161,7 @@ func (l *pickList) key(k string) int {
 		}
 		return keyContinue
 	}
-	l.cur = min(max(l.cur, 0), len(items)-1)
+	l.cur, l.warn = min(max(l.cur, 0), len(items)-1), ""
 	it := items[l.cur]
 	c := it.c
 	if l.simple && slices.Contains(detailKeys, k) {
@@ -235,14 +236,15 @@ func (l *pickList) key(k string) int {
 			}
 		}
 	case "a", "A":
-		all := true
-		for _, r := range l.rows {
-			all = all && r.chosen
-		}
+		all := l.full()
 		for _, r := range l.rows {
 			r.chosen = !all
 		}
 	case "\r", "\n":
+		if !slices.ContainsFunc(l.rows, (*candidate).following) {
+			l.warn = "Cochez au moins une application. Pour quitter : q."
+			return keyContinue
+		}
 		return keyDone
 	case keyEsc:
 		if l.back {
@@ -252,6 +254,11 @@ func (l *pickList) key(k string) int {
 		return keyQuit
 	}
 	return keyContinue
+}
+
+// full : toutes les applications sont cochées ; a les décoche alors.
+func (l *pickList) full() bool {
+	return !slices.ContainsFunc(l.rows, func(c *candidate) bool { return !c.chosen })
 }
 
 // withBack ajoute aux touches montrées celle du retour, avant celle qui quitte.
@@ -356,6 +363,10 @@ func (l *pickList) lines(p palette, width int) []string {
 	} else if items := l.visibleItems(); l.cur < len(items) && !items[l.cur].auto() {
 		names = slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == "d délai" })
 	}
+	if l.full() {
+		names = slices.Clone(names)
+		names[slices.Index(names, "a tout cocher")] = "a tout décocher"
+	}
 	var legend []string
 	if p.frame {
 		legend = append(legend, p.gap())
@@ -406,6 +417,9 @@ func (l *pickList) lines(p palette, width int) []string {
 	none := p.dim(pad("—", modeW)) + "   " + p.dim(pad("—", 4))
 	auto, n := 0, 0
 	curLine := -1
+	broken := func(c *candidate) { // sous l'application, ce qui empêche de suivre un de ses services
+		out = append(out, p.beside("      ", problems(p, c), inner)...)
+	}
 	for i, it := range l.visibleItems() {
 		c := it.c
 		here := i == l.cur
@@ -435,6 +449,9 @@ func (l *pickList) lines(p palette, width int) []string {
 				name = p.dim(name)
 			}
 			out = append(out, p.bar(p.row(here, fit(margin+p.box(on)+" "+padRight(name, nameW), note, less(inner, 2)))))
+			if it.sub == nil {
+				broken(c)
+			}
 			continue
 		}
 		if it.sub != nil {
@@ -480,18 +497,23 @@ func (l *pickList) lines(p palette, width int) []string {
 			extra = p.dim("   réglages par service (→)") + extra
 		}
 		out = append(out, p.bar(p.row(here, fit(line, extra, less(inner, 2)))))
+		broken(c)
 	}
 	if len(l.other) > 0 {
 		out = append(out, p.gap(), p.bar(fit(p.dim("Ne peuvent pas être suivies :"), "", inner)))
 	}
 	for _, c := range l.other {
-		out = append(out, p.bar(fit("      "+p.dim(padRight(c.st.Name, nameW)), aside(p, c, 0), inner)))
+		out = append(out, p.beside("      "+p.dim(padRight(c.st.Name, nameW))+"   ", append(reasons(p, c), problems(p, c)...), inner)...)
 	}
 	total := fmt.Sprintf("%d %s", n, plural(n, "application sélectionnée", "applications sélectionnées"))
 	if auto > 0 {
 		total += fmt.Sprintf(" · %d en installation automatique", auto)
 	}
-	return scrollWindow(p, l.height, head, out, curLine, append([]string{p.gap(), p.bar(fit(total, "", inner))}, legend...))
+	foot := []string{p.gap(), p.bar(fit(total, "", inner))}
+	if l.warn != "" {
+		foot = append(foot, p.bar(fit(p.warn("⚠")+" "+l.warn, "", inner)))
+	}
+	return scrollWindow(p, l.height, head, out, curLine, append(foot, legend...))
 }
 
 // answer : la réponse en une phrase, pour l'écran final.
@@ -569,41 +591,75 @@ func scrollWindow(p palette, height, head int, out []string, curLine int, foot [
 	return append(w, foot...)
 }
 
-// aside : à côté du nom d'une pile, la connexion à un registre qu'elle demandera (dans room colonnes, 0 : sans limite), ce qui n'est pas
-// suivi et pourquoi, en clair, puis les erreurs.
-func aside(p palette, c *candidate, room int) string {
-	var reasons []string
+// remark : une ligne d'explication, et sa couleur.
+type remark struct {
+	text  string
+	style func(string) string
+}
+
+// reasons : ce qui n'est pas suivi dans une pile et pourquoi, en clair.
+func reasons(p palette, c *candidate) []remark {
+	var out []remark
 	byReason := map[string][]string{}
 	for _, ex := range c.excludedRaw {
 		r := shortReason(ex.reason)
-		if byReason[r] == nil {
-			reasons = append(reasons, r)
-		}
 		byReason[r] = append(byReason[r], ex.name)
 	}
-	var cols []string
-	for _, r := range reasons {
-		switch {
-		case len(c.follow) == 0 && len(c.problemsRaw) == 0:
-			cols = append(cols, p.dim(r))
+	nothing := len(c.follow) == 0 && len(c.problemsRaw) == 0
+	for _, ex := range c.excludedRaw {
+		r := shortReason(ex.reason)
+		switch names := byReason[r]; {
+		case names == nil: // déjà dit
+			continue
+		case nothing:
+			out = append(out, remark{r, p.dim})
 		default:
-			cols = append(cols, p.dim(plural(len(byReason[r]), "non suivi", "non suivis")+" : "+strings.Join(byReason[r], ", ")+" ("+r+")"))
+			out = append(out, remark{plural(len(names), "non suivi", "non suivis") + " : " + strings.Join(names, ", ") + " (" + r + ")", p.dim})
 		}
+		delete(byReason, r)
 	}
-	if len(cols) == 0 && len(c.follow) == 0 && len(c.problemsRaw) == 0 {
-		cols = append(cols, p.dim("aucun service en marche"))
+	if len(out) == 0 && nothing {
+		out = append(out, remark{"aucun service en marche", p.dim})
 	}
-	var pbs []string
-	byPb := map[string][]string{}
+	return out
+}
+
+// problems : les erreurs de détection d'une pile, celles qui se ressemblent ensemble.
+func problems(p palette, c *candidate) []remark {
+	var out []remark
+	byWhy := map[string][]string{}
 	for _, pb := range c.problemsRaw {
-		s := shortProblem(pb.reason)
-		if byPb[s] == nil {
-			pbs = append(pbs, s)
-		}
-		byPb[s] = append(byPb[s], pb.name)
+		why := shortProblem(pb.reason)
+		byWhy[why] = append(byWhy[why], pb.name)
 	}
-	for _, s := range pbs {
-		cols = append(cols, p.bad("✗ "+strings.Join(byPb[s], ", ")+" : "+s))
+	for _, pb := range c.problemsRaw {
+		why := shortProblem(pb.reason)
+		if names := byWhy[why]; names != nil {
+			out = append(out, remark{"✗ " + strings.Join(names, ", ") + " : " + why, p.bad})
+		}
+		delete(byWhy, why)
+	}
+	return out
+}
+
+// beside écrit des remarques à côté de head, l'une sous l'autre et repliées dans room colonnes (0 : sans limite), pour être lues en entier.
+func (p palette) beside(head string, notes []remark, room int) []string {
+	var out []string
+	margin := strings.Repeat(" ", visible(head))
+	for _, n := range notes {
+		for _, l := range wrapWords(n.text, less(room, len(margin)+1)) {
+			out, head = append(out, p.bar(fit(head+n.style(l), "", room))), margin
+		}
+	}
+	return out
+}
+
+// aside : à côté du nom d'une pile, la connexion à un registre qu'elle demandera (dans room colonnes, 0 : sans limite), puis ce qui n'est
+// pas suivi.
+func aside(p palette, c *candidate, room int) string {
+	var cols []string
+	for _, r := range reasons(p, c) {
+		cols = append(cols, r.style(r.text))
 	}
 	if len(c.logins) > 0 { // d'abord ce qui demandera une action, seul s'il n'y a pas la place de tout dire
 		note := loginNote(c.logins, room)

@@ -248,7 +248,7 @@ func TestInitAtTheTerminalKeepsAnUnreachableAddress(t *testing.T) {
 	if !strings.Contains((*asked)[2], "Le message de test n'a pas pu être envoyé") {
 		t.Fatalf("écrans : %q", *asked)
 	}
-	mustHave(t, output(), "adresse conservée")
+	mustHave(t, output(), "⚠ Notifications        adresse conservée, message de test non envoyé")
 }
 
 // Ce qui demande l'attention a son propre cadre.
@@ -258,7 +258,7 @@ func TestInitAtTheTerminalFramesTheWarnings(t *testing.T) {
 	r.docker.reply["docker ps -q --no-trunc"] = dockerx.Result{Out: "a1\n"}
 	r.docker.reply["docker inspect --format {{.Name}} {{.Config.Image}} a1"] = dockerx.Result{Out: "/tower ghcr.io/nicholas-fedor/watchtower:latest\n"}
 	_, output := atTerminal(t, r, nil)
-	if code := r.run("init", "--yes"); code != 0 {
+	if code := r.run("init", "--yes", "--mode", "auto"); code != 0 {
 		t.Fatalf("code %d\n%s", code, output())
 	}
 	mustHave(t, output(), "╭─ Applications détectées ", "╭─ Récapitulatif ", "╭─ Points d'attention ", "│    sudo docker stop tower ")
@@ -352,6 +352,7 @@ func TestEveryLineAtTheTerminalHasTheMarginOfTheFrames(t *testing.T) {
 				t.Fatal("rien d'écrit")
 			}
 			for _, l := range strings.Split(out, "\n") {
+				l = strings.TrimPrefix(l, "\r") // la ligne d'attente effacée
 				text := strings.TrimLeft(l, " ")
 				if margin := len(l) - len(text); l != "" && margin == 0 || margin != 1 && strings.ContainsAny(string([]rune(text + " ")[0]), "╭│╰✓✗⚠·") {
 					t.Errorf("marge de %d : %q", margin, l)

@@ -253,17 +253,18 @@ func TestNotifierDiscordPayloadAndSecretNeverLogged(t *testing.T) {
 	}
 }
 
-func TestNotifierErrorKinds(t *testing.T) {
+func TestNotifierReasons(t *testing.T) {
 	for _, c := range []struct {
 		err  error
 		want string
 	}{
-		{&HTTPStatusError{404}, "HTTPError"},
-		{fmt.Errorf("enveloppe : %w", &HTTPStatusError{500}), "HTTPError"},
-		{&url.Error{Op: "Post", URL: "https://secret/x", Err: errors.New("connection refused")}, "URLError"},
-		{errors.New("https://secret/x"), "errorString"},
+		{&HTTPStatusError{404}, "refusé par le serveur (HTTP 404)"},
+		{fmt.Errorf("enveloppe : %w", &HTTPStatusError{500}), "refusé par le serveur (HTTP 500)"},
+		{&url.Error{Op: "Post", URL: "https://secret/x", Err: errors.New("connection refused")}, "la connexion au serveur a échoué"},
+		{&url.Error{Op: "Post", URL: "https://secret/x", Err: os.ErrDeadlineExceeded}, "le serveur n'a pas répondu à temps"},
+		{errors.New("https://secret/x"), "envoi impossible"},
 	} {
-		if got := ErrorKind(c.err); got != c.want {
+		if got := Reason(c.err); got != c.want {
 			t.Errorf("%v : %s ; attendu %s", c.err, got, c.want)
 		}
 	}

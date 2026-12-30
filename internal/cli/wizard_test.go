@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Bloopps/dockbump/internal/dockerx"
@@ -64,7 +65,7 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	r.env.Stdin = lines("", "", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "", "")
 	r.run("init")
 	r.must("Adresse (Entrée : configurer plus tard) : ")
-	r.must("Le message de test n'a pas pu être envoyé")
+	r.must("⚠ Le message de test n'a pas pu être envoyé : la connexion au serveur a échoué.\n")
 	r.must("Autre adresse (Entrée : conserver celle-ci) : ")
 	if r.webhook() != url+"\n" {
 		t.Fatalf("la dernière adresse doit être gardée : %q", r.webhook())
@@ -76,7 +77,7 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	if r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("Entrée garde l'adresse : %q", r.webhook())
 	}
-	r.must("✓ adresse conservée")
+	r.must("⚠ adresse conservée, message de test non envoyé")
 	r.mustNot("Activer les notifications")
 	r = newInitRig(t)
 	r.env.Stdin = lines("", "", "", "", "")
@@ -191,8 +192,14 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 	}{{[]string{"o"}, true}, {[]string{"1"}, true}, {[]string{""}, false}, {[]string{"n"}, false}, {[]string{"peut-être", ""}, false}} {
 		r := newInitRig(t)
 		r.env.Stdin = lines(append(append([]string{"", "", ""}, c.answers...), "")...)
+		var mu sync.Mutex // les contrôles essaient deux adresses à la fois
 		var dialed []string
-		r.env.Dial = func(a string) error { dialed = append(dialed, a); return nil }
+		r.env.Dial = func(a string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			dialed = append(dialed, a)
+			return nil
+		}
 		if code := r.run("init"); code != 0 {
 			t.Fatalf("code %d\n%s", code, r.out)
 		}
@@ -323,11 +330,11 @@ func TestInitSaysThatWatchtowerIsRunning(t *testing.T) {
 	installEverything(r)
 	r.docker.reply["docker ps -q --no-trunc"] = dockerx.Result{Out: "a1\nb2\n"}
 	r.docker.reply["docker inspect --format {{.Name}} {{.Config.Image}} a1 b2"] = dockerx.Result{Out: "/tower ghcr.io/nicholas-fedor/watchtower:latest\n/web nginx:1\n"}
-	if code := r.run("init", "--yes"); code != 0 {
+	if code := r.run("init", "--yes", "--mode", "auto"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("⚠ Watchtower est également actif sur ce serveur")
-	r.must("\n     sudo docker stop tower\n")
+	r.must("⚠ Watchtower est actif sur ce serveur : il peut installer une version avant la fin du délai.")
+	r.must("\n     sudo docker update --restart=no tower\n     sudo docker stop tower\n") // « stop » seul : il redémarre avec le serveur
 }
 
 // « Me prévenir » vaut pour tout : un service réglé en auto par une version 0.1 ne le reste pas.
@@ -342,7 +349,7 @@ func TestInitNotifyLeavesNoServiceInAuto(t *testing.T) {
 			c.cur = min(reply, len(c.opts)-1)
 			return nil
 		}
-		if err := errors.Join(s.settle(), s.walk(s.askMode, s.askDelay, s.askHours)); err != nil {
+		if err := errors.Join(s.settle(), s.walk(s.askMode(), s.askDelay(), s.askHours())); err != nil {
 			t.Fatal(err)
 		}
 		if got := effective(b, b.subs[1]); got != want {
@@ -385,7 +392,7 @@ func TestInitAsksWhenToInstall(t *testing.T) {
 			}
 			return nil
 		}
-		err := errors.Join(s.settle(), s.walk(s.askMode, s.askDelay, s.askHours))
+		err := errors.Join(s.settle(), s.walk(s.askMode(), s.askDelay(), s.askHours()))
 		if delay := s.delay; (err != nil) != (c.pick == -2) || delay != "3d" || seen == nil || s.window != c.want || len(seen.opts) != c.opts {
 			t.Errorf("%s : délai %q, plage %q, question %+v, erreur %v", c.name, s.delay, s.window, seen, err)
 		}

@@ -33,13 +33,22 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   nouvelles versions ni leurs failles n'étaient annoncées. Dans une application déjà suivie, ils prennent son mode, y compris `auto`.
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
   prévient, ou elle est écartée si son tag ne fixe pas sa version.
-- `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
+- `init` refait : quatre questions numérotées (davantage selon vos réponses, et le total s'ajuste), aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
 - `init` : Échap revient à la question précédente, jusqu'à la première. Vos réponses sont proposées d'avance, et une réponse abandonnée ne laisse
   rien dans les réglages. Avant, il fallait quitter et tout recommencer.
 - `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.
-- `init` rappelle qu'un correctif de sécurité confirmé attend seulement 6 heures avant de s'installer, et non le délai choisi.
+- `init` rappelle que le correctif d'une faille grave ou critique attend seulement 6 heures avant de s'installer, et non le délai choisi.
+- `init` avertit dans le récapitulatif, avant l'accord, si ni les notifications ni la page web ne sont configurées.
+- `init` ne signale plus Watchtower que si une application s'installe automatiquement, et donne les commandes pour l'arrêter durablement. Avec
+  `docker stop` seul, il pouvait redémarrer avec le serveur.
+- `init` vérifie que systemd est en marche avant de poser ses questions. Avant, l'installation échouait en cours de route et laissait des fichiers.
+- `init` écrit en entier pourquoi une application ne peut pas être suivie, avec le dossier du fichier compose absent. S'il n'y en a aucune à
+  suivre, il donne les raisons et s'arrête.
+- `init` : sans accès à Internet, l'attente est annoncée et deux fois plus courte.
+- Une notification qui n'a pas pu partir dit pourquoi en clair (« refusé par le serveur (HTTP 404) ») au lieu de `HTTPError`. Dans `init`, une
+  adresse gardée malgré l'échec du message de test est signalée jusqu'à la fin, au lieu d'être annoncée comme configurée.
 - `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.
 - Nouvel habillage dans le terminal pour `init`, `check`, `run`, `edit` et `uninstall` : des cadres, l'avancement des questions, la ligne choisie
   surlignée, les touches utiles en bas, et des couleurs plus douces. `NO_COLOR` retire les couleurs et garde les cadres. Hors terminal (tube,

@@ -232,12 +232,12 @@ func TestLoginNeverShowsATokenAsTheAccount(t *testing.T) {
 func TestLoginTypedAtTheTerminal(t *testing.T) {
 	r := newRig(t, "[app]\n")
 	r.private = map[string]string{appImage: "moi:SECRET-bon"}
-	// un compte impossible, puis le bon ; un jeton refusé ramène à la question ; la suite laisse le compte vide, puis va au bout
-	asked, output := atTerminal(t, r, []int{0, 0, 0}, "moi:x", "moi", "SECRET-faux", "", "moi", "SECRET-bon")
+	// un compte impossible, puis le bon ; un jeton refusé, puis oublié, est redemandé seul
+	asked, output := atTerminal(t, r, []int{0}, "moi:x", "moi", "SECRET-faux", "", "SECRET-bon")
 	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), output())
 	}
-	if len(*asked) != 9 || !strings.Contains((*asked)[2], "ni espace ni") {
+	if len(*asked) != 6 || !strings.Contains((*asked)[2], "ni espace ni") {
 		t.Fatalf("écrans : %q", *asked)
 	}
 	if strings.Contains(output(), "SECRET") {
@@ -264,13 +264,13 @@ func TestInitNotesPrivateImagesThenAsksOnce(t *testing.T) {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	out := r.out.String()
-	note, first, ask := strings.Index(out, "image privée : connexion à ghcr.io nécessaire"), strings.Index(out, "Numéros, séparés"), strings.Index(out, "◆ Connexion à ghcr.io")
-	if note < 0 || note > first || ask < first || strings.Count(out, "◆ Connexion à") != 1 {
+	note, first, ask := strings.Index(out, "image privée : connexion à ghcr.io nécessaire"), strings.Index(out, "Numéros, séparés"), strings.Index(out, "◆ 2/5  Connexion à ghcr.io")
+	if note < 0 || note > first || ask < first || strings.Count(out, "  Connexion à ghcr.io\n") != 1 {
 		t.Fatalf("la mention précède la première question, la connexion la suit, une seule fois :\n%s", out)
 	}
 	for _, want := range []string{"Les images d'app et d'other sont privées, ou introuvables sur ghcr.io.", "Quel compte voulez-vous utiliser ?",
 		"1. moi\n", "2. Ajouter un compte\n", "3. Plus tard\n",
-		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/4  Quand une nouvelle version sort",
+		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 3/5  Quand une nouvelle version sort",
 		"   Connexion            ghcr.io, compte moi\n", "Connexion à ghcr.io enregistrée"} {
 		r.must(want)
 	}
@@ -300,7 +300,7 @@ func TestInitCopiesNoCredentialsWithoutAgreement(t *testing.T) {
 			t.Fatalf("%s : code %d, enregistré %q\n%s", name, code, r.logged("ghcr.io"), r.out)
 		}
 		if name == "--yes" {
-			r.mustNot("◆ Connexion à")
+			r.mustNot("  Connexion à ghcr.io\n")
 			r.must("ghcr.io, à configurer plus tard")
 			r.must("dockbump login ghcr.io")
 		}

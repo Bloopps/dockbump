@@ -209,7 +209,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		stacksTable(pal, cands, log)
 		r.env.IsTerminal = func(io.Reader) bool { return true }
 		r.env.ReadHidden = func(string) (string, error) { return "", nil }
-		if _, err := st.askAlert(); err != nil {
+		if err := st.alertQuestion(); err != nil {
 			t.Fatal(err)
 		}
 		_ = st.agree("Récapitulatif", "Installer ?", st.recap([]*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", true))
@@ -223,7 +223,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		keys(l, "m") // le délai ne se règle qu'en automatique
 		screen := strings.Join(l.lines(palette{}, w), "\n")
 		for _, k := range pickKeys {
-			if !strings.Contains(screen, k) {
+			if k = strings.Replace(k, "tout cocher", "tout décocher", 1); !strings.Contains(screen, k) {
 				t.Errorf("%d colonnes : touche %q absente\n%s", w, k, screen)
 			}
 		}
