@@ -199,6 +199,14 @@ func (n *loginNeed) what() string {
 	return plural(len(n.images), "l'image ", "les images ") + list + of[last]
 }
 
+// question : ce qui manque, et le choix à faire.
+func (n *loginNeed) question() []string {
+	what := []rune(n.what())
+	return []string{strings.ToUpper(string(what[:1])) + string(what[1:]) +
+		plural(len(n.images), " est privée, ou introuvable sur ", " sont privées, ou introuvables sur ") + n.host + ".",
+		"Avec quel compte " + plural(len(n.images), "la", "les") + " lire ?"}
+}
+
 func (n *loginNeed) problem() string {
 	return "dockbump ne peut pas lire " + n.what() + " : " +
 		plural(len(n.images), "elle est privée, ou introuvable sur ", "elles sont privées, ou introuvables sur ") + n.host + "."
@@ -236,18 +244,29 @@ func (l login) account() string {
 	return textutil.CleanText(l.user, 60)
 }
 
-// offer : une connexion du serveur, parmi les réponses proposées : le compte du registre d'abord, puis l'utilisateur du serveur.
-func (l login) offer() reply {
-	from, name := textutil.CleanText(l.from, 32), l.account()
-	switch {
-	case from == "" && name == "": // saisie avant de revenir en arrière
-		return reply{"Garder la connexion saisie", "déjà vérifiée"}
-	case from == "":
-		return reply{"Garder le compte " + name, "connexion déjà vérifiée"}
-	case name != "":
-		return reply{"Utiliser le compte " + name, "enregistré sur ce serveur par " + from}
+// where : « ghcr.io, compte exemple ».
+func (l login) where() string {
+	if name := l.account(); name != "" {
+		return l.host + ", compte " + name
 	}
-	return reply{"Utiliser la connexion de " + from, "déjà enregistrée sur ce serveur"}
+	return l.host
+}
+
+// offers : les comptes proposés, par leur nom. L'utilisateur du serveur n'est cité que s'il faut distinguer deux connexions du même nom.
+func offers(saved []login) []reply {
+	var out []reply
+	for _, l := range saved {
+		o := reply{l.account(), "compte déjà connecté sur ce serveur"}
+		switch {
+		case l.from == "": // saisi avant de revenir en arrière
+			o = reply{cmp.Or(o.label, "Compte saisi"), "compte déjà vérifié"}
+		case slices.ContainsFunc(saved, func(x login) bool { return x.from != "" && x.from != l.from && x.account() == l.account() }):
+			o.note += " (" + textutil.CleanText(l.from, 32) + ")"
+		}
+		o.label = cmp.Or(o.label, "Compte enregistré")
+		out = append(out, o)
+	}
+	return out
 }
 
 // saveLogin range la connexion dans le config.json de l'outil (600, dossier 700), à côté de celles qui y sont déjà.
@@ -481,18 +500,15 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 		}
 	}
 	other := len(saved) > 0
-	why := "dockbump lit déjà les images de " + n.host + ". Une nouvelle connexion remplacera l'actuelle."
+	why := []string{"dockbump lit déjà les images de " + n.host + ". Le compte choisi remplacera l'actuel."}
 	if len(n.images) > 0 {
-		why = n.problem()
+		why = n.question()
 	}
+	start := c.env.shown
 	for {
 		mark := c.env.shown
-		q := &choice{step: c.step, back: c.back, label: "Connexion", title: "Connexion à " + n.host,
-			text: []string{why, "La connexion est vérifiée aussitôt. Elle n'est gardée que si dockbump peut lire ces images."}}
-		for _, l := range saved {
-			q.opts = append(q.opts, l.offer())
-		}
-		q.opts = append(q.opts, reply{label: map[bool]string{true: "Saisir un autre jeton", false: "Saisir un jeton"}[other]}, skip)
+		q := &choice{step: c.step, back: c.back, label: "Connexion", title: "Connexion à " + n.host, text: why}
+		q.opts = append(offers(saved), reply{map[bool]string{true: "Un autre compte", false: "Saisir un compte"}[other], "avec un jeton d'accès"}, skip)
 		if q.cur = cur; c.later {
 			q.cur = len(q.opts) - 1
 		}
@@ -529,6 +545,9 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 		if p.tty && (known || c.env.AskSecret != nil) {
 			c.erase()
 		}
+		if p.tty { // le résultat remplace la réponse, le compte saisi et l'échec d'avant
+			c.env.rewind(start)
+		}
 		if err != nil {
 			p.para(p.warn("⚠")+" ", err.Error(), nil, c.log)
 			if known {
@@ -537,15 +556,19 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 			other = true
 			continue
 		}
-		c.accepted(n, left)
+		c.accepted(n, *l, left)
 		return l, nil
 	}
 }
 
 // accepted dit ce que la connexion permet de lire, et ce qui reste illisible.
-func (c *connector) accepted(n *loginNeed, left []string) {
+func (c *connector) accepted(n *loginNeed, l login, left []string) {
 	p := c.pal
 	switch {
+	case p.tty:
+		for _, line := range p.answered("Connexion", l.where()+", vérifiée") {
+			c.log(line)
+		}
 	case len(left) == 0 && len(n.images) > 0:
 		p.para(p.ok("✓")+" ", "Connexion réussie : "+n.what()+plural(len(n.images), " est lisible.", " sont lisibles."), nil, c.log)
 	default:
@@ -649,7 +672,7 @@ func loginCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		c.accepted(need, left)
+		c.accepted(need, *l, left)
 	}
 	if g.dryRun {
 		log("Simulation : la connexion n'a pas été enregistrée.")
@@ -737,9 +760,16 @@ func (s *setup) askLogin(host string, step func() progress, apps func() []appIma
 		c := s.connector(step())
 		before, answered := s.known[host]
 		c.kept, c.later = before, answered && before == nil
-		l, err := c.ask(needs[i], allImages(all, host), reply{"Plus tard", "ces images ne seront pas vérifiées"})
+		start := s.env.shown
+		l, err := c.ask(needs[i], allImages(all, host), reply{"Plus tard", plural(len(needs[i].images), "l'image ne sera pas vérifiée", "les images ne seront pas vérifiées")})
 		if err != nil {
 			return true, err
+		}
+		if l == nil && s.pal.tty { // la réponse, avec le nom du registre
+			s.env.rewind(start)
+			for _, line := range s.pal.answered("Connexion", host+", à configurer plus tard") {
+				s.log(line)
+			}
 		}
 		if s.known == nil {
 			s.known = map[string]*login{}

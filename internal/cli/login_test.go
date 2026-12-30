@@ -188,19 +188,19 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), output())
 	}
-	byUbuntu, byRoot := "Utiliser le compte moi enregistré sur ce serveur par ubuntu", "Utiliser le compte moi enregistré sur ce serveur par root"
-	want := [][]string{{byUbuntu, byRoot, "Saisir un autre jeton", "Annuler"}, {byRoot, "Saisir un autre jeton", "Annuler"}}
+	const alone, other = "moi compte déjà connecté sur ce serveur", "Un autre compte avec un jeton d'accès"
+	want := [][]string{{alone + " (ubuntu)", alone + " (root)", other, "Annuler"}, {alone, other, "Annuler"}}
 	if !reflect.DeepEqual(offers, want) || len(*asked) != 0 {
 		t.Fatalf("choix proposés : %q", offers)
 	}
-	mustHave(t, output(), "Connexion refusée par ghcr.io", "Connexion réussie : l'image d'app est lisible.", "Connexion à ghcr.io enregistrée.")
+	mustHave(t, output(), "Connexion refusée par ghcr.io", "✓ Connexion            ghcr.io, compte moi, vérifiée", "Connexion à ghcr.io enregistrée.")
 	if strings.Contains(output(), "SECRET") {
 		t.Fatal("jeton affiché")
 	}
 	// la connexion en place n'est pas proposée ; annuler ne change rien
 	before, _ := os.ReadFile(r.credsFile())
 	offers, replies = nil, []int{2}
-	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{byUbuntu, "Saisir un autre jeton", "Annuler"}}) {
+	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{alone, other, "Annuler"}}) {
 		t.Fatalf("code %d, choix %q", code, offers)
 	}
 	if after, _ := os.ReadFile(r.credsFile()); string(after) != string(before) {
@@ -220,7 +220,7 @@ func TestLoginNeverShowsATokenAsTheAccount(t *testing.T) {
 		if code := r.run("init"); code != 0 || r.logged("ghcr.io") != user+":SECRET-bon" {
 			t.Fatalf("%s : code %d\n%s", user, code, r.out)
 		}
-		r.must("1. Utiliser la connexion de ubuntu (déjà enregistrée sur ce serveur)")
+		r.must("1. Compte enregistré (compte déjà connecté sur ce serveur)")
 		r.must("   Connexion            ghcr.io\n")
 		r.mustNot(user)
 		r.noSecret()
@@ -269,8 +269,8 @@ func TestInitNotesPrivateImagesThenAsksOnce(t *testing.T) {
 	if note < 0 || note > first || ask < first || strings.Count(out, "◆ Connexion à") != 1 {
 		t.Fatalf("la mention précède la première question, la connexion la suit, une seule fois :\n%s", out)
 	}
-	for _, want := range []string{"dockbump ne peut pas lire les images d'app et d'other : elles sont privées, ou\n",
-		"1. Utiliser le compte moi (enregistré sur ce serveur par ubuntu)", "2. Saisir un autre jeton", "3. Plus tard",
+	for _, want := range []string{"Les images d'app et d'other sont privées, ou introuvables sur ghcr.io.", "Avec quel compte les lire ?",
+		"1. moi (compte déjà connecté sur ce serveur)", "2. Un autre compte (avec un jeton d'accès)", "3. Plus tard (les images ne seront pas vérifiées)",
 		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/4  Quand une nouvelle version sort",
 		"   Connexion            ghcr.io, compte moi\n", "Connexion à ghcr.io enregistrée"} {
 		r.must(want)

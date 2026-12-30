@@ -279,8 +279,7 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
 	}
-	mustHave(t, screen(), "✓ Connexion            Garder le compte moi")
-	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Contains(got, "SECRET") || strings.Count(got, "Connexion réussie") != 1 {
+	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Contains(got, "SECRET") || strings.Count(got, "✓ Connexion            ghcr.io, compte moi, vérifiée\n") != 1 {
 		t.Fatalf("écran :\n%s", got)
 	}
 
@@ -291,8 +290,46 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
 	}
-	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Count(got, "✓ Connexion  ") != 1 {
+	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Count(got, "✓ Connexion            ghcr.io, à configurer plus tard\n") != 1 {
 		t.Fatalf("écran :\n%s", got)
+	}
+
+	r = privateRig(t)
+	r.vars["SUDO_USER"] = "" // un refus reste affiché jusqu'à la réponse suivante, sans ce qui avait été saisi
+	refused := ""
+	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, "SECRET-faux"},
+		turn{qConnect, 0}, turn{account, "moi"}, turn{token, "SECRET-bon"}, turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+	choose := r.env.Choose
+	r.env.Choose = func(p palette, c *choice) error {
+		if c.title == qConnect {
+			refused = screen()
+		}
+		return choose(p, c)
+	}
+	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
+		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
+	}
+	if !strings.Contains(refused, "⚠ Connexion refusée par ghcr.io") || strings.Contains(refused, "✓ Compte ") || strings.Contains(screen(), "refusée") {
+		t.Fatalf("après le refus :\n%s\n--- à la fin :\n%s", refused, screen())
+	}
+}
+
+// Les comptes proposés : leur nom d'abord ; l'utilisateur du serveur seulement s'il y a deux connexions du même nom.
+func TestOffers(t *testing.T) {
+	const here = "compte déjà connecté sur ce serveur"
+	for _, c := range []struct {
+		saved []login
+		want  []reply
+	}{
+		{[]login{{user: "moi", from: "ubuntu"}}, []reply{{"moi", here}}},
+		{[]login{{user: "moi", from: "ubuntu"}, {user: "lui", from: "root"}}, []reply{{"moi", here}, {"lui", here}}},
+		{[]login{{user: "moi", from: "ubuntu"}, {user: "moi", from: "root"}}, []reply{{"moi", here + " (ubuntu)"}, {"moi", here + " (root)"}}},
+		{[]login{{user: "moi"}, {user: "moi", from: "root"}}, []reply{{"moi", "compte déjà vérifié"}, {"moi", here}}},
+		{[]login{{user: "ghp_x"}, {user: "ghp_y", from: "root"}}, []reply{{"Compte saisi", "compte déjà vérifié"}, {"Compte enregistré", here}}},
+	} {
+		if got := offers(c.saved); !slices.Equal(got, c.want) {
+			t.Errorf("%+v : %q", c.saved, got)
+		}
 	}
 }
 

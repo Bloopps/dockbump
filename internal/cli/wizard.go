@@ -596,11 +596,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 		row("Services non suivis", strings.Join(skipped, ", "))
 	}
 	for _, l := range s.logins {
-		at := l.host
-		if name := l.account(); name != "" {
-			at += ", compte " + name
-		}
-		row("Connexion", at)
+		row("Connexion", l.where())
 	}
 	for _, n := range s.unread {
 		row("Connexion", n.host+", à configurer plus tard")
