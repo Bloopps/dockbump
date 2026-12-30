@@ -305,8 +305,6 @@ func shortReason(excluded string) string {
 		return "image locale"
 	case strings.Contains(r, "watchtower"):
 		return "outil de mise à jour"
-	case strings.Contains(r, "socket"):
-		return "proxy d'accès à Docker"
 	}
 	return firstClause(excluded)
 }

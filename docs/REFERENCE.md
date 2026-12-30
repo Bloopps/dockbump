@@ -405,7 +405,7 @@ aucun n'est mis à jour et l'erreur dit d'écrire ces réglages dans `[applicati
 **Exclus d'office**, avec la raison affichée par `list`, `check` et `init` :
 
 - base de données dont le tag ne fixe pas la série, ou dont le compose a changé (voir « Bases de données ») ;
-- Watchtower et les proxys du socket Docker ;
+- Watchtower, qui met déjà à jour des conteneurs ;
 - images construites localement (`build` dans le compose, ou image sans empreinte de registre) ; avec le stockage d'images
   containerd, une image construite sur l'hôte porte aussi une empreinte : si le registre ne la connaît pas, Docker dit si elle a été construite
   ici (Docker 29 et plus). Sinon, elle est « image introuvable », avec la commande de connexion : « Service non vérifié », dit une fois, pas une

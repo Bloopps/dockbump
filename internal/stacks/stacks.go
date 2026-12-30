@@ -511,14 +511,10 @@ func Watchtowers(run dockerx.Runner) []string {
 	return out
 }
 
-// roleExclusion : Watchtower, proxy du socket Docker (nom de l'image, dernier segment).
+// roleExclusion : Watchtower seulement (nom de l'image, dernier segment). Deux outils ne mettent pas à jour les mêmes conteneurs.
 func roleExclusion(image string) string {
-	last := shortImage(image)
-	switch {
-	case last == "watchtower":
+	if shortImage(image) == "watchtower" {
 		return "Watchtower : cet outil met déjà à jour des conteneurs"
-	case strings.Contains(last, "socket-proxy"):
-		return "proxy du socket Docker : à mettre à jour à la main"
 	}
 	return ""
 }
