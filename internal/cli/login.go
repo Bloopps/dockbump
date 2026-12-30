@@ -252,18 +252,16 @@ func (l login) where() string {
 	return l.host
 }
 
-// offers : les comptes proposés, par leur nom. L'utilisateur du serveur n'est cité que s'il faut distinguer deux connexions du même nom.
+// offers : les comptes proposés, par leur nom seul. D'où vient une connexion n'est dit que si deux ont le même nom.
 func offers(saved []login) []reply {
 	var out []reply
-	for _, l := range saved {
-		o := reply{l.account(), "compte déjà connecté sur ce serveur"}
-		switch {
-		case l.from == "": // saisi avant de revenir en arrière
-			o = reply{cmp.Or(o.label, "Compte saisi"), "compte déjà vérifié"}
-		case slices.ContainsFunc(saved, func(x login) bool { return x.from != "" && x.from != l.from && x.account() == l.account() }):
-			o.note += " (" + textutil.CleanText(l.from, 32) + ")"
+	for i, l := range saved {
+		o := reply{label: cmp.Or(l.account(), "Compte enregistré")}
+		if slices.ContainsFunc(slices.Delete(slices.Clone(saved), i, i+1), func(x login) bool { return x.account() == l.account() }) {
+			if o.note = "connexion de " + textutil.CleanText(l.from, 32); l.from == "" { // saisie avant de revenir en arrière
+				o.note = "connexion saisie"
+			}
 		}
-		o.label = cmp.Or(o.label, "Compte enregistré")
 		out = append(out, o)
 	}
 	return out
@@ -499,7 +497,6 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 			saved, cur = slices.Insert(saved, 0, *c.kept), 0
 		}
 	}
-	other := len(saved) > 0
 	why := []string{"dockbump lit déjà les images de " + n.host + ". Le compte choisi remplacera l'actuel."}
 	if len(n.images) > 0 {
 		why = n.question()
@@ -508,7 +505,7 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 	for {
 		mark := c.env.shown
 		q := &choice{step: c.step, back: c.back, label: "Connexion", title: "Connexion à " + n.host, text: why}
-		q.opts = append(offers(saved), reply{map[bool]string{true: "Un autre compte", false: "Saisir un compte"}[other], "avec un jeton d'accès"}, skip)
+		q.opts = append(offers(saved), reply{label: "Ajouter un compte"}, skip)
 		if q.cur = cur; c.later {
 			q.cur = len(q.opts) - 1
 		}
@@ -553,7 +550,6 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 			if known {
 				saved = slices.Delete(slices.Clone(saved), q.cur, q.cur+1)
 			}
-			other = true
 			continue
 		}
 		c.accepted(n, *l, left)
@@ -761,7 +757,7 @@ func (s *setup) askLogin(host string, step func() progress, apps func() []appIma
 		before, answered := s.known[host]
 		c.kept, c.later = before, answered && before == nil
 		start := s.env.shown
-		l, err := c.ask(needs[i], allImages(all, host), reply{"Plus tard", plural(len(needs[i].images), "l'image ne sera pas vérifiée", "les images ne seront pas vérifiées")})
+		l, err := c.ask(needs[i], allImages(all, host), reply{label: "Plus tard"})
 		if err != nil {
 			return true, err
 		}

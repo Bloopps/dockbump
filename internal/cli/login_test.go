@@ -188,8 +188,7 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), output())
 	}
-	const alone, other = "moi compte déjà connecté sur ce serveur", "Un autre compte avec un jeton d'accès"
-	want := [][]string{{alone + " (ubuntu)", alone + " (root)", other, "Annuler"}, {alone, other, "Annuler"}}
+	want := [][]string{{"moi connexion de ubuntu", "moi connexion de root", "Ajouter un compte", "Annuler"}, {"moi", "Ajouter un compte", "Annuler"}}
 	if !reflect.DeepEqual(offers, want) || len(*asked) != 0 {
 		t.Fatalf("choix proposés : %q", offers)
 	}
@@ -200,7 +199,7 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	// la connexion en place n'est pas proposée ; annuler ne change rien
 	before, _ := os.ReadFile(r.credsFile())
 	offers, replies = nil, []int{2}
-	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{alone, other, "Annuler"}}) {
+	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{"moi", "Ajouter un compte", "Annuler"}}) {
 		t.Fatalf("code %d, choix %q", code, offers)
 	}
 	if after, _ := os.ReadFile(r.credsFile()); string(after) != string(before) {
@@ -220,7 +219,7 @@ func TestLoginNeverShowsATokenAsTheAccount(t *testing.T) {
 		if code := r.run("init"); code != 0 || r.logged("ghcr.io") != user+":SECRET-bon" {
 			t.Fatalf("%s : code %d\n%s", user, code, r.out)
 		}
-		r.must("1. Compte enregistré (compte déjà connecté sur ce serveur)")
+		r.must("1. Compte enregistré\n")
 		r.must("   Connexion            ghcr.io\n")
 		r.mustNot(user)
 		r.noSecret()
@@ -270,7 +269,7 @@ func TestInitNotesPrivateImagesThenAsksOnce(t *testing.T) {
 		t.Fatalf("la mention précède la première question, la connexion la suit, une seule fois :\n%s", out)
 	}
 	for _, want := range []string{"Les images d'app et d'other sont privées, ou introuvables sur ghcr.io.", "Avec quel compte les lire ?",
-		"1. moi (compte déjà connecté sur ce serveur)", "2. Un autre compte (avec un jeton d'accès)", "3. Plus tard (les images ne seront pas vérifiées)",
+		"1. moi\n", "2. Ajouter un compte\n", "3. Plus tard\n",
 		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/4  Quand une nouvelle version sort",
 		"   Connexion            ghcr.io, compte moi\n", "Connexion à ghcr.io enregistrée"} {
 		r.must(want)

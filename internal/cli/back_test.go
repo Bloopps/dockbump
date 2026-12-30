@@ -314,18 +314,17 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	}
 }
 
-// Les comptes proposés : leur nom d'abord ; l'utilisateur du serveur seulement s'il y a deux connexions du même nom.
+// Les comptes proposés : une simple liste de noms ; d'où vient la connexion, seulement si deux ont le même nom.
 func TestOffers(t *testing.T) {
-	const here = "compte déjà connecté sur ce serveur"
 	for _, c := range []struct {
 		saved []login
 		want  []reply
 	}{
-		{[]login{{user: "moi", from: "ubuntu"}}, []reply{{"moi", here}}},
-		{[]login{{user: "moi", from: "ubuntu"}, {user: "lui", from: "root"}}, []reply{{"moi", here}, {"lui", here}}},
-		{[]login{{user: "moi", from: "ubuntu"}, {user: "moi", from: "root"}}, []reply{{"moi", here + " (ubuntu)"}, {"moi", here + " (root)"}}},
-		{[]login{{user: "moi"}, {user: "moi", from: "root"}}, []reply{{"moi", "compte déjà vérifié"}, {"moi", here}}},
-		{[]login{{user: "ghp_x"}, {user: "ghp_y", from: "root"}}, []reply{{"Compte saisi", "compte déjà vérifié"}, {"Compte enregistré", here}}},
+		{[]login{{user: "moi", from: "ubuntu"}}, []reply{{"moi", ""}}},
+		{[]login{{user: "moi", from: "ubuntu"}, {user: "lui", from: "root"}}, []reply{{"moi", ""}, {"lui", ""}}},
+		{[]login{{user: "moi", from: "ubuntu"}, {user: "moi", from: "root"}}, []reply{{"moi", "connexion de ubuntu"}, {"moi", "connexion de root"}}},
+		{[]login{{user: "moi"}, {user: "moi", from: "root"}}, []reply{{"moi", "connexion saisie"}, {"moi", "connexion de root"}}},
+		{[]login{{user: "ghp_x", from: "root"}}, []reply{{"Compte enregistré", ""}}},
 	} {
 		if got := offers(c.saved); !slices.Equal(got, c.want) {
 			t.Errorf("%+v : %q", c.saved, got)
