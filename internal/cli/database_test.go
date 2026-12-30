@@ -23,7 +23,7 @@ func TestInitAutomaticLeavesTheDatabasesInNotify(t *testing.T) {
 	r.screens(func(l *pickList) {
 		keys(l, "\x1b[C")
 		mustHave(t, strings.Join(l.lines(palette{}, 0), "\n"), "[x] db", "base de données")
-	}, nil, 1, 1, 0, 1) // tout automatique, 3 jours, à toute heure, pas de page
+	}, nil, 1, 1, 0, byNothing) // tout automatique, 3 jours, à toute heure
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -39,35 +39,43 @@ func TestInitAutomaticLeavesTheDatabasesInNotify(t *testing.T) {
 	}
 }
 
-// Dans la liste détaillée, m met une base en auto, à son nom ; et l'en retire.
+// Dans la liste détaillée, Espace met une base en auto, à son nom ; et l'en retire.
 func TestPickListPutsADatabaseInAutoByName(t *testing.T) {
 	l := newPickList(describeCandidates(withDatabases()), defaultDelay)
 	notes, alone := l.rows[0], l.rows[1]
-	keys(l, "m", "\x1b[C", "\x1b[B") // la pile en auto, ouverte, sur la base
+	keys(l, " ", "\x1b[C", "\x1b[B") // la pile en auto, ouverte, sur la base
 	if effective(notes, notes.subs[0]) != "notify" || !notes.hasAuto() {
 		t.Fatal("la base n'hérite pas de l'auto de sa pile")
 	}
-	keys(l, "m")
+	keys(l, " ")
 	if effective(notes, notes.subs[0]) != "auto" {
-		t.Fatal("m sur la base")
+		t.Fatal("Espace sur la base")
 	}
 	if got := initText(l.rows, "2026-01-01", "3d", "", ""); !strings.Contains(got, "[notes.db]\nmode = \"auto\"\n") {
 		t.Fatalf("à son nom :\n%s", got)
 	}
-	keys(l, "m", "m") // ne rien faire, puis prévenir : comme sans réglage
+	keys(l, " ") // prévenir : comme sans réglage
 	if notes.subs[0].mode != "" {
 		t.Fatalf("mode %q", notes.subs[0].mode)
 	}
 	if alone.hasAuto() {
 		t.Fatal("rien en auto")
 	}
-	keys(l, "\x1b[B", "\x1b[B", "m") // une pile faite d'une seule base
+	keys(l, "\x1b[B", "\x1b[B", " ") // une pile faite d'une seule base
 	if !alone.hasAuto() || !strings.Contains(initText(l.rows, "2026-01-01", "3d", "", ""), "[seule.db]\nmode = \"auto\"\n") {
-		t.Fatalf("m vaut pour la base, à son nom : %+v", *alone.subs[0])
+		t.Fatalf("Espace vaut pour la base, à son nom : %+v", *alone.subs[0])
 	}
-	keys(l, "m")
+	keys(l, " ")
 	if alone.hasAuto() || alone.subs[0].mode != "" {
-		t.Fatal("m l'en retire")
+		t.Fatal("Espace l'en retire")
+	}
+	notes.subs[1].follow = false // de notes, seule la base est suivie : le réglage de la pile vaut donc pour elle
+	keys(l, "\x1b[A", "\x1b[A", "\x1b[A", " ", " ")
+	if notes.setMode("auto", false); notes.hasAuto() || notes.mode != "notify" {
+		t.Fatalf("« tout automatique » ne vaut pas pour elle : %q, %+v", notes.mode, *notes.subs[0])
+	}
+	if notes.setMode("auto", true); !notes.hasAuto() {
+		t.Fatal("choisi pour elle : elle s'installe automatiquement")
 	}
 }
 

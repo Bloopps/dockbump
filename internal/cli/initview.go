@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -380,18 +382,8 @@ func parseModes(a string, chosen []int) (map[int]string, string, bool) {
 	return out, "", true
 }
 
-// delayChoicesAnd : les délais de byDelay, du plus court au plus long (ceux de delayChoices d'abord).
-func delayChoicesAnd(byDelay map[string][]string) []string {
-	var out []string
-	for _, d := range delayChoices {
-		if byDelay[d] != nil {
-			out = append(out, d)
-		}
-	}
-	for d := range byDelay {
-		if !slices.Contains(out, d) {
-			out = append(out, d)
-		}
-	}
-	return out
+// delaysOf : les délais de ces groupes, du plus court au plus long.
+func delaysOf(groups map[string][]string) []string {
+	long := func(d string) int64 { n, _ := textutil.ParseDuration(d); return n }
+	return slices.SortedFunc(maps.Keys(groups), func(a, b string) int { return cmp.Or(cmp.Compare(long(a), long(b)), cmp.Compare(a, b)) })
 }

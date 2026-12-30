@@ -16,7 +16,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   nouveau n'est proposé que si le registre le connaît.
 - Réglage `lecture_github` : l'intervalle entre deux lectures des failles et des notes de version sur GitHub, `1h` par défaut. Si vos applications
   demandent plus de requêtes que GitHub n'en accepte, `check` et une notification unique conseillent un intervalle, `edit` l'affiche à côté du
-  réglage, et `init` le propose dès l'installation.
+  réglage, et `init` le règle dès l'installation.
 - Images privées : `init` les reconnaît avant la première question, les signale dans la liste des applications et propose de se connecter à leur
   registre. `add` et `edit` font de même quand on commence à suivre une application. Si le serveur est déjà connecté avec `docker login`, dockbump
   propose de reprendre cette connexion et affiche le nom du compte. Elle n'est enregistrée que si les images sont vraiment lisibles.
@@ -33,9 +33,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   nouvelles versions ni leurs failles n'étaient annoncées. Dans une application déjà suivie, ils prennent son mode, y compris `auto`.
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
   prévient, ou elle est écartée si son tag ne fixe pas sa version.
-- `init` refait : quatre questions numérotées (davantage selon vos réponses, et le total s'ajuste), aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
-  seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
-  vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+- `init` refait : trois questions, les applications à suivre, le traitement des nouvelles versions et la façon de vous prévenir. D'autres s'ajoutent
+  selon vos réponses, et le total s'ajuste. On répond avec les flèches et Entrée, puis viennent un récapitulatif et un seul accord. Rien n'est écrit
+  ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+- `init`, « Choisir pour chaque application » : la liste ne reprend que les applications choisies. Espace passe de « Prévenir » à « Installer », et le
+  récapitulatif donne le délai de chacune. Pour ignorer une application, il suffit de la décocher dans la première liste.
 - `init` : Échap revient à la question précédente, jusqu'à la première. Vos réponses sont proposées d'avance, et une réponse abandonnée ne laisse
   rien dans les réglages. Avant, il fallait quitter et tout recommencer.
 - `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.

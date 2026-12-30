@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ type choice struct {
 	text  []string
 	body  []string // lignes déjà mises en forme, montrées avec la question : le récapitulatif
 	opts  []reply
+	said  map[int]string // la réponse telle qu'elle reste à l'écran, quand son libellé n'y suffit pas
 	cur   int
 	done  bool // écran final : la question et la réponse, seulement
 	low   bool // terminal peu haut
@@ -27,6 +29,9 @@ type reply struct{ label, note string }
 func yesNo(title string, def int, text ...string) *choice {
 	return &choice{title: title, text: text, opts: []reply{{label: "Oui"}, {label: "Non"}}, cur: def}
 }
+
+// answer : la réponse donnée, telle qu'elle reste à l'écran.
+func (c *choice) answer() string { return cmp.Or(c.said[c.cur], c.opts[c.cur].label) }
 
 func (c *choice) key(k string) int {
 	switch k {
@@ -99,13 +104,13 @@ func (c *choice) lines(p palette, width int) []string {
 	switch {
 	case !c.done:
 	case !p.frame:
-		return []string{fit(p.title(c.step.numbered(c.title), ""), "", width), fit(p.answer(c.opts[c.cur].label), "", width)}
+		return []string{fit(p.title(c.step.numbered(c.title), ""), "", width), fit(p.answer(c.answer()), "", width)}
 	case c.body != nil:
 		return c.card(p)
 	case c.label == "":
 		return nil
 	default:
-		return p.answered(c.label, c.opts[c.cur].label)
+		return p.answered(c.label, c.answer())
 	}
 	out := c.intro(p, width)
 	w := 0
@@ -175,7 +180,7 @@ func (c *choice) ask(env *Env, p palette, pr *prompter, log func(string)) error 
 		}
 		log("   Réponse non valide : un numéro entre 1 et " + strconv.Itoa(len(c.opts)) + ".")
 	}
-	log(p.answer(c.opts[c.cur].label))
+	log(p.answer(c.answer()))
 	return nil
 }
 

@@ -22,8 +22,8 @@ import (
 )
 
 // Le déroulé d'init. Première fois (ou --force) : quelques questions numérotées, un récapitulatif, une confirmation ; rien n'est
-// écrit ni installé avant. Ensuite : seulement ce qui manque (alertes, passage automatique, page). --yes ne pose aucune question
-// et n'active rien.
+// écrit ni installé avant. Ensuite : seulement ce qui manque (passage automatique, notifications, page, connexions). --yes ne pose aucune
+// question et n'active rien.
 
 // setup : tout ce qu'une installation doit savoir, puis les réponses.
 type setup struct {
@@ -46,11 +46,10 @@ type setup struct {
 	back         bool              // une question a déjà été posée : Échap y revient
 	last         map[string]string // la réponse donnée à chaque question, proposée d'avance si l'on y revient
 
-	// applications : toutes, la liste où les choisir, celles qui sont suivies, celles à régler une par une
+	// applications : toutes, la liste où les choisir, celles qui sont suivies
 	cands  []*candidate
 	list   *pickList
 	chosen []*candidate
-	rows   []*candidate
 	// start remet les modes et les délais d'origine ; own, ceux réglés application par application
 	start, own func()
 	kind       int    // ce qui a été choisi pour les nouvelles versions
@@ -60,10 +59,12 @@ type setup struct {
 	oldWindow  string // la plage horaire de la version 0.1
 
 	// réponses
+	tell  int            // comment être prévenu : byMessage, byPage…
 	alert *webhookAnswer // nil : plus tard, ou déjà réglé
+	typed *webhookAnswer // l'adresse déjà saisie, reprise si l'on revient sur sa question
 	timer bool
 	page  bool
-	// github : intervalle de lecture de GitHub ("" : celui par défaut, qui suffit presque toujours)
+	// github : intervalle de lecture de GitHub, calculé ("" : celui par défaut, qui suffit presque toujours)
 	github string
 	// window : plage horaire des installations automatiques ("" : à toute heure)
 	window string
@@ -271,13 +272,43 @@ func (s *setup) wantsPage() bool {
 
 // ── questions ──
 
-// askAlert demande l'adresse des alertes et envoie un message de test ; elle n'est enregistrée qu'à l'installation, et jamais
-// affichée. Entrée : plus tard, ou garder celle déjà saisie quand on y revient.
-func (s *setup) askAlert() question {
-	return question{wanted: sync.OnceValue(s.wantsAlert), put: s.alertQuestion}
+// Comment être prévenu, dans l'ordre des réponses de meansQuestion.
+const (
+	byMessage = iota
+	byPage
+	byBoth
+	byNothing
+)
+
+// askTold : comment être prévenu des nouvelles versions. Si les messages et la page manquent tous les deux, une question les réunit, suivie de
+// l'adresse des messages s'ils sont choisis ; s'il n'en manque qu'un, la question ne porte que sur lui.
+func (s *setup) askTold() []question {
+	alert, page := sync.OnceValue(s.wantsAlert), sync.OnceValue(s.wantsPage)
+	return []question{
+		{wanted: func() bool { return alert() && page() }, put: s.meansQuestion},
+		{wanted: func() bool { return alert() && (!page() || s.tell == byMessage || s.tell == byBoth) }, reset: func() { s.alert = nil }, put: s.alertQuestion},
+		{wanted: func() bool { return page() && !alert() }, put: s.pageQuestion},
+	}
 }
 
+func (s *setup) meansQuestion() error {
+	c := &choice{step: s.step(), label: "Pour vous prévenir", title: "Comment vous prévenir ?",
+		text: []string{"La page web n'a pas de mot de passe : tout appareil de votre réseau local peut la consulter."},
+		opts: []reply{{"Par un message", "Discord, ntfy ou autre"}, {"Sur une page web", ""}, {"Les deux", ""}, {"Plus tard", ""}},
+		said: map[int]string{byBoth: "Par un message et sur une page web"}}
+	if err := s.ask(c); err != nil {
+		return err
+	}
+	s.tell = c.cur
+	s.page = s.tell == byPage || s.tell == byBoth
+	return nil
+}
+
+// alertQuestion demande l'adresse des messages et en envoie un de test ; elle n'est enregistrée qu'à l'installation, et jamais
+// affichée. Entrée : plus tard, ou garder celle déjà saisie quand on y revient.
 func (s *setup) alertQuestion() error {
+	s.alert = s.typed
+	defer func() { s.typed = s.alert }()
 	const title, what, then = "Notifications", "Adresse du webhook qui recevra les messages : Discord, ntfy ou autre.", "Un message de test est envoyé aussitôt."
 	if s.pal.tty && s.env.AskSecret != nil {
 		return s.askAlertScreen(&secretInput{step: s.step(), label: "Notifications", title: title, hint: "adresse du webhook",
@@ -396,15 +427,13 @@ func (s *setup) askAlertScreen(in *secretInput) error {
 
 func formatName(format string) string { return notify.FormatName(format) }
 
-// askPage : la page n'a pas de mot de passe, elle n'est activée que sur un « oui ».
-func (s *setup) askPage() question {
-	return question{wanted: sync.OnceValue(s.wantsPage), reset: func() { s.page = false }, put: func() error {
-		c := yesNo("Activer la page web ?", 1, "Elle affiche l'état des mises à jour et ne permet aucune action. Elle n'a pas de mot de passe : tout appareil de votre réseau local peut la consulter.")
-		c.step, c.label = s.step(), "Page web"
-		err := s.ask(c)
-		s.page = err == nil && c.cur == 0
-		return err
-	}}
+// pageQuestion : la page seule. Elle n'a pas de mot de passe : elle n'est activée que sur un « oui ».
+func (s *setup) pageQuestion() error {
+	c := yesNo("Activer la page web ?", 1, "Elle affiche l'état des mises à jour et ne permet aucune action. Elle n'a pas de mot de passe : tout appareil de votre réseau local peut la consulter.")
+	c.step, c.label = s.step(), "Page web"
+	err := s.ask(c)
+	s.page = err == nil && c.cur == 0
+	return err
 }
 
 // Ce qui a été choisi pour les nouvelles versions.
@@ -445,7 +474,7 @@ func (s *setup) modeQuestion() error {
 	if err := s.ask(c); err != nil {
 		return err
 	}
-	s.kind, s.rows = kinds[c.cur], s.chosen
+	s.kind = kinds[c.cur]
 	if s.start(); s.kind == eachApp {
 		s.own()
 	}
@@ -466,7 +495,7 @@ func (s *setup) askEachApp() question {
 		s.gap()
 		var err error
 		if s.env.PickStacks != nil {
-			err = s.env.PickStacks(s.pal, &pickList{rows: s.rows, def: s.usual, title: "Réglages par application", label: "Réglages", step: s.step(), back: s.back})
+			err = s.env.PickStacks(s.pal, &pickList{rows: s.chosen, def: s.usual, title: "Réglages par application", label: "Réglages", step: s.step(), back: s.back})
 		} else {
 			err = s.askEach(s.cands)
 		}
@@ -534,37 +563,14 @@ func (s *setup) delayQuestion() error {
 	return nil
 }
 
-// githubPace : combien de lectures de GitHub ces applications demanderont, et les intervalles qui conviennent, le plus court d'abord. Aucun
-// tant qu'une lecture par heure tient dans la limite de GitHub.
-func (s *setup) githubPace() (lists int, every []string) {
-	lists = githubLists(s.chosen)
-	advice := updater.GithubAdvice(lists)
+// githubPace : l'intervalle de lecture de GitHub qui convient à ces applications, le plus court qui tienne dans sa limite de requêtes. "" : celui
+// par défaut.
+func (s *setup) githubPace() string {
+	advice := updater.GithubAdvice(githubLists(s.chosen))
 	if advice <= config.DefaultGithub || hasGithubToken(s.p) {
-		return lists, nil
+		return ""
 	}
-	for _, h := range updater.GithubSteps {
-		if h*3600 >= advice && len(every) < 4 {
-			every = append(every, fmt.Sprintf("%dh", h))
-		}
-	}
-	return lists, every
-}
-
-// askGithub propose ces intervalles ; le plus court est recommandé.
-func (s *setup) askGithub() question {
-	return question{wanted: func() bool { _, every := s.githubPace(); return len(every) > 0 }, reset: func() { s.github = "" }, put: func() error {
-		lists, every := s.githubPace()
-		c := &choice{step: s.step(), title: "Lecture de GitHub", label: "Lecture de GitHub",
-			text: []string{"dockbump y lit les failles et les notes de version. " + updater.GithubNeed(lists, "environ ") + "."}}
-		for i, v := range every {
-			c.opts = append(c.opts, reply{"Toutes les " + strings.Replace(durationText(v), "1 jour", "24 h", 1), map[bool]string{true: "recommandé"}[i == 0]})
-		}
-		if err := s.ask(c); err != nil {
-			return err
-		}
-		s.github = every[c.cur]
-		return nil
-	}}
+	return fmt.Sprintf("%dh", advice/3600)
 }
 
 // askTimer, quand init est relancé : le passage de chaque heure, laissé pour plus tard ou en observation seulement.
@@ -602,17 +608,17 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 			label = ""
 		}
 	}
-	byMode, byDelay := map[string][]string{}, map[string][]string{} // pile, ou pile/service quand il a son réglage
-	var all, skipped, bases []string                                // bases : laissées hors des installations automatiques
+	byMode, after := map[string][]string{}, map[string][]string{} // pile, ou pile/service quand il a son réglage ; after : ce qui s'installe, par délai
+	var all, skipped, bases []string                              // bases : laissées hors des installations automatiques
 	for _, c := range chosen {
-		m := cmp.Or(c.mode, "notify")
+		m, wait := cmp.Or(c.mode, "notify"), stackDelay(c, def)
 		if all = append(all, c.st.Name); m == "notify" && s.auto && onlyDatabases(c) {
 			bases = append(bases, c.st.Name)
 		} else {
 			byMode[m] = append(byMode[m], c.st.Name)
 		}
-		if d := stackDelay(c, def); d != def && c.hasAuto() {
-			byDelay[d] = append(byDelay[d], c.st.Name)
+		if m == "auto" && c.hasAuto() {
+			after[wait] = append(after[wait], c.st.Name)
 		}
 		for _, sr := range c.subs {
 			for _, n := range sr.names {
@@ -628,30 +634,34 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 				default:
 					byMode[own] = append(byMode[own], name)
 				}
-				if sr.delay != "" && sr.delay != stackDelay(c, def) && effective(c, sr) == "auto" {
-					byDelay[sr.delay] = append(byDelay[sr.delay], name)
+				if d := subDelay(c, sr, def); effective(c, sr) == "auto" && (m != "auto" || d != wait) {
+					after[d] = append(after[d], name)
 				}
 			}
 		}
 	}
-	if len(byMode) < 2 { // sinon, chacune est nommée une fois, à côté de ce qui en est fait
+	delays := delaysOf(after)
+	same := len(byMode) < 2 && len(delays) < 2 // sinon, chacune est nommée une fois, à côté de ce qui en est fait
+	if same {
 		row("Applications", strings.Join(all, ", "))
 	}
+	common := cmp.Or(strings.Join(delays, ""), def) // leur délai à toutes, dans ce cas
 	told := map[bool]string{true: "annoncées, "}[s.yes || !s.observes() && !s.untold()]
-	means := map[string]string{"notify": told + "jamais installées automatiquement", "auto": "installées automatiquement après " + humanDelay(def),
+	means := map[string]string{"notify": told + "jamais installées automatiquement", "auto": "installées automatiquement après " + humanDelay(common),
 		"manual": "ignorées : aucun message, aucune installation"}
-	modes := map[string][2]string{"notify": {modeVerb("notify"), ""}, "auto": {modeVerb("auto"), "après " + humanDelay(def) + " : "}, "manual": {modeVerb("manual"), ""}}
 	for _, m := range []string{"notify", "auto", "manual"} {
-		switch l := byMode[m]; {
+		switch l, label := byMode[m], modeVerb(m); {
 		case len(l) == 0:
-		case len(byMode) == 1:
+		case same:
 			row("Nouvelles versions", means[m])
+		case m == "auto":
+			for _, d := range delays {
+				row(label, "après "+humanDelay(d)+" : "+strings.Join(after[d], ", "))
+				label = ""
+			}
 		default:
-			row(modes[m][0], modes[m][1]+strings.Join(l, ", "))
+			row(label, strings.Join(l, ", "))
 		}
-	}
-	for _, d := range delayChoicesAnd(byDelay) {
-		row("Autre délai", humanDelay(d)+" : "+strings.Join(byDelay[d], ", "))
 	}
 	if len(bases) > 0 {
 		row("Bases de données", told+"jamais installées automatiquement : "+strings.Join(bases, ", "))
@@ -665,31 +675,31 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	if len(skipped) > 0 {
 		row("Services non suivis", strings.Join(skipped, ", "))
 	}
-	for _, l := range s.logins {
-		row("Connexion", l.where())
-	}
-	for _, n := range s.unread {
-		row("Connexion", n.host+", à configurer plus tard. D'ici là, "+n.what()+plural(len(n.images), " n'est pas vérifiée.", " ne sont pas vérifiées."))
+	if !s.yes && s.has(timerUnit) {
+		row("Vérification", "toutes les heures"+map[bool]string{true: ", sans message ni installation"}[s.observes()])
 	}
 	if s.github != "" {
-		row("Lecture de GitHub", "toutes les "+durationText(s.github))
+		row("Lecture de GitHub", "toutes les "+strings.Replace(s.github, "h", " h", 1)+", car GitHub limite le nombre de requêtes")
 	}
 	if !s.yes {
-		if s.has(timerUnit) {
-			row("Vérification", "toutes les heures"+map[bool]string{true: ", sans message ni installation"}[s.observes()])
-		}
 		switch {
 		case s.observes():
 		case s.alert != nil:
 			row("Notifications", formatName(s.alert.format)+map[bool]string{true: ", message de test non envoyé"}[s.alert.unsent])
 		case s.wantsAlert():
-			row("Notifications", "à configurer plus tard")
+			row("Notifications", map[bool]string{true: "non activées", false: "à configurer plus tard"}[s.tell == byPage])
 		default:
 			row("Notifications", "déjà configurées")
 		}
 		if s.has(pageUnit) {
 			row("Page web", map[bool]string{true: "activée", false: "non activée"}[s.page || s.pageActive()])
 		}
+	}
+	for _, l := range s.logins {
+		row("Connexion", l.where())
+	}
+	for _, n := range s.unread {
+		row("Connexion", n.host+", à configurer plus tard. D'ici là, "+n.what()+plural(len(n.images), " n'est pas vérifiée.", " ne sont pas vérifiées."))
 	}
 	out = append(out, "")
 	for _, t := range s.cautions() {
@@ -715,7 +725,7 @@ func (s *setup) cautions() []string {
 	}
 	var out []string
 	if s.untold() {
-		out = append(out, notTold+map[bool]string{true: " Échap revient à ces questions."}[s.back])
+		out = append(out, notTold+map[bool]string{true: " Échap permet d'y revenir."}[s.back])
 	}
 	if len(s.watchtowers()) > 0 {
 		out = append(out, "Watchtower est actif sur ce serveur : il peut installer une version avant la fin du délai. Les commandes pour l'arrêter sont données après l'installation.")
@@ -1062,11 +1072,7 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 	if s.yes {
 		s.pickByFlags(cands)
 		s.unread = needsOf(s.readable, followedApps(cands))
-		if err = s.settle(); err == nil {
-			if _, every := s.githubPace(); len(every) > 0 {
-				s.github = every[0]
-			}
-		}
+		err = s.settle()
 	} else {
 		s.list = newPickList(cands, delay)
 		s.start = keepSettings(cands)
@@ -1075,17 +1081,16 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 			s.kind = keepOld
 		}
 		_ = s.settle() // ce qui est coché d'avance : de quoi compter les questions
-		questions = append(questions, s.askApps())
+		questions = append([]question{s.askApps(), s.askMode(), s.askEachApp(), s.askDelay(), s.askHours()}, s.askTold()...)
 		for _, host := range s.privateHosts() {
 			questions = append(questions, s.askLogin(host, func() []appImages { return followedApps(cands) }))
 		}
-		questions = append(questions, s.askMode(), s.askEachApp(), s.askDelay(), s.askHours(), s.askGithub(), s.askAlert(), s.askPage())
 	}
 	var text []byte
 	var invalid error
 	if err == nil {
 		err = s.walk(append(questions, question{plain: true, put: func() error {
-			s.timer = !s.yes && s.wantsTimer()
+			s.timer, s.github = !s.yes && s.wantsTimer(), s.githubPace()
 			text = []byte(initText(s.chosen, s.env.Now().Format("2006-01-02"), s.delay, s.window, s.github))
 			if _, invalid = checkChoices(text); invalid != nil {
 				return invalid
@@ -1192,11 +1197,11 @@ func (s *setup) again() (int, error) {
 		done := s.busy("Détection des applications…")
 		apps, needs := s.missingLogins(ch)
 		done()
-		var questions []question
+		questions := append([]question{s.askTimer()}, s.askTold()...)
 		for _, n := range needs {
 			questions = append(questions, s.askLogin(n.host, func() []appImages { return apps }))
 		}
-		if s.walk(append(questions, s.askAlert(), s.askTimer(), s.askPage())...) != nil { // q : aucune réponse n'est appliquée
+		if s.walk(questions...) != nil { // q : aucune réponse n'est appliquée
 			s.alert, s.timer, s.page, s.logins = nil, false, false, nil
 			if !installed && !s.fresh {
 				return s.cancelled()

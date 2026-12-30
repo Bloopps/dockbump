@@ -241,15 +241,15 @@ func (s *setup) askEach(cands []*candidate) error {
 		}
 	}
 	s.log("")
-	s.log(s.pal.bar("notify : prévenir ; auto : installer automatiquement ; manual : ignorer."))
+	s.log(s.pal.bar("notify : prévenir ; auto : installer automatiquement."))
 	for {
-		a, err := s.pr.ask("   Votre choix, par exemple 2=auto, 5=manual (Entrée : prévenir partout) : ")
+		a, err := s.pr.ask("   Votre choix, par exemple 2=auto, 5=auto (Entrée : prévenir partout) : ")
 		if err != nil {
 			return err
 		}
 		modes, all, ok := parseModes(a, picked)
 		if !ok {
-			s.log("   Réponse non valide. Exemple : 2=auto, 5=manual")
+			s.log("   Réponse non valide. Exemple : 2=auto, 5=auto")
 			continue
 		}
 		for _, i := range picked {

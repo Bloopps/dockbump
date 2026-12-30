@@ -49,8 +49,8 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` asks you four questions: the applications to follow, how to handle new versions, the notification address, and whether to enable
-the status page. It shows a summary before installing, and updates nothing. Notifications and the page can be set up later: run
+`init` asks you three questions: the applications to follow, how to handle new versions, and how to notify you (with a message, on a status
+page, or both). It shows a summary before installing, and updates nothing. Notifications and the page can be set up later: run
 `sudo dockbump init` again. If an application you chose uses private images, it also offers to log in to their registry.
 
 > [!IMPORTANT]

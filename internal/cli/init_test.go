@@ -260,7 +260,8 @@ func TestInitRefusesAnExistingFileUnlessForced(t *testing.T) {
 
 func TestInitInteractiveSession(t *testing.T) {
 	r := newInitRig(t)
-	// numéros (une réponse incomprise d'abord), application par application (idem ; 2 n'est pas choisie), délai, heures, alertes, page, accord
+	// numéros (une réponse incomprise d'abord), application par application (idem ; 2 n'est pas choisie), délai, heures, comment être prévenu,
+	// adresse, accord
 	r.env.Stdin = lines("9", "3, 1", "7", "3", "rapide", "2=auto", "3=auto", "3", "2", "", "", "peut-être", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -271,9 +272,9 @@ func TestInitInteractiveSession(t *testing.T) {
 	for _, want := range []string{
 		"◆ 1/4  Applications à suivre", "Réponse non valide : des numéros entre 1 et 3.", "✓ app, other\n",
 		"◆ 2/4  Quand une nouvelle version sort", "1. Me prévenir (recommandé)", "Réponse non valide : un numéro entre 1 et 3.",
-		"◆ 3/5  Réglages par application", "Réponse non valide. Exemple : 2=auto, 5=manual", "◆ 4/7  Délai avant l'installation automatique", "2. 3 jours (recommandé)",
+		"◆ 3/5  Réglages par application", "Réponse non valide. Exemple : 2=auto, 5=auto", "◆ 4/7  Délai avant l'installation automatique", "2. 3 jours (recommandé)",
 		"Un correctif pour une faille grave ou critique attend seulement 6 heures.",
-		"◆ 6/7  Notifications", "◆ 7/7  Activer la page web ?",
+		"◆ 6/7  Comment vous prévenir ?", "1. Par un message (Discord, ntfy ou autre)\n", "2. Sur une page web\n", "3. Les deux\n", "4. Plus tard\n", "◆ 7/7  Notifications",
 		"   Prévenir             app\n",
 		"   Installer            après 7 jours : other\n   Sécurité             faille grave ou critique corrigée après 6 heures\n" +
 			"   Plage horaire        entre 02:00 et 05:00, sauf faille critique\n",
@@ -311,8 +312,8 @@ func TestInitInteractiveSession(t *testing.T) {
 func TestInitInteractiveStopsOrDeclinesWithoutWriting(t *testing.T) {
 	url, hits := hookServer(t)
 	for name, answers := range map[string][]string{
-		"aucune réponse": {}, "quitter": {"q"}, "au mode": {""}, "au délai": {"", "2"}, "aux alertes": {"", ""}, "à la page": {"", "", url},
-		"à l'accord": {"", "", url, "o"}, "refus": {"", "", url, "o", "n"},
+		"aucune réponse": {}, "quitter": {"q"}, "au mode": {""}, "au délai": {"", "2"}, "au moyen": {"", ""}, "à l'adresse": {"", "", "3"},
+		"à l'accord, pour un message": {"", "", "", url}, "à l'accord, pour les deux": {"", "", "3", url}, "refus": {"", "", "3", url, "n"},
 	} {
 		r := newBareRig(t)
 		r.env.Stdin = strings.NewReader(strings.Join(append(answers, ""), "\n"))
@@ -592,8 +593,8 @@ func TestTypeAheadIsDropped(t *testing.T) {
 	}
 }
 
-// Une lecture de GitHub par heure suffit presque toujours : aucune question. Au-delà, la question conseille un intervalle.
-func TestInitAdvisesAGithubIntervalOnlyWhenNeeded(t *testing.T) {
+// Une lecture de GitHub par heure suffit presque toujours. Au-delà, init règle l'intervalle qui convient et le dit : il n'y a rien à demander.
+func TestInitSetsAGithubIntervalOnlyWhenNeeded(t *testing.T) {
 	big := func(t *testing.T, n int) *rig {
 		r := newInitRig(t)
 		r.world = nil
@@ -605,7 +606,7 @@ func TestInitAdvisesAGithubIntervalOnlyWhenNeeded(t *testing.T) {
 		}
 		return r
 	}
-	const title = "Lecture de GitHub"
+	const title, why = "Lecture de GitHub", "   Lecture de GitHub    toutes les 3 h, car GitHub limite le nombre de requêtes\n"
 	r := big(t, 24) // 25 images : 50 listes
 	if code := r.run("init", "--yes"); code != 0 || strings.Contains(r.read(), "lecture_github") || strings.Contains(r.out.String(), title) {
 		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
@@ -614,17 +615,23 @@ func TestInitAdvisesAGithubIntervalOnlyWhenNeeded(t *testing.T) {
 	if code := r.run("init", "--yes"); code != 0 || !strings.Contains(r.read(), "\nlecture_github = \"3h\"\n") {
 		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
 	}
-	r.must("toutes les 3 h")
-	r = big(t, 60)
-	r.env.Stdin = lines("", "", "2", "", "", "", "")
-	if code := r.run("init"); code != 0 || !strings.Contains(r.read(), "\nlecture_github = \"4h\"\n") {
+	r.must(why)
+	r = big(t, 60) // au terminal aussi : aucune question de plus
+	r.env.Stdin = lines("", "", "4", "")
+	if code := r.run("init"); code != 0 || !strings.Contains(r.read(), "\nlecture_github = \"3h\"\n") {
 		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
 	}
-	if flat := strings.Join(strings.Fields(r.out.String()), " "); !strings.Contains(flat, "Vos applications demandent environ 122 requêtes à chaque lecture. dockbump se limite à 50 par heure, car GitHub en accepte 60 sans jeton.") {
-		t.Fatalf("question :\n%s", r.out)
+	r.must(why)
+	if strings.Count(r.out.String(), title) != 1 {
+		t.Fatalf("dit une fois, dans le récapitulatif :\n%s", r.out)
 	}
-	r.must("1. Toutes les 3 h (recommandé)")
-	r.must("2. Toutes les 4 h\n")
+	r = big(t, 60) // seulement pour ce qui est suivi
+	r.env.Stdin = lines("1, 2", "", "4", "")
+	if code := r.run("init"); code != 0 || strings.Contains(r.read(), "lecture_github") || strings.Contains(r.out.String(), title) {
+		t.Fatalf("code %d\n%s\n%s", code, r.out, r.read())
+	}
+	s := &setup{env: r.env, run: r.docker, yes: true, github: "24h"}
+	mustHave(t, strings.Join(s.recap(nil, "3d", "", false), "\n"), "toutes les 24 h, car") // jamais « toutes les 1 jour »
 	// un jeton lève la limite
 	r = big(t, 60)
 	if err := os.WriteFile(toolPaths(r.env, globals{config: r.cfg}).GithubToken, []byte("jeton\n"), 0o600); err != nil {

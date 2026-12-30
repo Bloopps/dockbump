@@ -37,24 +37,31 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    application ne peut être suivie, `init` donne les raisons et s'arrête. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
    Avant la question, `init` demande à chaque registre si ces images peuvent être lues (leur existence seulement, 10 secondes au plus). Une
-   application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, la
-   **connexion à ce registre** est demandée juste après, une fois par registre (voir « Images privées »). « Plus tard » ne bloque rien.
-   Un compte ou un jeton refusé se corrige sur place ; Échap revient du jeton au nom du compte.
-3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
+   application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, cette
+   connexion est demandée à la fin (étape 5).
+3. **Quand une nouvelle version sort.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
    sauf avec `--delai`. La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
    `delai_securite` (6 h).
    Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), ou la nuit, de 2 h à 5 h. La question montre l'heure
    du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Une autre plage se règle avec `edit`. Rien de cela n'est demandé si aucune application n'est en `auto`.
-   Application par application, au terminal : `m` change le mode de la ligne (Prévenir → Installer automatiquement → Ignorer), `d` son délai (3 → 7 → 14 →
-   1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), ils lui donnent un mode ou un délai à part (table
-   `[application.service]`). Hors terminal : `2=auto, 5=manual`.
-4. **Notifications.** L'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
-   ou si l'adresse est refusée, la question est reposée avec la raison. Une adresse gardée malgré un échec est signalée jusqu'à l'écran de fin. L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard. Rien n'est
-   demandé si une adresse est déjà enregistrée, ou si la vérification observe seulement (aucun message ne part).
-5. **Activer la page web ?** Non d'avance : elle n'a pas de mot de passe. Rien n'est demandé si elle est déjà en marche, ou si
-   le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
-6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). Il avertit si ni les notifications ni la page web ne sont
+   Application par application, au terminal : la liste reprend les applications choisies ; Espace passe de « Prévenir » à « Installer », et `d` change
+   le délai de ce qui s'installe (3 → 7 → 14 → 1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), les mêmes touches lui
+   donnent un mode ou un délai à part (table `[application.service]`). Hors terminal : `2=auto, 5=auto` ; `manual` (ignorer) y est accepté aussi.
+4. **Comment vous prévenir ?** Par un message (sélectionné d'avance), sur une page web, les deux, ou plus tard.
+   Pour un message, `init` demande ensuite l'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
+   ou si l'adresse est refusée, la question est reposée avec la raison. Une adresse gardée malgré un échec est signalée jusqu'à l'écran de fin.
+   L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard.
+   La page n'a pas de mot de passe : seul un choix explicite l'active. Elle n'est pas proposée si le serveur n'a pas d'adresse IPv4 privée, car elle
+   refuserait de démarrer.
+   Ce qui est déjà en place n'est pas redemandé : s'il ne manque que l'adresse, ou que la page, la question ne porte que sur elle. Si la vérification
+   observe seulement, aucun message ne part : l'adresse n'est pas demandée.
+5. **Connexion à un registre**, si des images choisies sont privées : une fois par registre (voir « Images privées »), et jamais pour une application
+   ignorée. Un compte que le serveur connaît déjà est sélectionné d'avance ; sinon, c'est « Plus tard », qui ne bloque rien. Un compte ou un jeton
+   refusé se corrige sur place ; Échap revient du jeton au nom du compte.
+6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). Il reprend vos réponses dans l'ordre des questions, avec le délai qui
+   s'applique à chaque application. Si vos applications demandent trop de requêtes à GitHub pour une lecture par heure, `init` règle `lecture_github`
+   et le récapitulatif donne l'intervalle (voir « Limite de GitHub »). Il avertit si ni les notifications ni la page web ne sont
    configurées, car rien ne signalera alors les nouvelles versions, et si Watchtower est en marche alors qu'une application s'installe
    automatiquement. `init` fait ensuite, dans l'ordre :
    - il crée les dossiers de dockbump (section « Fichiers de dockbump »), copie le binaire en cours dans `/usr/local/sbin/dockbump`
@@ -78,7 +85,7 @@ signale aussi un Watchtower en marche, sans l'arrêter, et donne les commandes p
 Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.
 
 Relancé sur une installation déjà faite, `init` complète le programme et ses unités s'il le faut (après accord), puis pose seulement les
-questions encore sans réponse : connexion à un registre, alertes, vérification automatique, page. Le fichier de choix ne change pas.
+questions encore sans réponse : la vérification automatique, comment vous prévenir, la connexion à un registre. Le fichier de choix ne change pas.
 
 **`init` ne lance aucune mise à jour et ne touche à aucun conteneur.** Version non interactive, qui n'active ni le minuteur ni la page :
 `init --yes [--mode notify|manual|auto] [--delai 3d] [--passage run|check] [--include application,…] [--exclude application,…]` (sans `--include`, toutes les applications
@@ -501,7 +508,7 @@ ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 
 
 - **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
 - **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique
-  conseillent un intervalle, calculé d'après vos applications ; `init` le propose dès l'installation. Pour le régler : `sudo dockbump edit`,
+  conseillent un intervalle, calculé d'après vos applications ; `init` le règle dès l'installation. Pour le régler : `sudo dockbump edit`,
   « Réglages communs », « Réglages avancés », « Lecture de GitHub ».
 
 | Requêtes par lecture | Intervalle conseillé |

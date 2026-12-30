@@ -28,7 +28,7 @@ func TestFramesAreAligned(t *testing.T) {
 				ask := &choice{step: progress{2, 4}, title: "Quand une nouvelle version sort", opts: []reply{{"Me prévenir", "recommandé"}, {"Installer", long}}, low: low}
 				simple, detail := newPickList(pickCands(), defaultDelay), newPickList(groupedCands(), defaultDelay)
 				simple.simple, simple.step, simple.height, detail.height = true, progress{1, 4}, h, h
-				keys(detail, "\x1b[B", "\x1b[C", "\x1b[B", "m")
+				keys(detail, "\x1b[B", "\x1b[C", "\x1b[B", " ")
 				open := newPickList(groupedCands(), defaultDelay)
 				open.simple, open.step, open.height = true, progress{1, 4}, h
 				keys(open, "\x1b[B", "\x1b[C", "\x1b[B", " ")
@@ -198,7 +198,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 	for name, c := range map[string]struct {
 		replies []int
 		want    bool
-	}{"installer": {[]int{0, 1, 0}, true}, "annuler": {[]int{0, 1, 1}, false}, "quitter": {[]int{0, 1}, false}} {
+	}{"installer": {[]int{0, byMessage, 0}, true}, "annuler": {[]int{0, byMessage, 1}, false}, "quitter": {[]int{0, byMessage}, false}} {
 		r := newBareRig(t)
 		url, hits := hookServer(t)
 		asked, output := atTerminal(t, r, c.replies, "pas une adresse SECRET-TOKEN", url)
@@ -207,7 +207,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 		if (code == 0) != c.want || there != c.want || (r.webhook() == url+"\n") != c.want || slices.Contains(r.docker.mutated, enableTimer) != c.want {
 			t.Fatalf("%s : code %d, installé %v, adresse %q, %v\n%s", name, code, there, r.webhook(), r.docker.mutated, output())
 		}
-		if len(*asked) != 5 || (*asked)[4] != "Récapitulatif" || !strings.Contains((*asked)[2], "non valide") || len(*hits) != 1 {
+		if len(*asked) != 5 || (*asked)[4] != "Récapitulatif" || !strings.Contains((*asked)[3], "non valide") || len(*hits) != 1 {
 			t.Fatalf("%s : écrans %q, messages %v", name, *asked, *hits)
 		}
 		mustHave(t, output(), "✓ Notifications        webhook, message de test envoyé")
@@ -221,7 +221,7 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 		}
 	}
 	r := newBareRig(t) // simulation : la question est montrée, l'accord n'écrit rien
-	_, output := atTerminal(t, r, []int{0, 1, 0}, "")
+	_, output := atTerminal(t, r, []int{0, byMessage, 0}, "")
 	if code := r.run("--dry-run", "init"); code != 0 || len(r.docker.mutated) != 0 {
 		t.Fatalf("simulation : code %d, %v", code, r.docker.mutated)
 	}
@@ -241,11 +241,11 @@ func TestInitAtTheTerminalNeedsTheAgreement(t *testing.T) {
 // Un message de test qui ne part pas : l'écran revient, dit pourquoi, et Entrée garde l'adresse.
 func TestInitAtTheTerminalKeepsAnUnreachableAddress(t *testing.T) {
 	r := newInitRig(t)
-	asked, output := atTerminal(t, r, []int{0, 1, 0}, "http://127.0.0.1:1/hook/x", "")
+	asked, output := atTerminal(t, r, []int{0, byMessage, 0}, "http://127.0.0.1:1/hook/x", "")
 	if code := r.run("init"); code != 0 || r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("code %d, adresse %q\n%s", code, r.webhook(), output())
 	}
-	if !strings.Contains((*asked)[2], "Le message de test n'a pas pu être envoyé") {
+	if !strings.Contains((*asked)[3], "Le message de test n'a pas pu être envoyé") {
 		t.Fatalf("écrans : %q", *asked)
 	}
 	mustHave(t, output(), "⚠ Notifications        adresse conservée, message de test non envoyé")

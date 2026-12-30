@@ -95,12 +95,15 @@ func imagesOf(st *stacks.Stack, follows func(service string) bool) appImages {
 	return a
 }
 
-// followedImages : les images des applications suivies par le fichier de réglages.
-func followedImages(ch *config.Choices, detected []*stacks.Stack) []appImages {
+// followedImages : les images des applications suivies par le fichier de réglages. all : aussi celles des services en mode « Ignorer », que
+// `check` montre encore.
+func followedImages(ch *config.Choices, detected []*stacks.Stack, all bool) []appImages {
 	var out []appImages
 	for _, st := range detected {
 		if c := ch.Stack(st.Name); c != nil {
-			out = append(out, imagesOf(st, func(n string) bool { return !slices.Contains(c.Ignorer, n) }))
+			out = append(out, imagesOf(st, func(n string) bool {
+				return !slices.Contains(c.Ignorer, n) && (all || ch.Resolve(st.Name, n).Mode != "manual")
+			}))
 		}
 	}
 	return out
@@ -648,7 +651,7 @@ func offerLogins(env *Env, p paths.Paths, run dockerx.Runner, detected []*stacks
 	if err != nil {
 		return // vient d'être relu : au pire, `check` dira ce qui manque
 	}
-	all := followedImages(ch, detected)
+	all := followedImages(ch, detected, true)
 	apps := slices.DeleteFunc(slices.Clone(all), func(a appImages) bool { return !slices.Contains(added, a.app) })
 	pal := newPalette(env)
 	c := &connector{env: env, p: p, run: run, pal: pal, pr: newPrompter(env), log: log}
@@ -696,7 +699,7 @@ func loginCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		}
 	}
 	pal := newPalette(env)
-	apps := followedImages(ch, detected)
+	apps := followedImages(ch, detected, true)
 	images := allImages(apps, host)
 	got, local := readableNow(env, p, run, images)
 	if images = without(images, local); len(images) == 0 {
@@ -767,10 +770,12 @@ func pipedLogin(env *Env, host string) (*login, error) {
 
 // ── dans init ──
 
-// followedImages : les images des services cochés d'une application.
+// followedImages : les images des services cochés d'une application, sauf ceux qu'elle ignore : init ne demande rien pour eux.
 func (c *candidate) followedImages() appImages {
 	return imagesOf(c.st, func(name string) bool {
-		return slices.ContainsFunc(c.subs, func(sr *subRow) bool { return sr.follow && slices.Contains(sr.names, name) })
+		return slices.ContainsFunc(c.subs, func(sr *subRow) bool {
+			return sr.follow && effective(c, sr) != "manual" && slices.Contains(sr.names, name)
+		})
 	})
 }
 
@@ -803,7 +808,8 @@ func (s *setup) findLogins(cands []*candidate) {
 	}
 }
 
-// askLogin : la connexion à un registre, si les applications choisies en ont besoin. Elle n'est enregistrée qu'à l'installation.
+// askLogin : la connexion à un registre, si les applications choisies en ont besoin. Elle n'est enregistrée qu'à l'installation. Sans compte
+// connu sur le serveur, « Plus tard » est la réponse d'avance : Entrée ne bloque jamais.
 func (s *setup) askLogin(host string, apps func() []appImages) question {
 	missing := func() *loginNeed {
 		for _, n := range needsOf(s.readable, apps()) {
@@ -819,7 +825,7 @@ func (s *setup) askLogin(host string, apps func() []appImages) question {
 	}, put: func() error {
 		need, c := missing(), s.connector(s.step())
 		before, answered := s.known[host]
-		c.kept, c.later = before, answered && before == nil
+		c.kept, c.later = before, before == nil && (answered || len(c.saved(host)) == 0)
 		start := s.env.shown
 		l, err := c.ask(need, allImages(apps(), host), reply{label: "Plus tard"})
 		if err != nil {
@@ -867,7 +873,7 @@ func (s *setup) missingLogins(ch *config.Choices) ([]appImages, []*loginNeed) {
 	if err != nil {
 		return nil, nil // Docker ne répond pas : `check` le dira
 	}
-	apps := followedImages(ch, detected)
+	apps := followedImages(ch, detected, false)
 	s.readable, _ = readableNow(s.env, s.p, s.run, allImages(apps, ""))
 	return apps, needsOf(s.readable, apps)
 }

@@ -25,7 +25,7 @@ func (r *rig) webhook() string {
 func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 	r := newInitRig(t)
 	url, hits := hookServer(t)
-	r.env.Stdin = lines("", "", url, "", "")
+	r.env.Stdin = lines("", "", "", url, "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -53,7 +53,7 @@ func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 	}
 	r = newInitRig(t) // simulation : ni message, ni fichier
 	before := len(*hits)
-	r.env.Stdin = lines("", "", url, "o")
+	r.env.Stdin = lines("", "", "", url)
 	if code := r.run("--dry-run", "init"); code != 0 || len(*hits) != before || r.webhook() != "" || len(r.docker.mutated) != 0 {
 		t.Fatalf("simulation : code %d, messages %v, %v", code, *hits, r.docker.mutated)
 	}
@@ -62,7 +62,7 @@ func TestInitAsksForTheAlertsAndStartsTheTimer(t *testing.T) {
 func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	r := newInitRig(t)
 	url, _ := hookServer(t)
-	r.env.Stdin = lines("", "", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "", "")
+	r.env.Stdin = lines("", "", "", "pas une adresse SECRET-TOKEN", "http://127.0.0.1:1/hook/SECRET-TOKEN", url, "")
 	r.run("init")
 	r.must("Adresse (Entrée : configurer plus tard) : ")
 	r.must("⚠ Le message de test n'a pas pu être envoyé : la connexion au serveur a échoué.\n")
@@ -72,7 +72,7 @@ func TestInitAWrongAddressAsksAgain(t *testing.T) {
 	}
 	r.mustNot("SECRET-TOKEN")
 	r = newInitRig(t)
-	r.env.Stdin = lines("", "", "http://127.0.0.1:1/hook/x", "", "", "")
+	r.env.Stdin = lines("", "", "", "http://127.0.0.1:1/hook/x", "", "")
 	r.run("init")
 	if r.webhook() != "http://127.0.0.1:1/hook/x\n" {
 		t.Fatalf("Entrée garde l'adresse : %q", r.webhook())
@@ -147,7 +147,7 @@ func TestInitOnKeptSettingsAsksToo(t *testing.T) {
 	os.MkdirAll(r.cfgDir, 0o755)
 	r.writeCfg("[edge]\n")
 	url, _ := hookServer(t)
-	r.env.Stdin = lines("", url, "", "")
+	r.env.Stdin = lines("", "", "", url)
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -155,13 +155,15 @@ func TestInitOnKeptSettingsAsksToo(t *testing.T) {
 		t.Fatalf("%q %v\n%s", r.webhook(), r.docker.mutated, r.out)
 	}
 	r.must("Installer ? [O/n]")
-	r.must("◆ 2/3  Activer la vérification automatique ?")
+	r.must("◆ 1/3  Activer la vérification automatique ?")
+	r.must("◆ 2/3  Comment vous prévenir ?")
+	r.must("◆ 3/3  Notifications")
 	r.must("Installation terminée")
 	r = newBareRig(t) // quitter en route : installé, mais aucune réponse n'est appliquée
 	os.MkdirAll(r.cfgDir, 0o755)
 	r.writeCfg("[edge]\n")
-	r.env.Stdin = lines("", url)
-	if r.run("init"); r.webhook() != "" || slices.Contains(r.docker.mutated, enableTimer) {
+	r.env.Stdin = lines("", "", "3")
+	if r.run("init"); r.webhook() != "" || slices.Contains(r.docker.mutated, enableTimer) || slices.Contains(r.docker.mutated, enablePage) {
 		t.Fatalf("%q %v", r.webhook(), r.docker.mutated)
 	}
 	r = newBareRig(t)
@@ -184,14 +186,22 @@ func TestInitOnKeptSettingsAsksToo(t *testing.T) {
 
 const enablePage = "systemctl enable --now dockbump-page.service"
 
-// La page n'a pas de mot de passe : seul un « oui » l'active, puis son adresse est donnée.
-func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
+// La page n'a pas de mot de passe : seul un choix explicite l'active, puis son adresse est donnée.
+func TestInitActivatesThePageOnlyWhenChosen(t *testing.T) {
 	for _, c := range []struct {
+		alerts  bool // des notifications sont déjà réglées : la question ne porte que sur la page
 		answers []string
 		want    bool
-	}{{[]string{"o"}, true}, {[]string{"1"}, true}, {[]string{""}, false}, {[]string{"n"}, false}, {[]string{"peut-être", ""}, false}} {
+	}{
+		{false, []string{"2"}, true}, {false, []string{"3", ""}, true}, {false, []string{"", ""}, false}, {false, []string{"1", ""}, false},
+		{false, []string{"4"}, false}, {false, []string{"oui", "4"}, false},
+		{true, []string{"o"}, true}, {true, []string{"1"}, true}, {true, []string{""}, false}, {true, []string{"n"}, false}, {true, []string{"peut-être", ""}, false},
+	} {
 		r := newInitRig(t)
-		r.env.Stdin = lines(append(append([]string{"", "", ""}, c.answers...), "")...)
+		if c.alerts {
+			os.WriteFile(filepath.Join(r.cfgDir, "webhook"), []byte("https://discord.com/api/webhooks/1/x\n"), 0o600)
+		}
+		r.env.Stdin = lines(append(append([]string{"", ""}, c.answers...), "")...)
 		var mu sync.Mutex // les contrôles essaient deux adresses à la fois
 		var dialed []string
 		r.env.Dial = func(a string) error {
@@ -203,7 +213,17 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 		if code := r.run("init"); code != 0 {
 			t.Fatalf("code %d\n%s", code, r.out)
 		}
-		r.must("ne permet aucune action")
+		if c.alerts {
+			r.must("◆ 3/3  Activer la page web ?")
+			r.must("ne permet aucune action")
+			r.mustNot("Comment vous prévenir")
+		} else {
+			r.must("  Comment vous prévenir ?\n")
+			r.mustNot("Activer la page web ?")
+		}
+		if flat := flat(r.out.String()); !strings.Contains(flat, "pas de mot de passe : tout appareil de votre réseau local peut la consulter.") {
+			t.Fatalf("la page se consulte sans mot de passe : la question le dit\n%s", r.out)
+		}
 		if got := slices.Contains(r.docker.mutated, enablePage); got != c.want {
 			t.Fatalf("réponse %q : page activée = %v", c.answers, got)
 		}
@@ -225,7 +245,7 @@ func TestInitActivatesThePageOnlyOnAYes(t *testing.T) {
 }
 
 func TestInitPageProblems(t *testing.T) {
-	answers := func(r *rig) { r.env.Stdin = lines("", "", "", "o", "") }
+	answers := func(r *rig) { r.env.Stdin = lines("", "", "2", "") }
 	r := newInitRig(t) // la page démarre après quelques essais, sur le port choisi dans l'unité
 	unit := filepath.Join(r.env.UnitDir, pageUnit)
 	b, _ := os.ReadFile(unit)
@@ -266,7 +286,8 @@ func TestInitPageProblems(t *testing.T) {
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	r.must("◆ 3/3  Notifications")
+	r.must("◆ 3/3  Notifications") // la page ne peut pas être ouverte : il ne reste que l'adresse à demander
+	r.mustNot("Comment vous prévenir")
 	r.mustNot("page web ?")
 }
 
@@ -277,7 +298,7 @@ func TestInitAgainOffersWhatWasLeft(t *testing.T) {
 	r.run("init", "--passage", "run")
 	r.fresh()
 	url, _ := hookServer(t)
-	r.env.Stdin = lines(url, "o", "o")
+	r.env.Stdin = lines("o", "3", url)
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -296,13 +317,13 @@ func TestInitAgainOffersWhatWasLeft(t *testing.T) {
 	r.mustNot("◆")
 	r = newInitRig(t)
 	r.writeCfg("[edge]\n")
-	r.env.Stdin = lines("", "n", "n") // toujours plus tard
+	r.env.Stdin = lines("n", "4") // toujours plus tard
 	if code := r.run("init"); code != 1 || len(r.docker.mutated) != 0 || r.webhook() != "" {
 		t.Fatalf("refus : code %d, %v", code, r.docker.mutated)
 	}
 	r = newInitRig(t)
 	r.writeCfg("[edge]\n")
-	r.env.Stdin = lines(url, "o", "o")
+	r.env.Stdin = lines("o", "3", url)
 	if r.run("--dry-run", "init"); r.webhook() != "" || len(r.docker.mutated) != 0 {
 		t.Fatal("simulation : rien n'est demandé ni changé")
 	}

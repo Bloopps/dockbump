@@ -20,17 +20,17 @@ const (
 	kindIssues   = "issues"
 )
 
-// GithubSteps : les intervalles conseillés, en heures.
-var GithubSteps = []int64{1, 2, 3, 4, 6, 8, 12, 24}
+// githubSteps : les intervalles conseillés, en heures.
+var githubSteps = []int64{1, 2, 3, 4, 6, 8, 12, 24}
 
 // GithubAdvice : le plus court intervalle (en secondes) qui permet de lire autant de listes sans jeton.
 func GithubAdvice(lists int) int64 {
-	for _, h := range GithubSteps {
+	for _, h := range githubSteps {
 		if githubFits(lists, h*3600) {
 			return h * 3600
 		}
 	}
-	return GithubSteps[len(GithubSteps)-1] * 3600
+	return githubSteps[len(githubSteps)-1] * 3600
 }
 
 func githubFits(lists int, every int64) bool { return int64(lists)*3600 <= githubShare*every }
@@ -43,13 +43,13 @@ func GithubHint(lists int, token bool) string {
 	case lists == 0:
 		return ""
 	}
-	return fmt.Sprintf("Conseillé : %s. %s.", textutil.FmtDuration(GithubAdvice(lists)), GithubNeed(lists, ""))
+	return fmt.Sprintf("Conseillé : %s. %s.", textutil.FmtDuration(GithubAdvice(lists)), githubNeed(lists))
 }
 
-// GithubNeed dit ce que demandent les applications, et la limite. about : « environ » pour une estimation.
-func GithubNeed(lists int, about string) string {
-	return fmt.Sprintf("Vos applications demandent %s%d requêtes à chaque lecture. dockbump se limite à %d par heure, car GitHub en accepte %d sans jeton",
-		about, lists, githubShare, githubHourly)
+// githubNeed dit ce que demandent les applications, et la limite.
+func githubNeed(lists int) string {
+	return fmt.Sprintf("Vos applications demandent %d requêtes à chaque lecture. dockbump se limite à %d par heure, car GitHub en accepte %d sans jeton",
+		lists, githubShare, githubHourly)
 }
 
 // githubPass : les requêtes d'une vérification.
@@ -176,7 +176,7 @@ func (u *Updater) githubFacts() {
 		return
 	}
 	set, advice := textutil.FmtDuration(every), textutil.FmtDuration(GithubAdvice(lists))
-	text := GithubNeed(lists, "") + fmt.Sprintf(". Intervalle conseillé : %s (réglage actuel : %s)", advice, set)
+	text := githubNeed(lists) + fmt.Sprintf(". Intervalle conseillé : %s (réglage actuel : %s)", advice, set)
 	u.add(secCheck, Fact{Mark: MarkInfo, Who: "GitHub", Text: text,
 		More: []string{"Pour le régler, ouvrez « Réglages communs », « Réglages avancés », puis « Lecture de GitHub » :", "sudo dockbump edit"}})
 	u.alert(false, []string{"lecture-github:" + set + ":" + advice}, "Lecture de GitHub : intervalle conseillé, "+advice,

@@ -15,16 +15,16 @@ import (
 	"unsafe"
 )
 
-// Liste à cocher de `init`, sous deux formes. Simple : quelles applications suivre (Espace, a, Entrée, q), et lesquels de leurs services
-// (→) ; ce qui peut être suivi est coché d'avance. Détaillée, si l'on choisit de régler application par application : en plus, m change
-// le mode de la ligne, d son délai. « auto » ne vient que d'un choix.
+// Les deux listes de `init`. Simple : quelles applications suivre (Espace, a, Entrée, q), et lesquels de leurs services (→) ; ce qui peut
+// être suivi est coché d'avance. Détaillée, si l'on choisit de régler application par application : celles qui sont suivies, sans rien à
+// cocher ; Espace passe de « Prévenir » à « Installer », d change le délai, et → fait de même pour un service. « auto » ne vient que d'un choix.
 // La logique (pickList) est séparée du terminal (runScreen) pour être testée sans terminal.
 
 // pickList : l'état de la liste. Seules les piles qui ont un service à suivre sont dans la liste ; les autres sont
 // affichées en dessous, pour information. Une pile de plusieurs services s'ouvre (→) sur ses services (ou groupes de
-// services liés) : Espace les suit ou non, m leur donne un mode à part.
+// services liés), qui ont alors chacun leur ligne.
 type pickList struct {
-	rows  []*candidate // sélectionnables
+	rows  []*candidate // sélectionnables ; liste détaillée : les piles suivies
 	other []*candidate // rien à suivre : affichées, jamais cochables
 	cur   int          // position dans visibleItems() ; -1 : écran final, la liste entière
 	def   string       // délai commun (racine du fichier)
@@ -33,7 +33,7 @@ type pickList struct {
 	title string
 	back  bool   // Échap revient à la question précédente
 	warn  string // pourquoi Entrée n'a pas validé, jusqu'à la touche suivante
-	// simple : seulement suivre ou non. Sinon, avec les services, les modes et les délais.
+	// simple : seulement suivre ou non. Sinon, le mode et le délai de ce qui est suivi.
 	simple bool
 	// height : hauteur du terminal (0 : inconnue). Plus haute que lui, la liste défile autour du curseur : le redessin
 	// remonte d'autant de lignes qu'il en a écrit, ce qu'un terminal ne fait pas au-delà de son bord haut.
@@ -46,23 +46,32 @@ type pickItem struct {
 	sub *subRow
 }
 
-// auto : la ligne est suivie, et quelque chose s'y installe automatiquement. Le délai n'a de sens qu'alors.
+// auto : ce que la ligne règle s'installe automatiquement. Le délai n'a de sens qu'alors.
 func (it pickItem) auto() bool {
 	if it.sub == nil {
-		return it.c.chosen && it.c.hasAuto()
+		return it.c.mode == "auto" && it.c.hasAuto()
 	}
-	return it.c.chosen && it.sub.follow && effective(it.c, it.sub) == "auto"
+	return effective(it.c, it.sub) == "auto"
 }
 
 // bareName : un nom utilisable tel quel dans un en-tête de table [pile.service].
 var bareName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// subs : les services d'une pile qui ont leur ligne : tous dans la liste simple, ceux qui sont suivis dans l'autre.
+func (l *pickList) subs(c *candidate) []*subRow {
+	if l.simple {
+		return c.subs
+	}
+	return slices.DeleteFunc(slices.Clone(c.subs), func(sr *subRow) bool { return !sr.follow })
+}
+
 // openable : une pile de plusieurs services (ou groupes), aux noms utilisables dans le fichier.
-func openable(c *candidate) bool {
-	if len(c.subs) < 2 || !bareName.MatchString(c.st.Name) {
+func (l *pickList) openable(c *candidate) bool {
+	subs := l.subs(c)
+	if len(subs) < 2 || !bareName.MatchString(c.st.Name) {
 		return false
 	}
-	for _, sr := range c.subs {
+	for _, sr := range subs {
 		for _, n := range sr.names {
 			if !bareName.MatchString(n) {
 				return false
@@ -76,8 +85,8 @@ func (l *pickList) visibleItems() []pickItem {
 	var out []pickItem
 	for _, c := range l.rows {
 		out = append(out, pickItem{c: c})
-		if c.open {
-			for _, sr := range c.subs {
+		if c.open && l.openable(c) {
+			for _, sr := range l.subs(c) {
 				out = append(out, pickItem{c: c, sub: sr})
 			}
 		}
@@ -109,8 +118,6 @@ const (
 	keyPrev // la question précédente
 )
 
-var nextMode = map[string]string{"notify": "auto", "auto": "manual", "manual": "notify"}
-
 // inheritedMode : le mode d'un service sans réglage à part : celui de la pile, sauf qu'une base de données n'est jamais mise en auto par lui.
 func inheritedMode(c *candidate, sr *subRow) string {
 	if sr.db && c.mode == "auto" {
@@ -140,9 +147,9 @@ func (c *candidate) setMode(mode string, byName bool) {
 	}
 }
 
-// onlyDatabases : la pile n'a que des bases de données à suivre.
+// onlyDatabases : ce qui est suivi dans la pile n'est fait que de bases de données.
 func onlyDatabases(c *candidate) bool {
-	return len(c.subs) > 0 && !slices.ContainsFunc(c.subs, func(sr *subRow) bool { return !sr.db })
+	return len(c.subs) > 0 && !slices.ContainsFunc(c.subs, func(sr *subRow) bool { return sr.follow && !sr.db })
 }
 
 // stackDelay : le délai de la pile (le sien, sinon le commun) ; subDelay : celui du service (le sien, sinon la pile).
@@ -164,8 +171,8 @@ func (l *pickList) key(k string) int {
 	l.cur, l.warn = min(max(l.cur, 0), len(items)-1), ""
 	it := items[l.cur]
 	c := it.c
-	if l.simple && slices.Contains(detailKeys, k) {
-		return keyContinue
+	if slices.Contains(map[bool][]string{true: detailKeys, false: checkKeys}[l.simple], k) {
+		return keyContinue // une touche de l'autre liste
 	}
 	switch k {
 	case "\x1b[A", "\x1bOA", "k":
@@ -173,7 +180,7 @@ func (l *pickList) key(k string) int {
 	case "\x1b[B", "\x1bOB", "j":
 		l.cur = (l.cur + 1) % len(items)
 	case "\x1b[C", "\x1bOC", "l":
-		if it.sub == nil && openable(c) {
+		if it.sub == nil && l.openable(c) {
 			c.open = true
 		}
 	case "\x1b[D", "\x1bOD", "h":
@@ -185,41 +192,11 @@ func (l *pickList) key(k string) int {
 				}
 			}
 		}
-	case " ", "x":
-		switch {
-		case it.sub == nil:
-			c.chosen = !c.chosen
-		case !c.chosen: // suivre un service d'une pile décochée : la pile est cochée, ses autres services décochés
-			c.chosen = true
-			for _, sr := range c.subs {
-				sr.follow = sr == it.sub
-			}
-		default:
-			it.sub.follow = !it.sub.follow
-			if !c.following() { // plus aucun service : la pile est décochée ; la recocher les reprend tous
-				c.chosen = false
-				for _, sr := range c.subs {
-					sr.follow = true
-				}
-			}
-		}
-	case "m", "M":
-		switch {
-		case it.sub == nil && !c.chosen:
-			c.chosen = true
-		case it.sub == nil:
-			if next := nextMode[c.mode]; onlyDatabases(c) {
-				c.setMode(next, true)
-			} else {
-				c.mode = next // les services réglés à part le restent
-			}
-		case !c.chosen || !it.sub.follow:
-			c.chosen, it.sub.follow = true, true
-		default:
-			it.sub.mode = nextMode[effective(c, it.sub)]
-			if it.sub.mode == inheritedMode(c, it.sub) {
-				it.sub.mode = "" // revenu au mode de la pile : plus de réglage à part
-			}
+	case " ", "x", "m", "M":
+		if l.simple {
+			it.check()
+		} else {
+			it.turn()
 		}
 	case "d", "D":
 		switch {
@@ -256,6 +233,52 @@ func (l *pickList) key(k string) int {
 	return keyContinue
 }
 
+// check suit la ligne, ou ne la suit plus.
+func (it pickItem) check() {
+	c := it.c
+	switch {
+	case it.sub == nil:
+		c.chosen = !c.chosen
+	case !c.chosen: // suivre un service d'une pile décochée : la pile est cochée, ses autres services décochés
+		c.chosen = true
+		for _, sr := range c.subs {
+			sr.follow = sr == it.sub
+		}
+	default:
+		it.sub.follow = !it.sub.follow
+		if !c.following() { // plus aucun service : la pile est décochée ; la recocher les reprend tous
+			c.chosen = false
+			for _, sr := range c.subs {
+				sr.follow = true
+			}
+		}
+	}
+}
+
+// turn passe la ligne de « Prévenir » à « Installer », ou l'inverse. Ce que la version 0.1 ignorait passe à « Prévenir ». Le délai de ce qui ne
+// s'installe plus automatiquement est oublié : il ne doit pas rester dans le fichier.
+func (it pickItem) turn() {
+	next := func(mode string) string { return map[bool]string{true: "auto", false: "notify"}[mode == "notify"] }
+	switch c, sr := it.c, it.sub; {
+	case sr != nil:
+		if sr.mode = next(effective(c, sr)); sr.mode == inheritedMode(c, sr) {
+			sr.mode = "" // revenu au mode de la pile : plus de réglage à part
+		}
+	case onlyDatabases(c):
+		c.setMode(next(c.mode), true)
+	default:
+		c.mode = next(c.mode) // les services réglés à part le restent
+	}
+	if !it.c.hasAuto() {
+		it.c.delay = ""
+	}
+	for _, sr := range it.c.subs {
+		if effective(it.c, sr) != "auto" {
+			sr.delay = ""
+		}
+	}
+}
+
 // full : toutes les applications sont cochées ; a les décoche alors.
 func (l *pickList) full() bool {
 	return !slices.ContainsFunc(l.rows, func(c *candidate) bool { return !c.chosen })
@@ -287,14 +310,9 @@ func fit(head, extra string, width int) string {
 	return clip(head, max(0, width-1))
 }
 
-// customized : des services de la pile ont des réglages à part (non suivis, autre mode).
+// customized : un service suivi n'a pas les réglages de sa pile.
 func customized(c *candidate) bool {
-	for _, sr := range c.subs {
-		if !sr.follow || sr.mode != "" || sr.delay != "" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(c.subs, func(sr *subRow) bool { return sr.follow && (sr.mode != "" && sr.mode != c.mode || sr.delay != "") })
 }
 
 // servicesCount : « 3 services », ou « 2 services sur 3 » quand certains sont laissés de côté.
@@ -324,21 +342,40 @@ func subNote(sr *subRow) string {
 	return note
 }
 
-// pickKeys : les touches de la liste détaillée ; simpleKeys : celles de la liste simple ; detailKeys : sans effet dans celle-ci.
+// simpleKeys, pickKeys : les touches montrées dans la liste simple, puis dans la détaillée. checkKeys, detailKeys : celles qui n'ont d'effet que
+// dans l'une, puis que dans l'autre.
 var (
-	pickKeys   = []string{"↑↓ naviguer", "Espace cocher", "→ services", "m mode", "d délai", "a tout cocher", "Entrée valider", "q quitter"}
 	simpleKeys = []string{"↑↓ naviguer", "Espace cocher", "→ services", "a tout cocher", "Entrée valider", "q quitter"}
+	pickKeys   = []string{"↑↓ naviguer", "Espace changer", "→ services", "d délai", "Entrée valider", "q quitter"}
+	checkKeys  = []string{"x", "a", "A"}
 	detailKeys = []string{"m", "M", "d", "D"}
 )
+
+// keysShown : les touches qui servent à cet endroit de la liste.
+func (l *pickList) keysShown() []string {
+	names := slices.Clone(pickKeys)
+	if l.simple {
+		names = slices.Clone(simpleKeys)
+	}
+	hide := func(name string) {
+		names = slices.DeleteFunc(names, func(k string) bool { return k == name })
+	}
+	if !slices.ContainsFunc(l.rows, l.openable) { // rien à ouvrir
+		hide("→ services")
+	}
+	if items := l.visibleItems(); l.cur < len(items) && !items[l.cur].auto() { // rien ne s'y installe automatiquement
+		hide("d délai")
+	}
+	if i := slices.Index(names, "a tout cocher"); i >= 0 && l.full() {
+		names[i] = "a tout décocher"
+	}
+	return withBack(names, l.back)
+}
 
 // lines : l'écran de la liste (titre, une ligne par pile et par service ouvert, total), chaque ligne tenant dans width. L'écran
 // final ne garde que la réponse.
 func (l *pickList) lines(p palette, width int) []string {
-	most := wideFrame
-	if l.simple {
-		most = frameWidth
-	}
-	p = p.screen(width, most)
+	p = p.screen(width, frameWidth)
 	inner := p.room(width, 4) // largeur laissée aux lignes, après la marge
 	if l.cur < 0 {
 		if p.frame {
@@ -354,24 +391,11 @@ func (l *pickList) lines(p palette, width int) []string {
 		}
 		return out
 	}
-	names := pickKeys
-	if l.simple {
-		names = simpleKeys
-		if !slices.ContainsFunc(l.rows, openable) { // rien à ouvrir : la touche ne servirait à rien
-			names = slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == "→ services" })
-		}
-	} else if items := l.visibleItems(); l.cur < len(items) && !items[l.cur].auto() {
-		names = slices.DeleteFunc(slices.Clone(names), func(k string) bool { return k == "d délai" })
-	}
-	if l.full() {
-		names = slices.Clone(names)
-		names[slices.Index(names, "a tout cocher")] = "a tout décocher"
-	}
 	var legend []string
 	if p.frame {
 		legend = append(legend, p.gap())
 	}
-	for _, k := range p.keys(withBack(names, l.back), max(0, width-5)) {
+	for _, k := range p.keys(l.keysShown(), max(0, width-5)) {
 		legend = append(legend, p.bar(fit(k, "", inner)))
 	}
 	if p.frame {
@@ -385,119 +409,29 @@ func (l *pickList) lines(p palette, width int) []string {
 	nameW := 0
 	for _, c := range append(append([]*candidate{}, l.rows...), l.other...) {
 		nameW = max(nameW, utf8.RuneCountInString(c.st.Name)+2) // + « ▸ »
+		if !l.simple && l.openable(c) {
+			for _, sr := range l.subs(c) {
+				nameW = max(nameW, 2+visible(strings.Join(sr.names, " + ")))
+			}
+		}
 	}
 	nameW = min(nameW, 26)
-	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(0, w-utf8.RuneCountInString(s))) }
-	modeW := 0 // la colonne ne s'élargit que si « Installer » y est
-	for _, m := range []string{"notify", "auto"} {
-		modeW = max(modeW, visible(modeVerb(m)))
-	}
-	for _, it := range l.visibleItems() {
-		m := it.c.mode
-		if it.sub != nil {
-			m = effective(it.c, it.sub)
-		}
-		modeW = max(modeW, visible(modeVerb(m)))
-	}
-	modeCol := func(m string, own bool) string {
-		if own {
-			return p.modeColor(m) + strings.Repeat(" ", max(0, modeW-visible(modeVerb(m))))
-		}
-		return p.dim(pad(modeVerb(m), modeW))
-	}
-	delayCol := func(d string, own, auto bool) string {
-		if !auto {
-			return pad("", 4)
-		}
-		if own {
-			return p.delay(pad(shortDelay(d), 4))
-		}
-		return p.dim(pad(shortDelay(d), 4))
-	}
-	none := p.dim(pad("—", modeW)) + "   " + p.dim(pad("—", 4))
-	auto, n := 0, 0
 	curLine := -1
-	broken := func(c *candidate) { // sous l'application, ce qui empêche de suivre un de ses services
-		out = append(out, p.beside("      ", problems(p, c), inner)...)
-	}
 	for i, it := range l.visibleItems() {
-		c := it.c
 		here := i == l.cur
 		if here {
 			curLine = len(out)
 		}
+		var line, note string
 		if l.simple {
-			count := ""
-			if openable(c) {
-				count = "   " + servicesCount(c)
-			}
-			on, name, margin, note := c.chosen, c.st.Name, "", aside(p, c, less(inner, nameW+visible(count)+10))
-			switch sr := it.sub; {
-			case sr != nil:
-				on, name, margin, note = c.chosen && sr.follow, strings.Join(sr.names, " + "), "    ", p.dim(subNote(sr))
-			case openable(c):
-				name += map[bool]string{true: " ▾", false: " ▸"}[c.open]
-				note = p.dim(count) + note
-			}
-			if on && it.sub == nil {
-				n++
-			}
-			switch {
-			case here:
-				name = p.picked(name)
-			case !on:
-				name = p.dim(name)
-			}
-			out = append(out, p.bar(p.row(here, fit(margin+p.box(on)+" "+padRight(name, nameW), note, less(inner, 2)))))
-			if it.sub == nil {
-				broken(c)
-			}
-			continue
+			line, note = l.checkRow(p, it, here, nameW, inner)
+		} else {
+			line, note = l.settingRow(p, it, here, nameW)
 		}
-		if it.sub != nil {
-			sr := it.sub
-			box, cols, note := p.box(false), none, p.dim("   non suivi")
-			if c.chosen && sr.follow {
-				box, note = p.box(true), ""
-				cols = modeCol(effective(c, sr), sr.mode != "") + "   " + delayCol(subDelay(c, sr, l.def), sr.delay != "", it.auto())
-				if effective(c, sr) == "auto" && c.mode != "auto" {
-					auto++
-				}
-			}
-			name := strings.Join(sr.names, " + ")
-			note += p.dim(subNote(sr))
-			line := fmt.Sprintf("    %s %s   %s", box, pad(name, nameW+9), cols)
-			out = append(out, p.bar(p.row(here, fit(line, note, less(inner, 2)))))
-			continue
+		out = append(out, p.bar(p.row(here, fit(line, note, less(inner, 2)))))
+		if l.simple && it.sub == nil { // sous l'application, ce qui empêche de suivre un de ses services
+			out = append(out, p.beside("      ", problems(p, it.c), inner)...)
 		}
-		box, cols := p.box(false), none
-		if c.chosen {
-			n++
-			box = p.box(true)
-			cols = modeCol(c.mode, true) + "   " + delayCol(stackDelay(c, l.def), c.delay != "", it.auto())
-			if c.mode == "auto" {
-				auto++
-			}
-		}
-		label := c.st.Name
-		if openable(c) {
-			label += map[bool]string{true: " ▾", false: " ▸"}[c.open]
-		}
-		name := pad(label, nameW)
-		if !c.chosen {
-			name = p.dim(name)
-		}
-		if here {
-			name = p.picked(pad(label, nameW))
-		}
-		count := fmt.Sprintf("%d %s", len(c.follow), plural(len(c.follow), "service ", "services"))
-		line := fmt.Sprintf("%s %s   %s   %s", box, name, count, cols)
-		extra := aside(p, c, 0)
-		if c.chosen && !c.open && customized(c) {
-			extra = p.dim("   réglages par service (→)") + extra
-		}
-		out = append(out, p.bar(p.row(here, fit(line, extra, less(inner, 2)))))
-		broken(c)
 	}
 	if len(l.other) > 0 {
 		out = append(out, p.gap(), p.bar(fit(p.dim("Ne peuvent pas être suivies :"), "", inner)))
@@ -505,15 +439,76 @@ func (l *pickList) lines(p palette, width int) []string {
 	for _, c := range l.other {
 		out = append(out, p.beside("      "+p.dim(padRight(c.st.Name, nameW))+"   ", append(reasons(p, c), problems(p, c)...), inner)...)
 	}
-	total := fmt.Sprintf("%d %s", n, plural(n, "application sélectionnée", "applications sélectionnées"))
-	if auto > 0 {
-		total += fmt.Sprintf(" · %d en installation automatique", auto)
+	total := l.answer()
+	if l.simple {
+		n := 0
+		for _, c := range l.rows {
+			if c.chosen {
+				n++
+			}
+		}
+		total = fmt.Sprintf("%d %s", n, plural(n, "application sélectionnée", "applications sélectionnées"))
 	}
 	foot := []string{p.gap(), p.bar(fit(total, "", inner))}
 	if l.warn != "" {
 		foot = append(foot, p.bar(fit(p.warn("⚠")+" "+l.warn, "", inner)))
 	}
 	return scrollWindow(p, l.height, head, out, curLine, append(foot, legend...))
+}
+
+// checkRow : une ligne de la liste simple : la case, le nom (en nameW colonnes), puis ce qu'il faut savoir avant de la suivre. room : la place
+// de toute la ligne (0 : sans limite).
+func (l *pickList) checkRow(p palette, it pickItem, here bool, nameW, room int) (line, note string) {
+	c, on, name, margin := it.c, it.c.chosen, it.c.st.Name, ""
+	switch sr := it.sub; {
+	case sr != nil:
+		on, name, margin, note = c.chosen && sr.follow, strings.Join(sr.names, " + "), "    ", p.dim(subNote(sr))
+	case l.openable(c):
+		name += map[bool]string{true: " ▾", false: " ▸"}[c.open]
+		count := "   " + servicesCount(c)
+		note = p.dim(count) + aside(p, c, less(room, nameW+visible(count)+10))
+	default:
+		note = aside(p, c, less(room, nameW+10))
+	}
+	switch {
+	case here:
+		name = p.picked(name)
+	case !on:
+		name = p.dim(name)
+	}
+	return margin + p.box(on) + " " + padRight(name, nameW), note
+}
+
+// settingRow : une ligne de la liste détaillée : le nom, ce qui est fait d'une nouvelle version, puis le délai si elle s'installe. En gris : ce qui
+// n'est pas réglé sur la ligne même.
+func (l *pickList) settingRow(p palette, it pickItem, here bool, nameW int) (line, note string) {
+	c := it.c
+	name, mode, delay, own, ownDelay := c.st.Name, c.mode, stackDelay(c, l.def), true, c.delay != ""
+	switch sr := it.sub; {
+	case sr != nil:
+		name, mode, delay, own, ownDelay = "  "+strings.Join(sr.names, " + "), effective(c, sr), subDelay(c, sr, l.def), sr.mode != "", sr.delay != ""
+		note = p.dim(subNote(sr))
+	case l.openable(c):
+		name += map[bool]string{true: " ▾", false: " ▸"}[c.open]
+		if !c.open && customized(c) {
+			note = p.dim("   réglages par service (→)")
+		}
+	}
+	name = padRight(name, nameW)
+	if here {
+		name = p.picked(name)
+	}
+	verb, wait := p.dim(modeVerb(mode)), ""
+	if own {
+		verb = p.modeColor(mode)
+	}
+	if it.auto() {
+		wait = p.dim(shortDelay(delay))
+		if ownDelay {
+			wait = p.delay(shortDelay(delay))
+		}
+	}
+	return name + "   " + padRight(verb, visible(modeVerb("auto"))) + "   " + padRight(wait, 4), note
 }
 
 // answer : la réponse en une phrase, pour l'écran final.

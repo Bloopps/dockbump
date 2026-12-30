@@ -219,11 +219,11 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 				t.Errorf("%d colonnes : ligne de %d : %q", w, visible(l), l)
 			}
 		}
-		l := newPickList(pickCands(), defaultDelay)
-		keys(l, "m") // le délai ne se règle qu'en automatique
+		l := newPickList(groupedCands(), defaultDelay)
+		keys(l, " ") // le délai ne se règle qu'en automatique
 		screen := strings.Join(l.lines(palette{}, w), "\n")
 		for _, k := range pickKeys {
-			if k = strings.Replace(k, "tout cocher", "tout décocher", 1); !strings.Contains(screen, k) {
+			if !strings.Contains(screen, k) {
 				t.Errorf("%d colonnes : touche %q absente\n%s", w, k, screen)
 			}
 		}
