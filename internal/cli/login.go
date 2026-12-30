@@ -204,7 +204,7 @@ func (n *loginNeed) question() []string {
 	what := []rune(n.what())
 	return []string{strings.ToUpper(string(what[:1])) + string(what[1:]) +
 		plural(len(n.images), " est privée, ou introuvable sur ", " sont privées, ou introuvables sur ") + n.host + ".",
-		"Avec quel compte " + plural(len(n.images), "la", "les") + " lire ?"}
+		"Quel compte voulez-vous utiliser ?"}
 }
 
 func (n *loginNeed) problem() string {

@@ -268,7 +268,7 @@ func TestInitNotesPrivateImagesThenAsksOnce(t *testing.T) {
 	if note < 0 || note > first || ask < first || strings.Count(out, "◆ Connexion à") != 1 {
 		t.Fatalf("la mention précède la première question, la connexion la suit, une seule fois :\n%s", out)
 	}
-	for _, want := range []string{"Les images d'app et d'other sont privées, ou introuvables sur ghcr.io.", "Avec quel compte les lire ?",
+	for _, want := range []string{"Les images d'app et d'other sont privées, ou introuvables sur ghcr.io.", "Quel compte voulez-vous utiliser ?",
 		"1. moi\n", "2. Ajouter un compte\n", "3. Plus tard\n",
 		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/4  Quand une nouvelle version sort",
 		"   Connexion            ghcr.io, compte moi\n", "Connexion à ghcr.io enregistrée"} {
