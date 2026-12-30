@@ -189,7 +189,7 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	openRow(t, m, "edge")
 	goTo(t, m, "Délai")
 	press(m, keyEnter)
-	mustHave(t, screenText(m), "Autre délai :", "‹ 3 ›  jours", "←→ nombre ou unité", "Échap annuler") // part de la valeur en place
+	mustHave(t, screenText(m), "Autre délai :", "‹3› jours", "←→ nombre ou unité", "Échap annuler") // part de la valeur en place
 	typed(m, "12 jours")
 	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "12d" {
 		t.Fatalf("saisie : %+v", m.cur)
@@ -202,7 +202,7 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	mustHave(t, screenText(m), "‹ 36 h ›", "r valeur par défaut")
 	goTo(t, m, "Heures")
 	press(m, keyEnter)
-	mustHave(t, screenText(m), "Autre plage :", "De ‹ 23:00 › à   06:00", "←→ début ou fin")
+	mustHave(t, screenText(m), "Autre plage :", "De ‹23›:00 à 06:00", "←→ heures ou minutes", hourlyNote)
 	typed(m, "3h-3h")
 	mustHave(t, m.input.err, "identiques")
 	press(m, keyUp)

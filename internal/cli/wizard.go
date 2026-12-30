@@ -548,7 +548,7 @@ func (s *setup) hoursQuestion() error {
 			values, c.opts = append(values, current), append(c.opts, reply{textutil.UpperFirst(between(current)), ""})
 		}
 	}
-	w, err := s.chooseOr(c, values, current, other{reply: reply{"Autre plage", "à régler"}, hours: true, text: c.text[1:], help: "Par exemple : 23h-6h.",
+	w, err := s.chooseOr(c, values, current, other{reply: reply{"Autre plage", "à régler"}, hours: true, text: append(c.text[1:], hourlyNote), help: "Par exemple : 23h-6h.",
 		ask: "Plage horaire (Entrée : revenir au choix précédent)", read: readHours, show: func(w string) string { return textutil.UpperFirst(between(w)) }})
 	if err != nil {
 		return err

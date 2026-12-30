@@ -45,8 +45,9 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    flèches ou les chiffres (un an au plus). La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
    `delai_securite` (6 h).
    Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), la nuit, de 2 h à 5 h, ou « Autre plage » : l'heure de
-   début et celle de fin, réglées de la même façon. Ce sont des heures entières, car la vérification, qui installe, passe une fois par heure. Hors
-   terminal, ces deux réponses s'écrivent : `5 jours`, `23h-6h`. La question montre l'heure du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Rien de cela n'est demandé si aucune application n'est en `auto`.
+   début et celle de fin, réglées de la même façon (les minutes par pas de 5 avec les flèches). La plage dure au moins une heure, car la
+   vérification, qui installe, passe une fois par heure : l'installation a lieu à la première de la plage. Hors terminal, ces deux réponses
+   s'écrivent : `5 jours`, `22h30-5h`. La question montre l'heure du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Rien de cela n'est demandé si aucune application n'est en `auto`.
    Application par application, au terminal : la liste reprend les applications choisies ; Espace passe de « Prévenir » à « Installer », et `d` ouvre
    la question du délai pour ce qui s'installe, avec les mêmes réponses (revenu au délai du dessus, plus de réglage à part). Sur un service (→), les mêmes touches lui
    donnent un mode ou un délai à part (table `[application.service]`). Hors terminal : `2=auto, 5=auto` ; `manual` (ignorer) y est accepté aussi.

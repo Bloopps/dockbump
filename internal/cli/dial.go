@@ -10,60 +10,75 @@ import (
 	"github.com/Bloopps/dockbump/internal/textutil"
 )
 
-// dial : une valeur réglée avec les flèches, sans format à connaître : deux heures (« De ‹ 23:00 › à 06:00 »), ou un nombre et son unité
-// (« ‹ 5 › jours »). Les chiffres tapés vont au même endroit. Des heures entières seulement : la vérification, qui installe, passe une fois par
-// heure.
+// dial : une valeur réglée avec les flèches, sans format à connaître : deux heures (« De ‹23›:00 à 06:00 »), ou un nombre et son unité
+// (« ‹5› jours »). Les chiffres tapés vont au même endroit.
 type dial struct {
 	hours bool
-	v     [2]int // le début et la fin ; ou le nombre et l'unité
+	v     [4]int // heure et minutes du début, puis de la fin ; ou le nombre et l'unité
 	at    int    // ce que ↑ ↓ changent
 	typed string // les chiffres tapés à la suite
 	word  bool   // un mot est en cours : seule sa première lettre compte
-	skip  bool   // les minutes tapées après « : »
+	space bool   // une espace après l'heure de début : le chiffre suivant est celui de la fin
 }
+
+// hourlyNote : ce qu'une plage à la minute près ne doit pas laisser croire.
+const hourlyNote = "L'installation attend la vérification suivante, une fois par heure."
+
+const minuteStep = 5 // avec les flèches ; tapées, les minutes sont libres
 
 var dialUnits = []struct{ one, many string }{{"heure", "heures"}, {"jour", "jours"}, {"semaine", "semaines"}}
 
 // newDial part de la valeur en place, quand elle s'y prête.
 func newDial(hours bool, current string) *dial {
 	if hours {
-		if w, err := textutil.ParseWindow(current); err == nil && w.Set && w.Start/60 != w.End/60 {
-			return &dial{hours: true, v: [2]int{w.Start / 60, w.End / 60}}
+		if w, err := textutil.ParseWindow(current); err == nil && w.Set {
+			return &dial{hours: true, v: [4]int{w.Start / 60, w.Start % 60, w.End / 60, w.End % 60}}
 		}
-		return &dial{hours: true, v: [2]int{23, 6}}
+		return &dial{hours: true, v: [4]int{23, 0, 6, 0}}
 	}
 	switch n := seconds(current); {
 	case n >= 86400 && n%86400 == 0 && n/86400 <= longestDelay:
-		return &dial{v: [2]int{int(n / 86400), 1}}
+		return &dial{v: [4]int{int(n / 86400), 1}}
 	case n >= 3600 && n%3600 == 0 && n/3600 <= longestDelay:
-		return &dial{v: [2]int{int(n / 3600), 0}}
+		return &dial{v: [4]int{int(n / 3600), 0}}
 	}
-	return &dial{v: [2]int{5, 1}}
+	return &dial{v: [4]int{5, 1}}
 }
 
-// most : le plus grand nombre pour cette unité ; un an au plus.
+// last : le dernier endroit réglable.
+func (d *dial) last() int { return map[bool]int{true: 3, false: 1}[d.hours] }
+
+// most : la plus grande valeur à cet endroit ; un an au plus pour un délai.
 func (d *dial) most() int {
-	if d.v[1] == 2 {
+	switch {
+	case d.hours && d.at%2 == 0:
+		return 23
+	case d.hours:
+		return 59
+	case d.v[1] == 2:
 		return longestDelay / 7
 	}
 	return longestDelay
 }
 
 func (d *dial) step(n int) {
-	switch {
-	case d.hours:
-		if d.v[d.at] = (d.v[d.at] + n + 24) % 24; d.v[0] == d.v[1] { // une plage vide n'est pas proposée
-			d.step(n)
+	switch v := &d.v[d.at]; {
+	case d.hours && d.at%2 == 1: // au multiple de 5 suivant ou précédent
+		if n < 0 {
+			*v += minuteStep - 1
 		}
+		*v = (*v/minuteStep + n + 60/minuteStep) % (60 / minuteStep) * minuteStep
+	case d.hours:
+		*v = (*v + n + 24) % 24
 	case d.at == 0:
-		d.v[0] = min(max(d.v[0]+n, 1), d.most())
+		*v = min(max(*v+n, 1), d.most())
 	default:
-		d.unit((d.v[1] + n + len(dialUnits)) % len(dialUnits))
+		d.unit((*v + n + len(dialUnits)) % len(dialUnits))
 	}
 }
 
 func (d *dial) unit(u int) {
-	d.v[1] = u
+	d.v[1], d.at = u, 1
 	d.v[0] = min(d.v[0], d.most())
 }
 
@@ -72,88 +87,108 @@ func (d *dial) key(k string) {
 		k = "\x1b[" + last
 	}
 	if len(k) == 1 && k[0] >= '0' && k[0] <= '9' {
-		d.word = false
-		if !d.skip {
-			d.digit(k)
-		}
+		d.digit(k)
+		d.word, d.space = false, false
 		return
 	}
 	r, n := utf8.DecodeRuneInString(strings.ToLower(k))
 	letter := n == len(k) && unicode.IsLetter(r)
+	begun := d.typed != "" // un nombre vient d'être tapé
+	d.typed, d.space = "", false
 	switch {
 	case k == keyUp:
 		d.step(1)
 	case k == keyDown:
 		d.step(-1)
 	case k == keyLeft:
-		d.at = 0
+		d.at = max(d.at-1, 0)
 	case k == keyRight:
-		d.at = 1
+		d.at = min(d.at+1, d.last())
 	case k == "\t":
-		d.at = 1 - d.at
-	case d.typed != "" && k != keyBack: // « 2h », « 2 à », « 5 jours » : le nombre est fini
-		d.at = 1
+		d.at = (d.at + 1) % (d.last() + 1)
+	case k == keyBack:
+	case d.hours:
+		d.between(r, begun)
+	default:
+		if u := strings.IndexRune("hjs", r); letter && !d.word && u >= 0 {
+			d.unit(u)
+		} else if begun { // « 5 jours » : le nombre est fini
+			d.at = 1
+		}
 	}
-	if u := strings.IndexRune("hjs", r); letter && !d.word && !d.hours && u >= 0 {
-		d.unit(u)
-		d.at = 1
+	d.word = letter
+}
+
+// between : ce qui sépare les chiffres d'une plage tapée : « 22h30-5h », « 22:30 à 5:00 », « 23 6 ».
+func (d *dial) between(r rune, begun bool) {
+	switch {
+	case r == 'h' || r == ':':
+		if begun && d.at%2 == 0 {
+			d.at++
+		}
+	case d.at > 1 || d.at == 0 && !begun: // la fin est déjà en cours, ou rien n'est encore tapé (« de 22h »)
+	case r == ' ':
+		d.space = true
+	case r == '-' || r == '–' || r == 'à' || r == 'a':
+		d.at = 2
 	}
-	d.typed, d.word, d.skip = "", letter, k == ":"
 }
 
 func (d *dial) digit(k string) {
-	most := 23
-	if !d.hours {
-		d.at, most = 0, d.most()
+	switch {
+	case !d.hours:
+		d.at = 0
+	case d.space:
+		d.at = 2
 	}
-	if n, _ := strconv.Atoi(d.typed + k); n > most {
+	n, _ := strconv.Atoi(d.typed + k)
+	if n > d.most() {
+		n, _ = strconv.Atoi(k)
 		d.typed = ""
 	}
 	d.typed += k
-	n, _ := strconv.Atoi(d.typed)
 	if !d.hours {
 		if d.v[0] = max(n, 1); n == 0 {
 			d.typed = ""
 		}
 		return
 	}
-	if d.v[d.at] = n; len(d.typed) == 2 || n > 2 { // l'heure est complète
-		d.at, d.typed = 1, ""
+	if d.v[d.at] = n; len(d.typed) == 2 || n > d.most()/10 { // rien à ajouter : à la suite
+		d.at, d.typed = min(d.at+1, d.last()), ""
 	}
 }
 
 // text : la valeur, telle que readHours ou readDelay la lisent.
 func (d *dial) text() string {
 	if d.hours {
-		return fmt.Sprintf("%dh-%dh", d.v[0], d.v[1])
+		return fmt.Sprintf("%02d:%02d-%02d:%02d", d.v[0], d.v[1], d.v[2], d.v[3])
 	}
-	return fmt.Sprintf("%d %s", d.v[0], d.label(1))
+	return d.label(0) + " " + d.label(1)
 }
 
 func (d *dial) label(i int) string {
-	switch u := dialUnits[d.v[1]%len(dialUnits)]; {
+	switch {
 	case d.hours:
-		return fmt.Sprintf("%02d:00", d.v[i])
+		return fmt.Sprintf("%02d", d.v[i])
 	case i == 0:
 		return strconv.Itoa(d.v[0])
-	default:
-		return plural(d.v[0], u.one, u.many)
 	}
+	return plural(d.v[0], dialUnits[d.v[1]].one, dialUnits[d.v[1]].many)
 }
 
 func (d *dial) line(p palette) string {
 	part := func(i int) string {
 		if i == d.at {
-			return p.accent("‹ ") + p.picked(d.label(i)) + p.accent(" ›")
+			return p.accent("‹") + p.picked(d.label(i)) + p.accent("›")
 		}
-		return "  " + d.label(i) + "  "
+		return d.label(i)
 	}
 	if d.hours {
-		return "De " + part(0) + " à " + part(1)
+		return "De " + part(0) + ":" + part(1) + " à " + part(2) + ":" + part(3)
 	}
-	return part(0) + part(1)
+	return part(0) + " " + part(1)
 }
 
 func (d *dial) keys() []string {
-	return []string{"↑↓ changer", map[bool]string{true: "←→ début ou fin", false: "←→ nombre ou unité"}[d.hours]}
+	return []string{"↑↓ changer", map[bool]string{true: "←→ heures ou minutes", false: "←→ nombre ou unité"}[d.hours]}
 }

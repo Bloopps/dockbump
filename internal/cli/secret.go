@@ -43,6 +43,7 @@ func (in *secretInput) key(k string) int {
 			return keyQuit
 		}
 		in.dial.key(k)
+		in.warn = ""
 		return keyContinue
 	}
 	switch k {

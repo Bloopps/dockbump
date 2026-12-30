@@ -171,6 +171,9 @@ func (m *menu) lines(p palette, width int) []string {
 			line, keys = in.dial.line(p), append(in.dial.keys(), keys...)
 		}
 		foot = append(foot, p.bar(line))
+		if in.dial != nil && in.dial.hours {
+			wrap(hourlyNote, p.dim)
+		}
 		if in.err != "" {
 			wrap("✗ "+in.err, p.bad)
 		}
