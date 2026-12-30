@@ -41,10 +41,12 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    connexion est demandée à la fin (étape 5).
 3. **Quand une nouvelle version sort.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
    application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun, sauf avec `--delai` :
-   1, 3 (sélectionné d'avance), 7 ou 14 jours, ou « Autre délai », à saisir en heures, en jours ou en semaines (`5 jours`, `12 heures` ; un an au plus). La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
+   1, 3 (sélectionné d'avance), 7 ou 14 jours, ou « Autre délai » : un nombre d'heures, de jours ou de semaines, réglé avec les
+   flèches ou les chiffres (un an au plus). La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
    `delai_securite` (6 h).
-   Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), la nuit, de 2 h à 5 h, ou « Autre plage », à saisir
-   (`de 23h à 6h`, `22h30-5h`) : une heure au moins, car la vérification, qui installe, passe une fois par heure. La question montre l'heure du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Rien de cela n'est demandé si aucune application n'est en `auto`.
+   Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), la nuit, de 2 h à 5 h, ou « Autre plage » : l'heure de
+   début et celle de fin, réglées de la même façon. Ce sont des heures entières, car la vérification, qui installe, passe une fois par heure. Hors
+   terminal, ces deux réponses s'écrivent : `5 jours`, `23h-6h`. La question montre l'heure du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Rien de cela n'est demandé si aucune application n'est en `auto`.
    Application par application, au terminal : la liste reprend les applications choisies ; Espace passe de « Prévenir » à « Installer », et `d` ouvre
    la question du délai pour ce qui s'installe, avec les mêmes réponses (revenu au délai du dessus, plus de réglage à part). Sur un service (→), les mêmes touches lui
    donnent un mode ou un délai à part (table `[application.service]`). Hors terminal : `2=auto, 5=auto` ; `manual` (ignorer) y est accepté aussi.
@@ -231,7 +233,7 @@ une application ou un service qui n'a pas sa propre valeur la suit.
 | --- | --- |
 | ↑ ↓ | se déplacer |
 | ← → | changer la valeur |
-| Entrée | ouvrir une ligne, ou saisir une autre valeur (un délai de `36h` ou de `5 jours`, une plage `de 23h à 6h`, une adresse…) |
+| Entrée | ouvrir une ligne, ou saisir une autre valeur (un délai et une plage horaire se règlent avec les flèches, comme dans `init` ; une adresse s'écrit) |
 | `m` | mode suivant (Prévenir, Installer automatiquement, Ignorer) |
 | `x` ou Espace | ne plus suivre, ou suivre de nouveau, une application ou un service |
 | `r` | remettre un réglage à sa valeur par défaut |

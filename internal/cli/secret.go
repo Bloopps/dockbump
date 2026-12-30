@@ -18,7 +18,8 @@ type secretInput struct {
 	buf   string
 	done  bool
 	low   bool
-	back  bool // Échap revient à la question précédente
+	back  bool  // Échap revient à la question précédente
+	dial  *dial // la réponse se règle avec les flèches au lieu de s'écrire ; buf la reçoit à la fin
 }
 
 const secretMax = 2000 // une adresse de webhook en fait quelques centaines au plus
@@ -26,7 +27,9 @@ const secretMax = 2000 // une adresse de webhook en fait quelques centaines au p
 func (in *secretInput) key(k string) int {
 	switch k {
 	case "\r", "\n":
-		in.done = true
+		if in.done = true; in.dial != nil {
+			in.buf = in.dial.text()
+		}
 		return keyDone
 	case "\x03", "\x04":
 		return keyQuit
@@ -34,6 +37,15 @@ func (in *secretInput) key(k string) int {
 		if in.back {
 			return keyPrev
 		}
+	}
+	if in.dial != nil {
+		if k == "q" || k == "Q" {
+			return keyQuit
+		}
+		in.dial.key(k)
+		return keyContinue
+	}
+	switch k {
 	case "\x7f", "\b":
 		_, n := utf8.DecodeLastRuneInString(in.buf)
 		in.buf = in.buf[:len(in.buf)-n]
@@ -64,7 +76,9 @@ func (in *secretInput) lines(p palette, width int) []string {
 			out = append(out, p.bar(l))
 		}
 	}
-	out = append(out, p.gap())
+	if len(in.text) > 0 {
+		out = append(out, p.gap())
+	}
 	n := utf8.RuneCountInString(in.buf)
 	dots := strings.Repeat("•", min(n, p.inner()-12))
 	if in.shown {
@@ -76,6 +90,9 @@ func (in *secretInput) lines(p palette, width int) []string {
 	line := p.accent("▌") + " " + dots + p.wrap("7", " ")
 	if n == 0 {
 		line += p.dim(" " + in.hint)
+	}
+	if in.dial != nil {
+		line = p.accent("▌") + " " + in.dial.line(p)
 	}
 	out = append(out, p.bar(line))
 	if in.warn != "" {
@@ -89,7 +106,11 @@ func (in *secretInput) lines(p palette, width int) []string {
 	if n == 0 {
 		valid = "Entrée " + in.empty
 	}
-	for _, l := range p.keys(withBack([]string{valid, "Ctrl-C quitter"}, in.back), 0) {
+	keys := []string{valid, "Ctrl-C quitter"}
+	if in.dial != nil {
+		keys = append(in.dial.keys(), "Entrée valider", "q quitter")
+	}
+	for _, l := range p.keys(withBack(keys, in.back), 0) {
 		out = append(out, p.bar(l))
 	}
 	return append(out, p.end(""))

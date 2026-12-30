@@ -249,7 +249,7 @@ const typedHour = `([0-9]{1,2})(?::([0-9]{2})| ?h(?:eures?)?(?: ?([0-9]{2}))?)?`
 func readHours(text string) (string, error) {
 	m := typedHours.FindStringSubmatch(strings.Join(strings.Fields(strings.ToLower(text)), " "))
 	if m == nil {
-		return "", errors.New("Plage non reconnue. Exemples : de 23h à 6h, ou 22h30-5h.")
+		return "", errors.New("Plage non reconnue. Exemple : 23h-6h.")
 	}
 	at := func(h, m1, m2 string) int { // en minutes ; -1 : cette heure n'existe pas
 		hour, _ := strconv.Atoi(h)
@@ -262,7 +262,7 @@ func readHours(text string) (string, error) {
 	from, to := at(m[1], m[2], m[3]), at(m[4], m[5], m[6])
 	switch long := (to - from + day) % day; {
 	case from < 0 || to < 0:
-		return "", errors.New("Cette heure n'existe pas. Exemples : de 23h à 6h, ou 22h30-5h.")
+		return "", errors.New("Cette heure n'existe pas. Exemple : 23h-6h.")
 	case long == 0:
 		return "", errors.New("Le début et la fin sont identiques. Pour installer à tout moment, choisissez « À toute heure ».")
 	case long < 60:

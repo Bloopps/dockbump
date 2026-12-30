@@ -548,8 +548,8 @@ func (s *setup) hoursQuestion() error {
 			values, c.opts = append(values, current), append(c.opts, reply{textutil.UpperFirst(between(current)), ""})
 		}
 	}
-	w, err := s.chooseOr(c, values, current, other{reply: reply{"Autre plage", "à saisir"}, help: "Par exemple : de 23h à 6h, ou 22h30-5h.",
-		hint: "de … à …", ask: "Plage horaire (Entrée : revenir au choix précédent)", read: readHours, show: func(w string) string { return textutil.UpperFirst(between(w)) }})
+	w, err := s.chooseOr(c, values, current, other{reply: reply{"Autre plage", "à régler"}, hours: true, text: c.text[1:], help: "Par exemple : 23h-6h.",
+		ask: "Plage horaire (Entrée : revenir au choix précédent)", read: readHours, show: func(w string) string { return textutil.UpperFirst(between(w)) }})
 	if err != nil {
 		return err
 	}
@@ -591,20 +591,21 @@ func (s *setup) chooseDelay(c *choice, current string, more ...string) (string, 
 	}
 	at := slices.IndexFunc(values, func(v string) bool { return sameDelay(v, current) })
 	return s.chooseOr(c, values, values[at], other{reply: reply{"Autre délai", "en heures, en jours ou en semaines"}, help: "Par exemple : 5 jours, 12 heures ou 2 semaines.",
-		hint: "durée", ask: "Durée (Entrée : revenir aux délais proposés)", read: readDelay, show: humanDelay})
+		ask: "Durée (Entrée : revenir aux délais proposés)", read: readDelay, show: humanDelay})
 }
 
-// other : la dernière réponse d'une question, une valeur à saisir.
+// other : la dernière réponse d'une question, une valeur à régler (dial), ou à écrire hors terminal.
 type other struct {
 	reply
-	help, hint string
-	ask        string                       // la question hors terminal
-	read       func(string) (string, error) // la valeur saisie, telle qu'elle s'écrit dans le fichier ; l'erreur se lit telle quelle
-	show       func(string) string          // la même, en clair
+	hours     bool                         // une plage horaire ; sinon un délai
+	text      []string                     // ce qui est rappelé au terminal
+	help, ask string                       // hors terminal : un exemple, et la question
+	read      func(string) (string, error) // la valeur saisie, telle qu'elle s'écrit dans le fichier ; l'erreur se lit telle quelle
+	show      func(string) string          // la même, en clair
 }
 
-// chooseOr pose la question c, dont les réponses valent values, current étant proposée d'avance ; la dernière réponse, o, fait saisir une autre
-// valeur. Échap y revient aux réponses proposées.
+// chooseOr pose la question c, dont les réponses valent values, current étant proposée d'avance ; la dernière réponse, o, en fait régler une
+// autre. Échap y revient aux réponses proposées.
 func (s *setup) chooseOr(c *choice, values []string, current string, o other) (string, error) {
 	c.cur, c.opts = slices.Index(values, current), append(c.opts, o.reply)
 	mark := s.env.shown
@@ -620,16 +621,16 @@ func (s *setup) chooseOr(c *choice, values []string, current string, o other) (s
 		if s.pal.tty {
 			s.env.rewind(mark) // « Autre … » : la ligne qui reste donnera la valeur
 		}
-		if v, err := s.typeOther(c, o); !errors.Is(err, errBack) {
+		if v, err := s.typeOther(c, current, o); !errors.Is(err, errBack) {
 			return v, err
 		}
 	}
 }
 
-// typeOther fait saisir la valeur ; ce qui ne convient pas se corrige sur place. errBack : retour aux réponses proposées.
-func (s *setup) typeOther(c *choice, o other) (string, error) {
+// typeOther fait régler la valeur, à partir de current ; ce qui ne convient pas se corrige sur place. errBack : retour aux réponses proposées.
+func (s *setup) typeOther(c *choice, current string, o other) (string, error) {
 	if s.pal.tty && s.env.AskSecret != nil {
-		in := &secretInput{step: c.step, label: c.label, title: c.title, text: []string{o.help}, hint: o.hint, empty: "valider", shown: true, back: true}
+		in := &secretInput{step: c.step, label: c.label, title: c.title, text: o.text, shown: true, back: true, dial: newDial(o.hours, current)}
 		for mark := s.env.shown; ; {
 			in.done = false
 			if err := s.env.AskSecret(s.pal, in); err != nil {

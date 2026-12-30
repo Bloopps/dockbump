@@ -68,11 +68,11 @@ var settingsList = []*setting{
 		help: "Que faire quand une nouvelle version sort ?"},
 	{key: keyDelay, label: "Délai", kind: kindDuration, def: "3d", root: true, stack: true, service: true,
 		opts: []option{{val: "1d"}, {val: "3d"}, {val: "7d"}, {val: "14d"}},
-		ask:  "Durée (exemples : 5 jours, 12 heures, 2 semaines)",
+		ask:  "Autre délai",
 		help: "Temps d'attente avant une installation automatique. Si la version change entre-temps, l'attente recommence."},
 	{key: keyHours, label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
 		opts: []option{{"", "À toute heure", ""}, {val: nightHours}},
-		ask:  "Plage horaire (exemples : de 23h à 6h, 22h30-5h)",
+		ask:  "Autre plage",
 		help: "Les installations automatiques ont lieu pendant cette plage seulement, à l'heure du serveur."},
 	{key: keyPlugins, label: "Plugins Traefik", kind: kindEnum, stack: true, service: true,
 		opts: []option{
@@ -96,7 +96,7 @@ var settingsList = []*setting{
 		help: "Délai appliqué quand une nouvelle version corrige une faille connue."},
 	{key: keyFast, label: "Délai de sécurité", kind: kindDuration, def: "6h", root: true, stack: true, service: true, adv: true,
 		opts: []option{{val: "1h"}, {val: "6h"}, {val: "12h"}, {val: "1d"}},
-		ask:  "Durée (exemples : 6h, 1d)",
+		ask:  "Autre délai",
 		help: "Temps d'attente avant l'installation automatique d'un correctif de sécurité."},
 	{key: "severite_min", label: "Gravité minimale", kind: kindEnum, def: "high", root: true, stack: true, service: true, adv: true,
 		opts: []option{{"low", "Faible", ""}, {"medium", "Moyenne", ""}, {"high", "Élevée", ""}, {"critical", "Critique", ""}},
@@ -123,6 +123,9 @@ var settingsList = []*setting{
 		ask:  "Codes HTTP (exemple : 200, 302)",
 		help: "Réponses de cette adresse qui signifient que le service fonctionne."},
 }
+
+// dialed : une autre valeur se règle avec les flèches (dial) ; sinon, elle s'écrit.
+func (s *setting) dialed() bool { return s.key == keyDelay || s.key == keyFast || s.key == keyHours }
 
 func settingOf(key string) *setting {
 	for _, s := range settingsList {
@@ -274,7 +277,7 @@ func (s *setting) parse(text string) ([]string, error) {
 	v := []string{text}
 	doc := "[x]\n" + s.key + " = "
 	switch s.key {
-	case keyDelay:
+	case keyDelay, keyFast:
 		if _, err := textutil.ParseDuration(text); err != nil { // « 5 jours », « 5 » : comme dans init
 			d, err := readDelay(text)
 			if err != nil {

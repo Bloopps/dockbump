@@ -41,10 +41,10 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   récapitulatif donne le délai de chacune. Pour ignorer une application, il suffit de la décocher dans la première liste.
 - `init` : Échap revient à la question précédente, jusqu'à la première. Vos réponses sont proposées d'avance, et une réponse abandonnée ne laisse
   rien dans les réglages. Avant, il fallait quitter et tout recommencer.
-- `init` accepte n'importe quel délai avant l'installation automatique : 1, 3, 7 ou 14 jours, ou « Autre délai », à saisir en heures, en jours ou en
-  semaines (« 5 jours », « 12 heures »), pour toutes les applications ou pour une seule (touche `d`). `edit` comprend la même écriture.
-- `init` demande à quel moment installer, si vous choisissez l'installation automatique : à toute heure, la nuit, ou « Autre plage », à saisir
-  (« de 23h à 6h »), une heure au moins. La question montre l'heure du serveur. `edit` comprend la même écriture.
+- `init` accepte n'importe quel délai avant l'installation automatique : 1, 3, 7 ou 14 jours, ou « Autre délai », en heures, en jours ou en
+  semaines, pour toutes les applications ou pour une seule (touche `d`). Il se règle avec les flèches, sans format à connaître, dans `edit` aussi.
+- `init` demande à quel moment installer, si vous choisissez l'installation automatique : à toute heure, la nuit, ou « Autre plage », dont
+  l'heure de début et celle de fin se règlent avec les flèches, dans `edit` aussi. La question montre l'heure du serveur.
 - `init` rappelle que le correctif d'une faille grave ou critique attend seulement 6 heures avant de s'installer, et non le délai choisi.
 - `init` avertit dans le récapitulatif, avant l'accord, si ni les notifications ni la page web ne sont configurées.
 - `init` ne signale plus Watchtower que si une application s'installe automatiquement, et donne les commandes pour l'arrêter durablement. Avec

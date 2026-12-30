@@ -37,30 +37,33 @@ func TestDelayTexts(t *testing.T) {
 
 const otherDelay = 4 // « Autre délai », après 1, 3, 7 et 14 jours
 
-// Un délai saisi se corrige sur place, est proposé d'avance quand on y revient, et arrive dans le fichier.
+// Un délai réglé part de celui qui était sélectionné, est proposé d'avance quand on y revient, et arrive dans le fichier.
 func TestInitTakesAnyDelay(t *testing.T) {
 	r := newInitRig(t)
 	recap, screen := r.recap(turn{qApps, nothing}, turn{qMode, 1},
 		turn{qDelay, otherDelay}, turn{qDelay, goBack{}}, // Échap revient aux délais proposés
-		turn{qDelay, enter(otherDelay)}, turn{qDelay, "bientôt"}, turn{qDelay, "5 jours"},
+		turn{qDelay, enter(otherDelay)}, turn{qDelay, "5 jours"},
 		turn{qHours, goBack{}}, turn{qDelay, enter(2)}, // 1, 3, puis 5 jours
-		turn{qHours, goBack{}}, turn{qDelay, otherDelay + 1}, turn{qDelay, "demain"}, turn{qDelay, "6"}, turn{qHours, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
+		turn{qHours, goBack{}}, turn{qDelay, otherDelay + 1}, turn{qDelay, "+"}, turn{qHours, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
 	mustHave(t, recap, "Nouvelles versions installées automatiquement après 6 jours Sécurité ")
 	if got := r.read(); !strings.Contains(got, "\ndelai = \"6d\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	if got := screen; strings.Count(got, "✓ Délai 6 jours ") != 1 || strings.Contains(got, "Autre délai") || strings.Contains(got, "demain") {
+	if got := screen; strings.Count(got, "✓ Délai 6 jours ") != 1 || strings.Contains(got, "Autre délai") {
 		t.Fatalf("écran :\n%s", got)
 	}
 }
 
 // Un délai court : la ligne des correctifs de sécurité, qui n'attendent pas plus longtemps, n'a plus lieu d'être.
 func TestInitRecapWithAShortDelay(t *testing.T) {
-	for typed, want := range map[string]string{"2h": "installées automatiquement après 2 heures Vérification", "0": "installées automatiquement, sans délai Vérification"} {
-		r := newInitRig(t)
-		recap, _ := r.recap(turn{qApps, nothing}, turn{qMode, 1}, turn{qDelay, otherDelay}, turn{qDelay, typed}, turn{qHours, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
-		mustHave(t, recap, want)
+	r := newInitRig(t)
+	recap, _ := r.recap(turn{qApps, nothing}, turn{qMode, 1}, turn{qDelay, otherDelay}, turn{qDelay, "2h"}, turn{qHours, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
+	mustHave(t, recap, "installées automatiquement après 2 heures Vérification")
+	r = newInitRig(t)
+	if code := r.run("init", "--yes", "--mode", "auto", "--delai", "0"); code != 0 || strings.Contains(r.out.String(), "Sécurité") {
+		t.Fatalf("code %d\n%s", code, r.out)
 	}
+	r.must("installées automatiquement, sans délai\n")
 }
 
 // La seule application installée automatiquement a un délai court : même chose, le délai commun ne lui sert pas.
@@ -75,7 +78,7 @@ func TestInitRecapFollowsTheDelayOfTheApplication(t *testing.T) {
 func TestInitAsksADelayAtARealTerminal(t *testing.T) {
 	got := newInitRig(t).atTerminal([]touch{
 		{"3 applications sélectionnées", "\r"}, {qMode, "\x1b[B"}, {"▌ L'installer", "\x1b[B"}, {"▌ Choisir", "\r"}, {"▌ app", "\x1b[B"}, {"▌ edge", " "},
-		{"dont 1 en", "d"}, {"Délai pour edge", "\x1b[A"}, {"▌ 1 jour", "\x1b[A"}, {"▌ Autre délai", "\r"}, {"Par exemple", "10\r"},
+		{"dont 1 en", "d"}, {"Délai pour edge", "\x1b[A"}, {"▌ 1 jour", "\x1b[A"}, {"▌ Autre délai", "\r"}, {"‹ 3 ›", "10\r"},
 		{"Installer   10 j", "\r"}, {qHours, "\r"}, {qTell, "\x1b[A"}, {"▌ Plus tard", "\r"}, {"▌ Enregistrer", "\r"},
 	}, func(i int, got string) {
 		if i > 6 && strings.Contains(got, qEach) != (i == 11) || strings.Contains(got, "✓ Délai") {
@@ -145,18 +148,18 @@ func TestReadHours(t *testing.T) {
 
 const otherHours = 2 // « Autre plage », après « À toute heure » et « La nuit »
 
-// Une plage saisie se corrige sur place, est proposée d'avance quand on y revient, et arrive dans le fichier.
+// Une plage refusée se corrige sur place ; réglée, elle est proposée d'avance quand on y revient, et arrive dans le fichier.
 func TestInitTakesAnyHours(t *testing.T) {
 	r := newInitRig(t)
 	recap, screen := r.recap(turn{qApps, nothing}, turn{qMode, 1}, turn{qDelay, 1},
 		turn{qHours, otherHours}, turn{qHours, goBack{}}, // Échap revient aux réponses proposées
 		turn{qHours, enter(otherHours)}, turn{qHours, "de 1h à 4h"}, turn{qTell, goBack{}}, turn{qHours, enter(2)}, // à la place de « Autre plage »
-		turn{qTell, goBack{}}, turn{qHours, otherHours + 1}, turn{qHours, "tard"}, turn{qHours, "de 23h à 6h"}, turn{qTell, byNothing}, turn{qRecap, 0})
+		turn{qTell, goBack{}}, turn{qHours, otherHours + 1}, turn{qHours, "4h à 4h"}, turn{qHours, "<23h"}, turn{qTell, goBack{}}, turn{qHours, otherHours + 1}, turn{qHours, ">++"}, turn{qTell, byNothing}, turn{qRecap, 0})
 	mustHave(t, recap, "Plage horaire entre 23:00 et 06:00, sauf faille critique ")
 	if got := r.read(); !strings.Contains(got, "\nfenetre = \"23:00-06:00\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	if strings.Count(screen, "✓ Heures Entre 23:00 et 06:00 ") != 1 || strings.Contains(screen, "Autre plage") || strings.Contains(screen, "Heures tard") {
+	if strings.Count(screen, "✓ Heures Entre 23:00 et 06:00 ") != 1 || strings.Contains(screen, "Autre plage") {
 		t.Fatalf("écran :\n%s", screen)
 	}
 
@@ -172,5 +175,5 @@ func TestInitTakesAnyHours(t *testing.T) {
 	if code := r.run("init"); code != 0 || !strings.Contains(r.read(), "\nfenetre = \"22:30-05:00\"\n") {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
-	mustHave(t, r.out.String(), "3. Autre plage (à saisir)", "Plage trop courte : une heure au moins", "✓ Entre 22:30 et 05:00\n")
+	mustHave(t, r.out.String(), "3. Autre plage (à régler)", "Plage trop courte : une heure au moins", "✓ Entre 22:30 et 05:00\n")
 }

@@ -130,7 +130,13 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 			in.done = true
 			return left(in.lines(p, 100))
 		case string:
-			in.buf, in.done = do, true
+			if in.dial == nil {
+				in.buf = do
+			} else {
+				dialed(in.dial, do)
+				in.buf = in.dial.text()
+			}
+			in.done = true
 			return left(in.lines(p, 100))
 		}
 		return errQuit

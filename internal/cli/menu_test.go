@@ -189,15 +189,12 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	openRow(t, m, "edge")
 	goTo(t, m, "Délai")
 	press(m, keyEnter)
-	typed(m, "1 mois")
-	mustHave(t, m.input.err, "Durée non reconnue")
-	press(m, "\x15")
-	typed(m, "12 jours") // les mots d'init valent ici aussi
+	mustHave(t, screenText(m), "Autre délai :", "‹ 3 ›  jours", "←→ nombre ou unité", "Échap annuler") // part de la valeur en place
+	typed(m, "12 jours")
 	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "12d" {
 		t.Fatalf("saisie : %+v", m.cur)
 	}
 	press(m, keyEnter)
-	press(m, "\x15")
 	typed(m, "36h")
 	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "36h" {
 		t.Fatalf("saisie : %+v", m.cur)
@@ -205,11 +202,13 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	mustHave(t, screenText(m), "‹ 36 h ›", "r valeur par défaut")
 	goTo(t, m, "Heures")
 	press(m, keyEnter)
-	typed(m, "25:00-26:00")
-	mustHave(t, m.input.err, "Cette heure n'existe pas")
-	press(m, "\x15")
-	typed(m, "3h-3h30")
-	mustHave(t, m.input.err, "Plage trop courte")
+	mustHave(t, screenText(m), "Autre plage :", "De ‹ 23:00 › à   06:00", "←→ début ou fin")
+	typed(m, "3h-3h")
+	mustHave(t, m.input.err, "identiques")
+	press(m, keyUp)
+	if m.input.err != "" {
+		t.Fatal("la raison s'efface dès que la plage change")
+	}
 	press(m, keyEsc)
 	if m.input != nil || len(m.screens) != 2 {
 		t.Fatal("Échap annule la saisie seulement")
