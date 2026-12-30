@@ -17,7 +17,7 @@ maj_dockbump = "notify"
 lecture_github = "1h"
 
 # Une table par pile suivie (nom du projet Compose). Tous ses services sont suivis, y compris ceux ajoutés plus tard
-# (annoncés une fois). Les bases de données, Watchtower et les proxys du socket Docker sont écartés d'office.
+# (annoncés une fois). Watchtower et les bases de données sans version précise sont écartés d'office.
 [traefik]
 
 [boutique]

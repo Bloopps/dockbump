@@ -29,6 +29,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   lectures d'une vérification à l'autre.
 - La vérification automatique garde le même décalage d'une heure à l'autre. Avant, il changeait à chaque fois : deux vérifications pouvaient tomber
   dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`.
+- Les proxys d'accès à Docker (`socket-proxy`) sont suivis comme toute application, et `init` les propose. Avant, ils étaient écartés d'office : ni leurs
+  nouvelles versions ni leurs failles n'étaient annoncées. Dans une application déjà suivie, ils prennent son mode, y compris `auto`.
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle
   prévient, ou elle est écartée si son tag ne fixe pas sa version.
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un

@@ -189,7 +189,6 @@ var offWhys = []struct{ prefix, why string }{
 	{"image épinglée", "Version figée dans le compose"},
 	{"choisi dans", "Choisi dans les réglages"},
 	{"Watchtower", "Autre outil de mise à jour"},
-	{"proxy du socket", "Accès à Docker, à mettre à jour à la main"},
 }
 
 func offWhy(reason string) string {

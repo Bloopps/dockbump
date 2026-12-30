@@ -564,7 +564,7 @@ func TestShortTexts(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"base de données sans version précise : avec le tag « construite »": "base sans version précise", "image épinglée : sa version est figée dans le fichier compose": "version figée",
-		"image construite sur ce serveur : aucune nouvelle version à rechercher": "image locale", "proxy du socket Docker : à mettre à jour à la main": "proxy d'accès à Docker",
+		"image construite sur ce serveur : aucune nouvelle version à rechercher": "image locale", "Watchtower : cet outil met déjà à jour des conteneurs": "outil de mise à jour",
 	} {
 		if got := shortReason(in); got != want {
 			t.Errorf("%q : %q", in, got)

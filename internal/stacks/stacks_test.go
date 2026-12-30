@@ -349,11 +349,11 @@ func TestDependsOnFallsBackToLabel(t *testing.T) {
 
 func TestRoleExclusion(t *testing.T) {
 	cases := map[string]bool{
-		"nicholas-fedor/watchtower:latest": true, "wollomatic/socket-proxy:1": true,
+		"nicholas-fedor/watchtower:latest": true, "wollomatic/socket-proxy:1": false, "tecnativa/docker-socket-proxy:v0.4.1": false,
 		"traefik:v3.6": false, "ghcr.io/o/postgres-backup:1": false, "x/redisinsight:1": false,
 	}
 	for img, want := range cases {
-		if got := roleExclusion(img) != ""; got != want {
+		if got := exclusion(img, false) != ""; got != want {
 			t.Errorf("%s : exclu=%v, attendu %v", img, got, want)
 		}
 	}
