@@ -18,7 +18,7 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` comporte quatre étapes. On répond avec les flèches et Entrée ; la réponse recommandée est déjà sélectionnée :
+`init` comporte quatre étapes. On répond avec les flèches et Entrée, et Échap revient à la question précédente ; la réponse recommandée est déjà sélectionnée :
 
 | Étape | Réponse |
 | --- | --- |

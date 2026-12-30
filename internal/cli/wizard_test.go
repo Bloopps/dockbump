@@ -337,12 +337,12 @@ func TestInitNotifyLeavesNoServiceInAuto(t *testing.T) {
 		cands := groupedCands()
 		b := cands[1]
 		b.preset, b.chosen, b.mode, b.subs[1].mode = true, true, "notify", "auto"
-		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}}
+		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}, cands: cands, usual: "3d", delayGiven: true, start: func() {}}
 		r.env.Choose = func(p palette, c *choice) error {
 			c.cur = min(reply, len(c.opts)-1)
 			return nil
 		}
-		if _, err := s.askMode(cands, "3d", true); err != nil {
+		if err := errors.Join(s.settle(), s.walk(s.askMode, s.askDelay, s.askHours)); err != nil {
 			t.Fatal(err)
 		}
 		if got := effective(b, b.subs[1]); got != want {
@@ -368,7 +368,7 @@ func TestInitAsksWhenToInstall(t *testing.T) {
 		for _, x := range cands {
 			x.chosen = true
 		}
-		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}, window: c.old}
+		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}, cands: cands, usual: "3d", oldWindow: c.old, start: func() {}}
 		var seen *choice
 		r.env.Choose = func(_ palette, q *choice) error {
 			if q.title != "À quel moment installer ?" {
@@ -385,9 +385,9 @@ func TestInitAsksWhenToInstall(t *testing.T) {
 			}
 			return nil
 		}
-		delay, err := s.askMode(cands, "3d", false)
-		if (err != nil) != (c.pick == -2) || delay != "3d" || seen == nil || s.window != c.want || len(seen.opts) != c.opts {
-			t.Errorf("%s : délai %q, plage %q, question %+v, erreur %v", c.name, delay, s.window, seen, err)
+		err := errors.Join(s.settle(), s.walk(s.askMode, s.askDelay, s.askHours))
+		if delay := s.delay; (err != nil) != (c.pick == -2) || delay != "3d" || seen == nil || s.window != c.want || len(seen.opts) != c.opts {
+			t.Errorf("%s : délai %q, plage %q, question %+v, erreur %v", c.name, s.delay, s.window, seen, err)
 		}
 	}
 	// application par application, mais tout reste en « Prévenir » : ni délai, ni heures

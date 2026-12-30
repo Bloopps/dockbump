@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -40,7 +41,22 @@ type setup struct {
 	reload  bool
 	fresh   bool // init pose l'unité du passage : elle suit alors les choix
 
-	asked, total int // numéro de la question, nombre de questions
+	asked, total int               // numéro de la question, nombre de questions
+	back         bool              // une question a déjà été posée : Échap y revient
+	last         map[string]string // la réponse donnée à chaque question, proposée d'avance si l'on y revient
+
+	// applications : toutes, la liste où les choisir, celles qui sont suivies, celles à régler une par une
+	cands  []*candidate
+	list   *pickList
+	chosen []*candidate
+	rows   []*candidate
+	// start remet les modes et les délais d'origine ; own, ceux réglés application par application
+	start, own func()
+	kind       int    // ce qui a été choisi pour les nouvelles versions
+	delay      string // le délai commun
+	usual      string // le délai commun avant la question : celui de --delai, de la version 0.1 ou par défaut
+	delayGiven bool   // --delai : pas de question
+	oldWindow  string // la plage horaire de la version 0.1
 
 	// réponses
 	alert *webhookAnswer // nil : plus tard, ou déjà réglé
@@ -54,6 +70,7 @@ type setup struct {
 	readable map[string]bool
 	logins   []login
 	unread   []*loginNeed
+	known    map[string]*login // la réponse déjà donnée pour chaque registre (nil : plus tard)
 	// état
 	auto    bool // une application est en auto
 	started bool // premier passage lancé
@@ -93,7 +110,80 @@ func (s *setup) gap() {
 
 func (s *setup) ask(c *choice) error {
 	s.gap()
-	return c.ask(s.env, s.pal, s.pr, s.log)
+	c.back = s.back
+	if i := slices.IndexFunc(c.opts, func(o reply) bool { return o.label == s.last[c.label] }); i >= 0 {
+		c.cur = i
+	}
+	if err := c.ask(s.env, s.pal, s.pr, s.log); err != nil {
+		return err
+	}
+	if s.last == nil {
+		s.last = map[string]string{}
+	}
+	s.last[c.label] = c.opts[c.cur].label
+	return nil
+}
+
+// question en pose une, si elle a lieu d'être (asked). On peut y revenir : elle remet donc à neuf ce qu'elle règle, même sans être posée.
+type question func() (asked bool, err error)
+
+// walk pose les questions dans l'ordre. Échap revient à la dernière posée : sa réponse est effacée de l'écran, et proposée d'avance.
+func (s *setup) walk(questions ...question) error {
+	type mark struct{ at, asked, shown int }
+	var trail []mark
+	for i := 0; i < len(questions); {
+		here := mark{i, s.asked, s.env.shown}
+		s.back = s.pal.tty && len(trail) > 0
+		asked, err := questions[i]()
+		switch {
+		case errors.Is(err, errBack) && len(trail) > 0:
+			here, trail = trail[len(trail)-1], trail[:len(trail)-1]
+			i, s.asked = here.at, here.asked
+			s.env.rewind(here.shown)
+			continue
+		case err != nil:
+			return err
+		case asked:
+			trail = append(trail, here)
+		}
+		i++
+	}
+	return nil
+}
+
+// errNone : aucune application à suivre.
+var errNone = errors.New("aucune application sélectionnée")
+
+// settle relève les applications suivies, après chaque question qui peut les changer.
+func (s *setup) settle() error {
+	s.chosen, s.auto = nil, false
+	for _, c := range s.cands {
+		if c.following() {
+			s.chosen, s.auto = append(s.chosen, c), s.auto || c.hasAuto()
+		}
+	}
+	if len(s.chosen) == 0 {
+		return errNone
+	}
+	return nil
+}
+
+// keepSettings met de côté les modes, délais et plages de ces applications ; la fonction rendue les remet.
+func keepSettings(cands []*candidate) (restore func()) {
+	var undo []func()
+	for _, c := range cands {
+		mode, delay := c.mode, c.delay
+		undo = append(undo, func() { c.mode, c.delay = mode, delay })
+		for _, sr := range c.subs {
+			mode, delay, window := sr.mode, sr.delay, sr.window
+			undo = append(undo, func() { sr.mode, sr.delay, sr.window = mode, delay, window })
+		}
+	}
+	return func() {
+		for _, f := range undo {
+			f()
+		}
+	}
 }
 
 // cancelled : une question laissée sans réponse, ou q : rien n'a encore été écrit.
@@ -152,11 +242,19 @@ func (s *setup) wantsPage() bool {
 // ── questions ──
 
 // askAlert demande l'adresse des alertes et envoie un message de test ; elle n'est enregistrée qu'à l'installation, et jamais
-// affichée. Entrée : plus tard.
-func (s *setup) askAlert() error {
+// affichée. Entrée : plus tard, ou garder celle déjà saisie quand on y revient.
+func (s *setup) askAlert() (bool, error) {
+	if !s.wantsAlert() {
+		return false, nil
+	}
+	return true, s.alertQuestion()
+}
+
+func (s *setup) alertQuestion() error {
 	const title, what, then = "Notifications", "Adresse du webhook qui recevra les messages : Discord, ntfy ou autre.", "Un message de test est envoyé aussitôt."
 	if s.pal.tty && s.env.AskSecret != nil {
-		return s.askAlertScreen(&secretInput{step: s.next(), label: "Notifications", title: title, hint: "adresse du webhook", empty: "configurer plus tard",
+		return s.askAlertScreen(&secretInput{step: s.next(), label: "Notifications", title: title, hint: "adresse du webhook",
+			empty: map[bool]string{true: "configurer plus tard", false: keepAddress}[s.alert == nil], back: s.back,
 			text: []string{what, then + " La saisie est masquée."}})
 	}
 	p, log := s.pal, s.log
@@ -203,6 +301,8 @@ func (s *setup) askAlert() error {
 	}
 }
 
+const keepAddress = "conserver cette adresse"
+
 // askAlertScreen : la même question dans un cadre.
 func (s *setup) askAlertScreen(in *secretInput) error {
 	answer := func(text string) {
@@ -210,7 +310,7 @@ func (s *setup) askAlertScreen(in *secretInput) error {
 			s.log(l)
 		}
 	}
-	erase := func() { fmt.Fprint(s.env.Stdout, "\x1b[1A\x1b[2K") } // la ligne « vérification… », remplacée par le résultat
+	erase := func() { s.env.rewind(s.env.shown - 1) } // la ligne « vérification… », remplacée par le résultat
 	for {
 		in.buf, in.done = "", false
 		if err := s.env.AskSecret(s.pal, in); err != nil {
@@ -240,107 +340,112 @@ func (s *setup) askAlertScreen(in *secretInput) error {
 			answer(formatName(format) + ", message de test envoyé")
 			return nil
 		}
-		in.warn, in.empty = "Le message de test n'a pas pu être envoyé : "+why, "conserver cette adresse"
+		in.warn, in.empty = "Le message de test n'a pas pu être envoyé : "+why, keepAddress
 	}
 }
 
 func formatName(format string) string { return notify.FormatName(format) }
 
 // askPage : la page n'a pas de mot de passe, elle n'est activée que sur un « oui ».
-func (s *setup) askPage() error {
+func (s *setup) askPage() (bool, error) {
+	if s.page = false; !s.wantsPage() {
+		return false, nil
+	}
 	c := yesNo("Activer la page web ?", 1, "Elle affiche l'état des mises à jour et ne permet aucune action. Elle n'a pas de mot de passe : tout appareil de votre réseau local peut la consulter.")
 	c.step, c.label = s.next(), "Page web"
 	if err := s.ask(c); err != nil {
-		return err
+		return true, err
 	}
 	s.page = c.cur == 0
-	return nil
+	return true, nil
 }
 
-// askMode : ce que dockbump fait d'une nouvelle version. « auto » ne vient que d'un choix ; le délai n'est demandé qu'alors.
-func (s *setup) askMode(cands []*candidate, delay string, delayGiven bool) (string, error) {
-	const (
-		keep = iota
-		notifyAll
-		autoAll
-		each
-	)
+// Ce qui a été choisi pour les nouvelles versions.
+const (
+	keepOld = iota
+	notifyAll
+	autoAll
+	eachApp
+)
+
+// askApps : les applications à suivre.
+func (s *setup) askApps() (bool, error) {
+	s.gap()
+	s.list.cur, s.list.step, s.list.back = 0, s.next(), s.back
+	if err := s.askStacks(s.list); err != nil {
+		return true, err
+	}
+	return true, s.settle()
+}
+
+// askMode : ce que dockbump fait d'une nouvelle version. « auto » ne vient que d'un choix : une réponse abandonnée n'en laisse rien.
+func (s *setup) askMode() (bool, error) {
 	c := &choice{step: s.next(), label: "Nouvelles versions", title: "Quand une nouvelle version sort"}
 	var kinds []int
 	add := func(kind int, label, note string) {
 		kinds, c.opts = append(kinds, kind), append(c.opts, reply{label, note})
 	}
-	var chosen []*candidate
-	preset := false
-	for _, x := range cands {
-		if x.following() {
-			chosen, preset = append(chosen, x), preset || x.preset
-		}
-	}
-	if preset {
-		add(keep, "Conserver les réglages de la version 0.1", "")
+	if slices.ContainsFunc(s.chosen, func(x *candidate) bool { return x.preset }) {
+		add(keepOld, "Conserver les réglages de la version 0.1", "")
 	}
 	add(notifyAll, "Me prévenir", "recommandé")
 	add(autoAll, "L'installer automatiquement", "après un délai de sécurité")
-	add(each, "Choisir pour chaque application", "")
+	add(eachApp, "Choisir pour chaque application", "")
 	if err := s.ask(c); err != nil {
-		return delay, err
+		return true, err
 	}
-	all := func(mode string) {
-		for _, x := range chosen {
+	s.kind, s.rows = kinds[c.cur], s.chosen
+	if s.start(); s.kind == eachApp {
+		s.own()
+	}
+	if mode := map[int]string{notifyAll: "notify", autoAll: "auto"}[s.kind]; mode != "" {
+		for _, x := range s.chosen {
 			x.setMode(mode, false)
 		}
 	}
-	switch kinds[c.cur] {
-	case keep:
-		return delay, nil
-	case notifyAll:
-		all("notify")
-		return delay, nil
-	case autoAll:
-		all("auto")
-	case each:
-		s.gap()
-		if s.env.PickStacks != nil {
-			delayGiven = true // il se règle dans la liste
-			if err := s.env.PickStacks(s.pal, &pickList{rows: chosen, def: delay, title: "Réglages par application", label: "Réglages", step: s.step()}); err != nil {
-				return delay, err
-			}
-		} else if err := s.askEach(cands); err != nil {
-			return delay, err
-		}
+	return true, s.settle()
+}
+
+// askEachApp : le mode et le délai de chaque application, une par une. Ce qui y a été réglé n'est pas perdu en revenant en arrière.
+func (s *setup) askEachApp() (bool, error) {
+	if s.kind != eachApp {
+		return false, nil
 	}
-	if !slices.ContainsFunc(chosen, (*candidate).hasAuto) {
-		return delay, nil
+	s.gap()
+	var err error
+	if s.env.PickStacks != nil {
+		err = s.env.PickStacks(s.pal, &pickList{rows: s.rows, def: s.usual, title: "Réglages par application", label: "Réglages", step: s.step(), back: s.back})
+	} else {
+		err = s.askEach(s.cands)
 	}
-	if !delayGiven {
-		var err error
-		if delay, err = s.askDelay(delay); err != nil {
-			return delay, err
-		}
+	if s.own = keepSettings(s.cands); err != nil {
+		return true, err
 	}
-	return delay, s.askHours()
+	return true, s.settle()
 }
 
 // askHours : quand installer. Une application redémarre pendant son installation : la question n'est posée que si l'une d'elles
 // s'installe automatiquement. L'heure du serveur est montrée, car il n'est pas toujours réglé sur celle de l'utilisateur.
-func (s *setup) askHours() error {
+func (s *setup) askHours() (bool, error) {
+	if s.window = s.oldWindow; !s.auto || s.kind == keepOld {
+		return false, nil
+	}
 	c := &choice{step: s.under(), title: "À quel moment installer ?", label: "Heures",
 		text: []string{"Une application redémarre pendant son installation. Un correctif pour une faille critique n'attend pas la plage choisie.",
 			"Ces heures sont celles du serveur, où il est " + s.env.Now().Format("15:04") + "."}}
 	values := []string{"", nightHours}
 	c.opts = []reply{{"À toute heure", ""}, {"La nuit", between(nightHours)}}
-	if i := slices.Index(values, s.window); i >= 0 {
+	if i := slices.Index(values, s.oldWindow); i >= 0 {
 		c.cur = i
 	} else { // reprise d'une version 0.1
-		values, c.cur = append(values, s.window), len(values)
-		c.opts = append(c.opts, reply{"Garder la plage actuelle", between(s.window)})
+		values, c.cur = append(values, s.oldWindow), len(values)
+		c.opts = append(c.opts, reply{"Garder la plage actuelle", between(s.oldWindow)})
 	}
 	if err := s.ask(c); err != nil {
-		return err
+		return true, err
 	}
 	s.window = values[c.cur]
-	return nil
+	return true, nil
 }
 
 // between : « entre 02:00 et 05:00 ».
@@ -349,12 +454,17 @@ func between(window string) string { return "entre " + strings.Replace(window, "
 // fixDelay : le délai d'un correctif de sécurité confirmé, quand init n'en règle pas d'autre.
 var fixDelay = fmt.Sprintf("%d heures", config.DefaultDelaiSecurite/3600)
 
-func (s *setup) askDelay(delay string) (string, error) {
-	values := slices.Clone(delayChoices)
-	if !slices.Contains(values, delay) { // repris d'une version 0.1
-		values = append([]string{delay}, values...)
+// askDelay : le délai commun, si quelque chose s'installe automatiquement. Dans la liste détaillée, il se règle application par application.
+func (s *setup) askDelay() (bool, error) {
+	inList := s.kind == eachApp && s.env.PickStacks != nil
+	if s.delay = s.usual; !s.auto || s.delayGiven || inList || s.kind == keepOld {
+		return false, nil
 	}
-	c := &choice{title: "Délai avant l'installation automatique", label: "Délai", cur: slices.Index(values, delay),
+	values := slices.Clone(delayChoices)
+	if !slices.Contains(values, s.usual) { // repris d'une version 0.1
+		values = append([]string{s.usual}, values...)
+	}
+	c := &choice{title: "Délai avant l'installation automatique", label: "Délai", cur: slices.Index(values, s.usual),
 		text: []string{"Si la version est retirée ou remplacée pendant ce délai, elle n'est pas installée.",
 			"Un correctif de sécurité confirmé attend seulement " + fixDelay + "."}}
 	if s.pal.tty {
@@ -364,18 +474,20 @@ func (s *setup) askDelay(delay string) (string, error) {
 		c.opts = append(c.opts, reply{humanDelay(v), map[bool]string{true: "recommandé"}[v == defaultDelay]})
 	}
 	if err := s.ask(c); err != nil {
-		return delay, err
+		return true, err
 	}
-	return values[c.cur], nil
+	s.delay = values[c.cur]
+	return true, nil
 }
 
 // askGithub : rien à demander tant qu'une lecture par heure tient dans la limite de GitHub. Au-delà, la question propose les
 // intervalles qui conviennent, le plus court d'abord.
-func (s *setup) askGithub(chosen []*candidate) error {
-	lists := githubLists(chosen)
+func (s *setup) askGithub() (bool, error) {
+	s.github = ""
+	lists := githubLists(s.chosen)
 	advice := updater.GithubAdvice(lists)
 	if advice <= config.DefaultGithub || hasGithubToken(s.p) {
-		return nil
+		return false, nil
 	}
 	c := &choice{title: "Lecture de GitHub", label: "Lecture de GitHub",
 		text: []string{"dockbump y lit les failles et les notes de version. " + updater.GithubNeed(lists, "environ ") + "."}}
@@ -390,20 +502,20 @@ func (s *setup) askGithub(chosen []*candidate) error {
 	}
 	if s.yes {
 		s.github = values[0]
-		return nil
+		return false, nil
 	}
 	c.step = s.under()
 	if err := s.ask(c); err != nil {
-		return err
+		return true, err
 	}
 	s.github = values[c.cur]
-	return nil
+	return true, nil
 }
 
 // askTimer, quand init est relancé : le passage de chaque heure, laissé pour plus tard ou en observation seulement.
-func (s *setup) askTimer() error {
-	if !s.wantsTimer() {
-		return nil
+func (s *setup) askTimer() (bool, error) {
+	if s.timer = false; !s.wantsTimer() {
+		return false, nil
 	}
 	c := yesNo("Activer la vérification automatique ?", 0, "Toutes les heures, dockbump recherche les nouvelles versions et vous prévient. Il n'installe rien.")
 	c.step, c.label = s.next(), "Vérification"
@@ -416,10 +528,10 @@ func (s *setup) askTimer() error {
 		c.text = []string{"Toutes les heures, dockbump recherche les nouvelles versions et vous prévient. Après le délai, il installe celles que vous avez choisi d'installer automatiquement."}
 	}
 	if err := s.ask(c); err != nil {
-		return err
+		return true, err
 	}
 	s.timer = c.cur == 0
-	return nil
+	return true, nil
 }
 
 // ── récapitulatif ──
@@ -528,11 +640,18 @@ func (s *setup) small(text []string) []string {
 	return out
 }
 
-// agree montre body et demande l'accord. question : « Installer ? ». Rien n'est écrit sans un oui ; en simulation, rien ne l'est jamais.
-func (s *setup) agree(title, question string, body []string) bool {
+// agree montre body et demande l'accord : nil s'il est donné. question : « Installer ? ». Rien n'est écrit sans un oui ; en simulation,
+// rien ne l'est jamais.
+func (s *setup) agree(title, question string, body []string) error {
 	if s.pal.tty && s.env.Choose != nil && !s.yes {
-		c := &choice{title: title, body: body, opts: []reply{{label: strings.TrimSuffix(question, " ?")}, {label: "Annuler"}}}
-		return c.ask(s.env, s.pal, s.pr, s.log) == nil && c.cur == 0
+		c := &choice{title: title, body: body, opts: []reply{{label: strings.TrimSuffix(question, " ?")}, {label: "Annuler"}}, back: s.back}
+		if err := c.ask(s.env, s.pal, s.pr, s.log); err != nil {
+			return err
+		}
+		if c.cur != 0 {
+			return errQuit
+		}
+		return nil
 	}
 	p := s.pal.screen(s.pal.width, frameWidth)
 	s.log("")
@@ -546,7 +665,10 @@ func (s *setup) agree(title, question string, body []string) bool {
 	if p.close(s.log); title != "" {
 		s.log("")
 	}
-	return s.yes || s.g.dryRun || s.confirm(question)
+	if s.yes || s.g.dryRun || s.confirm(question) {
+		return nil
+	}
+	return errQuit
 }
 
 // written : ce qui sera écrit sur le serveur, en une ou deux phrases.
@@ -807,12 +929,14 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 	}
 	old := legacyChoices(config.OldFile(s.p.Config), cands)
 	if old != nil {
-		s.window = old.window
+		s.oldWindow = old.window
 		if !delayGiven {
 			delay = old.delay
 		}
 		log(p.answer("Réglages de la version 0.1 repris de " + config.OldFile(s.p.Config)))
 	}
+	s.cands, s.delay, s.usual, s.delayGiven, s.window = cands, delay, delay, delayGiven, s.oldWindow
+	var questions []question
 	if s.yes {
 		f := p.screen(p.width, wideFrame)
 		log("")
@@ -821,8 +945,8 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 		stacksTable(f, cands, log)
 		f.close(log)
 		s.pickByFlags(cands)
-		apps := followedApps(cands)
-		_ = s.askLogins(needsOf(s.readable, apps), apps, s.under) // --yes : aucune question, donc aucune erreur
+		s.unread = needsOf(s.readable, followedApps(cands))
+		questions = append(questions, func() (bool, error) { return false, s.settle() }, s.askGithub)
 	} else {
 		s.total = 2
 		for _, more := range []bool{s.wantsAlert(), s.wantsPage()} {
@@ -830,53 +954,35 @@ func (s *setup) first(replacing bool, delay string, delayGiven bool) (int, error
 				s.total++
 			}
 		}
-		s.gap()
-		if err := s.askStacks(cands, delay); err != nil {
-			return s.cancelled()
+		s.list = newPickList(cands, delay)
+		s.start = keepSettings(cands)
+		s.own = s.start
+		questions = append(questions, s.askApps)
+		for _, host := range s.privateHosts() {
+			questions = append(questions, s.askLogin(host, s.under, func() []appImages { return followedApps(cands) }))
 		}
-		if apps := followedApps(cands); s.askLogins(needsOf(s.readable, apps), apps, s.under) != nil {
-			return s.cancelled()
-		}
-		if slices.ContainsFunc(cands, (*candidate).following) {
-			if delay, err = s.askMode(cands, delay, delayGiven); err != nil {
-				return s.cancelled()
-			}
-		}
+		questions = append(questions, s.askMode, s.askEachApp, s.askDelay, s.askHours, s.askGithub, s.askAlert, s.askPage)
 	}
-	var chosen []*candidate
-	for _, c := range cands {
-		if c.following() {
-			chosen = append(chosen, c)
-			s.auto = s.auto || c.hasAuto()
+	var text []byte
+	var invalid error
+	err = s.walk(append(questions, func() (bool, error) {
+		s.timer = !s.yes && s.wantsTimer()
+		text = []byte(initText(s.chosen, s.env.Now().Format("2006-01-02"), s.delay, s.window, s.github))
+		if _, invalid = checkChoices(text); invalid != nil {
+			return false, invalid
 		}
-	}
-	if len(chosen) == 0 {
+		return true, s.agree("Récapitulatif", map[bool]string{true: "Installer ?", false: "Enregistrer ?"}[len(s.steps) > 0],
+			s.recap(s.chosen, s.delay, s.window, replacing))
+	})...)
+	switch {
+	case errors.Is(err, errNone):
 		log("")
 		log(" Aucune application n'est sélectionnée. Rien n'a été installé.")
 		return 1, nil
-	}
-	if err := s.askGithub(chosen); err != nil {
-		return s.cancelled()
-	}
-	if !s.yes {
-		if s.wantsAlert() {
-			if err := s.askAlert(); err != nil {
-				return s.cancelled()
-			}
-		}
-		if s.wantsPage() {
-			if err := s.askPage(); err != nil {
-				return s.cancelled()
-			}
-		}
-		s.timer = s.wantsTimer()
-	}
-	text := []byte(initText(chosen, s.env.Now().Format("2006-01-02"), delay, s.window, s.github))
-	if _, err := checkChoices(text); err != nil {
-		log("✗ Erreur interne : les réglages produits ne sont pas valides. Rien n'a été enregistré.\n  " + err.Error())
+	case invalid != nil:
+		log("✗ Erreur interne : les réglages produits ne sont pas valides. Rien n'a été enregistré.\n  " + invalid.Error())
 		return 1, nil
-	}
-	if !s.agree("Récapitulatif", map[bool]string{true: "Installer ?", false: "Enregistrer ?"}[len(s.steps) > 0], s.recap(chosen, delay, s.window, replacing)) {
+	case err != nil:
 		return s.cancelled()
 	}
 	if s.g.dryRun {
@@ -937,7 +1043,7 @@ func (s *setup) again() (int, error) {
 		if p.tty {
 			title = "Vos réglages sont conservés"
 		}
-		if !s.agree(title, question, s.small(s.written(false))) {
+		if s.agree(title, question, s.small(s.written(false))) != nil {
 			return s.cancelled()
 		}
 		if s.g.dryRun {
@@ -970,16 +1076,11 @@ func (s *setup) again() (int, error) {
 				s.total++
 			}
 		}
-		if err = s.askLogins(needs, apps, s.next); err == nil && s.wantsAlert() {
-			err = s.askAlert()
+		var questions []question
+		for _, n := range needs {
+			questions = append(questions, s.askLogin(n.host, s.next, func() []appImages { return apps }))
 		}
-		if err == nil {
-			err = s.askTimer()
-		}
-		if err == nil && s.wantsPage() {
-			err = s.askPage()
-		}
-		if err != nil { // q : aucune réponse n'est appliquée
+		if s.walk(append(questions, s.askAlert, s.askTimer, s.askPage)...) != nil { // q : aucune réponse n'est appliquée
 			s.alert, s.timer, s.page, s.logins = nil, false, false, nil
 			if !installed && !s.fresh {
 				return s.cancelled()

@@ -63,7 +63,7 @@ type Env struct {
 	// IsTerminal dit si l'entrée standard est un terminal (défaut : ioctl TCGETS).
 	IsTerminal func(io.Reader) bool
 	// PickStacks fait choisir les piles dans une liste à cocher (défaut : au terminal si l'entrée et la sortie en sont
-	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte.
+	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte, errBack s'il revient en arrière.
 	PickStacks func(p palette, l *pickList) error
 	// Choose pose une question à réponse unique (défaut : au terminal, comme PickStacks ; nil : par numéro).
 	Choose func(p palette, c *choice) error
@@ -119,6 +119,7 @@ type Env struct {
 	NewEngine func(d updater.Deps) Engine
 	in        *bufio.Reader
 	inSrc     io.Reader
+	shown     int // lignes écrites au terminal : de quoi effacer la dernière réponse quand on revient à sa question
 }
 
 // reader renvoie le lecteur partagé de l'entrée standard : plusieurs invites se suivent sur le même tube sans rien perdre.
@@ -159,25 +160,35 @@ func (e *Env) fill() {
 		in, okIn := e.Stdin.(*os.File)
 		out, okOut := e.Stdout.(*os.File)
 		if okIn && okOut && e.IsTerminal(in) && e.IsTerminal(out) {
-			e.PickStacks = func(p palette, l *pickList) error {
+			screen := func(lines func(width int) []string, key func(string) int) error {
 				flushInput(in)
 				_, _ = e.reader().Discard(e.reader().Buffered())
-				return runChecklist(in, out, p, l)
+				left := 0
+				err := runScreen(in, out, func(w int) []string { ls := lines(w); left = len(ls); return ls }, key)
+				if err == nil {
+					e.shown += left
+				}
+				return err
+			}
+			e.PickStacks = func(p palette, l *pickList) error {
+				return screen(func(w int) []string { l.height = termHeight(in); return l.lines(p, w) }, func(k string) int {
+					r := l.key(k)
+					if r == keyDone {
+						l.cur = -1 // plus de pointeur sur l'écran final
+					}
+					return r
+				})
 			}
 			if e.Choose == nil {
 				e.Choose = func(p palette, c *choice) error {
-					flushInput(in)
-					_, _ = e.reader().Discard(e.reader().Buffered())
-					c.spill(p, termWidth(out), termHeight(out), func(s string) { fmt.Fprintln(out, s) })
-					return runScreen(in, out, func(w int) []string { return p.linked(c.lines(p, w)) }, c.key)
+					c.spill(p, termWidth(out), termHeight(out), func(s string) { fmt.Fprintln(out, s); e.shown++ })
+					return screen(func(w int) []string { return p.linked(c.lines(p, w)) }, c.key)
 				}
 			}
 			if e.AskSecret == nil {
 				e.AskSecret = func(p palette, s *secretInput) error {
-					flushInput(in)
-					_, _ = e.reader().Discard(e.reader().Buffered())
 					s.low = termHeight(out) > 0 && termHeight(out) < lowScreen
-					return runScreen(in, out, func(w int) []string { return p.linked(s.lines(p, w)) }, s.key)
+					return screen(func(w int) []string { return p.linked(s.lines(p, w)) }, s.key)
 				}
 			}
 		}
@@ -307,11 +318,22 @@ func testEndpoint(v string) string {
 	return strings.TrimRight(v, "/")
 }
 
+// rewind efface au terminal ce qui a été écrit depuis que shown valait mark.
+func (e *Env) rewind(mark int) {
+	if n := e.shown - mark; n > 0 {
+		fmt.Fprintf(e.Stdout, "\x1b[%dA\r\x1b[J", n)
+	}
+	e.shown = mark
+}
+
 // Main exécute une commande et renvoie le code de sortie.
 func Main(args []string, env *Env) int {
 	env.fill()
 	pal := newPalette(env)
-	log := pal.aligned(func(msg string) { fmt.Fprintln(env.Stdout, pal.clickable(msg)) })
+	log := pal.aligned(func(msg string) {
+		fmt.Fprintln(env.Stdout, pal.clickable(msg))
+		env.shown += 1 + strings.Count(msg, "\n")
+	})
 
 	g, cmd, rest, err := parseGlobals(args)
 	if err == nil && (cmd == "help" || g.help || wantsHelp(rest)) {

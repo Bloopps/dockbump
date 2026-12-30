@@ -209,10 +209,10 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		stacksTable(pal, cands, log)
 		r.env.IsTerminal = func(io.Reader) bool { return true }
 		r.env.ReadHidden = func(string) (string, error) { return "", nil }
-		if err := st.askAlert(); err != nil {
+		if _, err := st.askAlert(); err != nil {
 			t.Fatal(err)
 		}
-		st.agree("Récapitulatif", "Installer ?", st.recap([]*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", true))
+		_ = st.agree("Récapitulatif", "Installer ?", st.recap([]*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", true))
 		st.done("Installation terminée")
 		for _, l := range out {
 			if visible(l) >= w && !strings.Contains(l, "sudo ") {

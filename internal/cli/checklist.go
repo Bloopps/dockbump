@@ -18,7 +18,7 @@ import (
 // Liste à cocher de `init`, sous deux formes. Simple : quelles applications suivre (Espace, a, Entrée, q), et lesquels de leurs services
 // (→) ; ce qui peut être suivi est coché d'avance. Détaillée, si l'on choisit de régler application par application : en plus, m change
 // le mode de la ligne, d son délai. « auto » ne vient que d'un choix.
-// La logique (pickList) est séparée du terminal (runChecklist) pour être testée sans terminal.
+// La logique (pickList) est séparée du terminal (runScreen) pour être testée sans terminal.
 
 // pickList : l'état de la liste. Seules les piles qui ont un service à suivre sont dans la liste ; les autres sont
 // affichées en dessous, pour information. Une pile de plusieurs services s'ouvre (→) sur ses services (ou groupes de
@@ -31,6 +31,7 @@ type pickList struct {
 	step  progress
 	label string // « Applications », sur la ligne qui reste
 	title string
+	back  bool // Échap revient à la question précédente
 	// simple : seulement suivre ou non. Sinon, avec les services, les modes et les délais.
 	simple bool
 	// height : hauteur du terminal (0 : inconnue). Plus haute que lui, la liste défile autour du curseur : le redessin
@@ -104,6 +105,7 @@ const (
 	keyContinue = iota
 	keyDone
 	keyQuit
+	keyPrev // la question précédente
 )
 
 var nextMode = map[string]string{"notify": "auto", "auto": "manual", "manual": "notify"}
@@ -242,10 +244,23 @@ func (l *pickList) key(k string) int {
 		}
 	case "\r", "\n":
 		return keyDone
+	case keyEsc:
+		if l.back {
+			return keyPrev
+		}
 	case "q", "Q", "\x03", "\x04": // q, Ctrl-C, Ctrl-D
 		return keyQuit
 	}
 	return keyContinue
+}
+
+// withBack ajoute aux touches montrées celle du retour, avant celle qui quitte.
+func withBack(keys []string, back bool) []string {
+	if !back {
+		return keys
+	}
+	last := len(keys) - 1
+	return append(slices.Clone(keys[:last]), "Échap retour", keys[last])
 }
 
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x07]*\x07`) // couleurs, mouvements du curseur et liens (clickable)
@@ -345,7 +360,7 @@ func (l *pickList) lines(p palette, width int) []string {
 	if p.frame {
 		legend = append(legend, p.gap())
 	}
-	for _, k := range p.keys(names, max(0, width-5)) {
+	for _, k := range p.keys(withBack(names, l.back), max(0, width-5)) {
 		legend = append(legend, p.bar(fit(k, "", inner)))
 	}
 	if p.frame {
@@ -613,7 +628,10 @@ func winSize(f *os.File) (ws struct{ row, col, x, y uint16 }) {
 	return ws
 }
 
-var errQuit = errors.New("quitté sans rien choisir")
+var (
+	errQuit = errors.New("quitté sans rien choisir")
+	errBack = errors.New("retour à la question précédente")
+)
 
 // splitKeys découpe ce que le terminal a rendu en touches : séquences d'échappement (ESC [ … finale, ESC O x), sinon un
 // caractère à la fois. Une séquence coupée par la fin de la lecture est rendue à part (rest), pour la lecture suivante.
@@ -649,19 +667,8 @@ func splitKeys(b []byte) (keys []string, rest []byte) {
 	return keys, nil
 }
 
-// runChecklist affiche la liste au terminal et la fait vivre jusqu'à Entrée (nil) ou q / Ctrl-C (errQuit).
-func runChecklist(in *os.File, out io.Writer, p palette, l *pickList) error {
-	return runScreen(in, out, func(w int) []string { l.height = termHeight(in); return l.lines(p, w) }, func(k string) int {
-		r := l.key(k)
-		if r == keyDone {
-			l.cur = -1 // plus de pointeur sur l'écran final
-		}
-		return r
-	})
-}
-
 // runScreen fait vivre un écran au terminal : lines le dessine (à la largeur du terminal), key applique chaque touche,
-// jusqu'à keyDone (nil, écran redessiné une dernière fois) ou keyQuit (errQuit). Le terminal est remis dans son état
+// jusqu'à keyDone (nil, écran redessiné une dernière fois), keyQuit (errQuit) ou keyPrev (errBack, écran effacé). Le terminal est remis dans son état
 // d'origine en sortant, et sur SIGTERM ou SIGHUP.
 func runScreen(in *os.File, out io.Writer, lines func(width int) []string, key func(string) int) error {
 	fd := int(in.Fd())
@@ -736,6 +743,9 @@ func runScreen(in *os.File, out io.Writer, lines func(width int) []string, key f
 				return nil
 			case keyQuit:
 				return errQuit
+			case keyPrev:
+				fmt.Fprintf(out, "\x1b[%dA\r\x1b[J", drawn)
+				return errBack
 			}
 		}
 		draw()
