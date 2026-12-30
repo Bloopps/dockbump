@@ -239,6 +239,40 @@ func readDelay(text string) (string, error) {
 	return fmt.Sprintf("%dh", hours), nil
 }
 
+// typedHours : « 23h-6h », « 22:30-05:00 », « de 23 h à 6 h ».
+var typedHours = regexp.MustCompile(`^(?:de |entre )?` + typedHour + ` ?(?:-|–|à|a|et) ?` + typedHour + `$`)
+
+const typedHour = `([0-9]{1,2})(?::([0-9]{2})| ?h(?:eures?)?(?: ?([0-9]{2}))?)?`
+
+// readHours lit une plage saisie, et la rend telle qu'elle s'écrit dans le fichier : « 23:00-06:00 ». Une heure au moins : la vérification, qui
+// installe, passe une fois par heure ; une plage plus courte pourrait ne jamais la voir passer. L'erreur se lit telle quelle.
+func readHours(text string) (string, error) {
+	m := typedHours.FindStringSubmatch(strings.Join(strings.Fields(strings.ToLower(text)), " "))
+	if m == nil {
+		return "", errors.New("Plage non reconnue. Exemples : de 23h à 6h, ou 22h30-5h.")
+	}
+	at := func(h, m1, m2 string) int { // en minutes ; -1 : cette heure n'existe pas
+		hour, _ := strconv.Atoi(h)
+		minute, _ := strconv.Atoi(m1 + m2)
+		if hour > 24 || minute > 59 || hour == 24 && minute > 0 {
+			return -1
+		}
+		return (hour*60 + minute) % day
+	}
+	from, to := at(m[1], m[2], m[3]), at(m[4], m[5], m[6])
+	switch long := (to - from + day) % day; {
+	case from < 0 || to < 0:
+		return "", errors.New("Cette heure n'existe pas. Exemples : de 23h à 6h, ou 22h30-5h.")
+	case long == 0:
+		return "", errors.New("Le début et la fin sont identiques. Pour installer à tout moment, choisissez « À toute heure ».")
+	case long < 60:
+		return "", errors.New("Plage trop courte : une heure au moins, car la vérification passe une fois par heure.")
+	}
+	return fmt.Sprintf("%02d:%02d-%02d:%02d", from/60, from%60, to/60, to%60), nil
+}
+
+const day = 24 * 60 // en minutes
+
 // humanDelay : « 1 jour », « 12 heures », « Aucun délai ». afterDelay : « après 1 jour », « sans délai ».
 func humanDelay(d string) string {
 	switch n, err := textutil.ParseDuration(d); {

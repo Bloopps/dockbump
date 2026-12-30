@@ -206,7 +206,10 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	goTo(t, m, "Heures")
 	press(m, keyEnter)
 	typed(m, "25:00-26:00")
-	mustHave(t, m.input.err, "fenêtre invalide")
+	mustHave(t, m.input.err, "Cette heure n'existe pas")
+	press(m, "\x15")
+	typed(m, "3h-3h30")
+	mustHave(t, m.input.err, "Plage trop courte")
 	press(m, keyEsc)
 	if m.input != nil || len(m.screens) != 2 {
 		t.Fatal("Échap annule la saisie seulement")

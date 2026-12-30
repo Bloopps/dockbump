@@ -367,7 +367,9 @@ func TestInitNotifyLeavesNoServiceInAuto(t *testing.T) {
 		b.preset, b.chosen, b.mode, b.subs[1].mode = true, true, "notify", "auto"
 		s := &setup{env: r.env, pr: newPrompter(r.env), log: func(string) {}, cands: cands, usual: "3d", delayGiven: true, start: func() {}}
 		r.env.Choose = func(p palette, c *choice) error {
-			c.cur = min(reply, len(c.opts)-1)
+			if c.cur = 0; c.title == qMode {
+				c.cur = reply
+			}
 			return nil
 		}
 		if err := errors.Join(s.settle(), s.walk(s.askMode(), s.askDelay(), s.askHours())); err != nil {
@@ -388,8 +390,8 @@ func TestInitAsksWhenToInstall(t *testing.T) {
 		want      string
 		opts      int
 	}{
-		{"à toute heure", "", -1, "", 2}, {"la nuit", "", 1, "02:00-05:00", 2}, {"nuit déjà réglée", "02:00-05:00", -1, "02:00-05:00", 2},
-		{"autre plage gardée", "22:30-01:00", -1, "22:30-01:00", 3}, {"autre plage abandonnée", "22:30-01:00", 0, "", 3}, {"q", "", -2, "", 2},
+		{"à toute heure", "", -1, "", 3}, {"la nuit", "", 1, "02:00-05:00", 3}, {"nuit déjà réglée", "02:00-05:00", -1, "02:00-05:00", 3},
+		{"autre plage gardée", "22:30-01:00", -1, "22:30-01:00", 4}, {"autre plage abandonnée", "22:30-01:00", 0, "", 4}, {"q", "", -2, "", 3},
 	} {
 		r := newInitRig(t)
 		cands := groupedCands()

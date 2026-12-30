@@ -72,7 +72,7 @@ var settingsList = []*setting{
 		help: "Temps d'attente avant une installation automatique. Si la version change entre-temps, l'attente recommence."},
 	{key: keyHours, label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
 		opts: []option{{"", "À toute heure", ""}, {val: nightHours}},
-		ask:  "Plage horaire (exemple : 02:00-05:00)",
+		ask:  "Plage horaire (exemples : de 23h à 6h, 22h30-5h)",
 		help: "Les installations automatiques ont lieu pendant cette plage seulement, à l'heure du serveur."},
 	{key: keyPlugins, label: "Plugins Traefik", kind: kindEnum, stack: true, service: true,
 		opts: []option{
@@ -282,6 +282,12 @@ func (s *setting) parse(text string) ([]string, error) {
 			}
 			v = []string{d}
 		}
+	case keyHours:
+		w, err := readHours(text)
+		if err != nil {
+			return nil, err
+		}
+		v = []string{w}
 	case keyCodes:
 		v = strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == ';' })
 		for _, c := range v {

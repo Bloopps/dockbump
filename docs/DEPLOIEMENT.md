@@ -24,7 +24,7 @@ question précédente ; la réponse recommandée est déjà sélectionnée :
 | Étape | Réponse |
 | --- | --- |
 | Applications à suivre | Entrée : toutes. Espace pour en décocher une, → pour choisir parmi ses services |
-| Quand une nouvelle version sort | Entrée : vous prévenir, sans installer. Si vous choisissez l'installation automatique, `init` demande aussi le délai (celui de votre choix, 3 jours d'avance) et les heures d'installation |
+| Quand une nouvelle version sort | Entrée : vous prévenir, sans installer. Si vous choisissez l'installation automatique, `init` demande aussi le délai et les heures d'installation : prenez une réponse proposée, ou saisissez les vôtres |
 | Comment vous prévenir ? | Entrée : par un message. `init` demande alors l'adresse du webhook (saisie masquée) et envoie un message de test ; Entrée pour la donner plus tard. Vous pouvez aussi choisir la page web, qui n'a pas de mot de passe, ou les deux |
 | Connexion à un registre | Entrée : le compte que le serveur connaît déjà, sinon plus tard |
 

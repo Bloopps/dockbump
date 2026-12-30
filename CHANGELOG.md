@@ -43,7 +43,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   rien dans les réglages. Avant, il fallait quitter et tout recommencer.
 - `init` accepte n'importe quel délai avant l'installation automatique : 1, 3, 7 ou 14 jours, ou « Autre délai », à saisir en heures, en jours ou en
   semaines (« 5 jours », « 12 heures »), pour toutes les applications ou pour une seule (touche `d`). `edit` comprend la même écriture.
-- `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.
+- `init` demande à quel moment installer, si vous choisissez l'installation automatique : à toute heure, la nuit, ou « Autre plage », à saisir
+  (« de 23h à 6h »), une heure au moins. La question montre l'heure du serveur. `edit` comprend la même écriture.
 - `init` rappelle que le correctif d'une faille grave ou critique attend seulement 6 heures avant de s'installer, et non le délai choisi.
 - `init` avertit dans le récapitulatif, avant l'accord, si ni les notifications ni la page web ne sont configurées.
 - `init` ne signale plus Watchtower que si une application s'installe automatiquement, et donne les commandes pour l'arrêter durablement. Avec

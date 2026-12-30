@@ -123,3 +123,54 @@ func TestInitTakesAnyDelayWithoutATerminal(t *testing.T) {
 	}
 	mustHave(t, r.out.String(), "5. Autre délai (en heures, en jours ou en semaines)", "Durée non reconnue. Exemples : 5 jours, 12 heures, 2 semaines.", "✓ 12 heures\n")
 }
+
+func TestReadHours(t *testing.T) {
+	for text, want := range map[string]string{"23h-6h": "23:00-06:00", "de 23h à 6h": "23:00-06:00", "De 23 H à 6 H": "23:00-06:00", "entre 1h et 4h": "01:00-04:00",
+		"22h30-5h": "22:30-05:00", "22:30-05:00": "22:30-05:00", "22 h 30 – 5 h": "22:30-05:00", "2-5": "02:00-05:00", " 2  -  5 ": "02:00-05:00", "20h-24h": "20:00-00:00",
+		"0h-1h": "00:00-01:00", "23h30-0h30": "23:30-00:30", "de 22 heures à 6 heures": "22:00-06:00", "de 6h a 5h59": "06:00-05:59"} {
+		if got, err := readHours(text); err != nil || got != want {
+			t.Errorf("%q : %q, %v ; attendu %q", text, got, err, want)
+		} else if _, err := checkChoices([]byte("fenetre = " + tomlQuote(got) + "\n")); err != nil {
+			t.Errorf("%q : %q refusé dans le fichier : %v", text, got, err)
+		}
+	}
+	for text, want := range map[string]string{"": "non reconnue", "la nuit": "non reconnue", "23h": "non reconnue", "22:3-5": "non reconnue", "2-5-7": "non reconnue", "-2-5": "non reconnue",
+		"25h-6h": "n'existe pas", "24h30-6h": "n'existe pas", "2h-5h60": "n'existe pas", "2h-2h": "identiques", "0h-24h": "identiques",
+		"2h-2h59": "trop courte", "23h45-0h15": "trop courte"} { // une vérification par heure : plus courte, la plage n'installerait peut-être jamais
+		if got, err := readHours(text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q : %q, %v ; attendu %q", text, got, err, want)
+		}
+	}
+}
+
+const otherHours = 2 // « Autre plage », après « À toute heure » et « La nuit »
+
+// Une plage saisie se corrige sur place, est proposée d'avance quand on y revient, et arrive dans le fichier.
+func TestInitTakesAnyHours(t *testing.T) {
+	r := newInitRig(t)
+	recap, screen := r.recap(turn{qApps, nothing}, turn{qMode, 1}, turn{qDelay, 1},
+		turn{qHours, otherHours}, turn{qHours, goBack{}}, // Échap revient aux réponses proposées
+		turn{qHours, enter(otherHours)}, turn{qHours, "de 1h à 4h"}, turn{qTell, goBack{}}, turn{qHours, enter(2)}, // à la place de « Autre plage »
+		turn{qTell, goBack{}}, turn{qHours, otherHours + 1}, turn{qHours, "tard"}, turn{qHours, "de 23h à 6h"}, turn{qTell, byNothing}, turn{qRecap, 0})
+	mustHave(t, recap, "Plage horaire entre 23:00 et 06:00, sauf faille critique ")
+	if got := r.read(); !strings.Contains(got, "\nfenetre = \"23:00-06:00\"\n") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+	if strings.Count(screen, "✓ Heures Entre 23:00 et 06:00 ") != 1 || strings.Contains(screen, "Autre plage") || strings.Contains(screen, "Heures tard") {
+		t.Fatalf("écran :\n%s", screen)
+	}
+
+	r = newInitRig(t) // une plage abandonnée ne laisse rien
+	r.recap(turn{qApps, nothing}, turn{qMode, 1}, turn{qDelay, 1}, turn{qHours, otherHours}, turn{qHours, "1h-4h"}, turn{qTell, goBack{}}, turn{qHours, 0},
+		turn{qTell, goBack{}}, turn{qHours, enter(0)}, turn{qTell, byNothing}, turn{qRecap, 0})
+	if got := r.read(); strings.Contains(got, "fenetre") {
+		t.Fatalf("fichier :\n%s", got)
+	}
+
+	r = newInitRig(t) // hors terminal
+	r.env.Stdin = lines("", "2", "", "3", "", "3", "2h-2h30", "22h30-5h", "", "", "", "")
+	if code := r.run("init"); code != 0 || !strings.Contains(r.read(), "\nfenetre = \"22:30-05:00\"\n") {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	mustHave(t, r.out.String(), "3. Autre plage (à saisir)", "Plage trop courte : une heure au moins", "✓ Entre 22:30 et 05:00\n")
+}

@@ -52,12 +52,13 @@ type setup struct {
 	chosen []*candidate
 	// start remet les modes et les délais d'origine ; own, ceux réglés application par application
 	start, own func()
-	kind       int    // ce qui a été choisi pour les nouvelles versions
-	delay      string // le délai commun
-	usual      string // le délai commun avant la question : celui de --delai, de la version 0.1 ou par défaut
-	delayGiven bool   // --delai : pas de question
-	wait       string // le délai commun répondu, proposé d'avance si l'on y revient
-	oldWindow  string // la plage horaire de la version 0.1
+	kind       int     // ce qui a été choisi pour les nouvelles versions
+	delay      string  // le délai commun
+	usual      string  // le délai commun avant la question : celui de --delai, de la version 0.1 ou par défaut
+	delayGiven bool    // --delai : pas de question
+	wait       string  // le délai commun répondu, proposé d'avance si l'on y revient
+	hours      *string // la plage horaire répondue, de même ; "" : à toute heure
+	oldWindow  string  // la plage horaire de la version 0.1
 
 	// réponses
 	tell  int            // comment être prévenu : byMessage, byPage…
@@ -534,21 +535,25 @@ func (s *setup) askHours() question {
 }
 
 func (s *setup) hoursQuestion() error {
-	c := &choice{step: s.step(), title: "À quel moment installer ?", label: "Heures",
+	c := &choice{step: s.step(), title: "À quel moment installer ?", label: "Heures", back: s.back,
 		text: []string{"Une application redémarre pendant son installation. Un correctif pour une faille critique n'attend pas la plage choisie.",
-			"Ces heures sont celles du serveur, où il est " + s.env.Now().Format("15:04") + "."}}
-	values := []string{"", nightHours}
-	c.opts = []reply{{"À toute heure", ""}, {"La nuit", between(nightHours)}}
-	if i := slices.Index(values, s.oldWindow); i >= 0 {
-		c.cur = i
-	} else { // reprise d'une version 0.1
-		values, c.cur = append(values, s.oldWindow), len(values)
-		c.opts = append(c.opts, reply{"Garder la plage actuelle", between(s.oldWindow)})
+			"Ces heures sont celles du serveur, où il est " + s.env.Now().Format("15:04") + "."},
+		opts: []reply{{"À toute heure", ""}, {"La nuit", between(nightHours)}}}
+	values, current := []string{"", nightHours}, s.oldWindow
+	if !slices.Contains(values, s.oldWindow) { // reprise d'une version 0.1
+		values, c.opts = append(values, s.oldWindow), append(c.opts, reply{"Garder la plage actuelle", between(s.oldWindow)})
 	}
-	if err := s.ask(c); err != nil {
+	if s.hours != nil {
+		if current = *s.hours; !slices.Contains(values, current) {
+			values, c.opts = append(values, current), append(c.opts, reply{textutil.UpperFirst(between(current)), ""})
+		}
+	}
+	w, err := s.chooseOr(c, values, current, other{reply: reply{"Autre plage", "à saisir"}, help: "Par exemple : de 23h à 6h, ou 22h30-5h.",
+		hint: "de … à …", ask: "Plage horaire (Entrée : revenir au choix précédent)", read: readHours, show: func(w string) string { return textutil.UpperFirst(between(w)) }})
+	if err != nil {
 		return err
 	}
-	s.window = values[c.cur]
+	s.window, s.hours = w, &w
 	return nil
 }
 
@@ -581,11 +586,27 @@ func (s *setup) delayQuestion() error {
 // chooseDelay pose la question c : un des délais courants, celui en place (current), d'autres à proposer (more), ou un autre, à saisir.
 func (s *setup) chooseDelay(c *choice, current string, more ...string) (string, error) {
 	values := delayOptions(append(more, current)...)
-	c.cur = slices.IndexFunc(values, func(v string) bool { return sameDelay(v, current) })
 	for _, v := range values {
 		c.opts = append(c.opts, reply{humanDelay(v), map[bool]string{true: "recommandé"}[v == defaultDelay]})
 	}
-	c.opts = append(c.opts, reply{"Autre délai", "en heures, en jours ou en semaines"})
+	at := slices.IndexFunc(values, func(v string) bool { return sameDelay(v, current) })
+	return s.chooseOr(c, values, values[at], other{reply: reply{"Autre délai", "en heures, en jours ou en semaines"}, help: "Par exemple : 5 jours, 12 heures ou 2 semaines.",
+		hint: "durée", ask: "Durée (Entrée : revenir aux délais proposés)", read: readDelay, show: humanDelay})
+}
+
+// other : la dernière réponse d'une question, une valeur à saisir.
+type other struct {
+	reply
+	help, hint string
+	ask        string                       // la question hors terminal
+	read       func(string) (string, error) // la valeur saisie, telle qu'elle s'écrit dans le fichier ; l'erreur se lit telle quelle
+	show       func(string) string          // la même, en clair
+}
+
+// chooseOr pose la question c, dont les réponses valent values, current étant proposée d'avance ; la dernière réponse, o, fait saisir une autre
+// valeur. Échap y revient aux réponses proposées.
+func (s *setup) chooseOr(c *choice, values []string, current string, o other) (string, error) {
+	c.cur, c.opts = slices.Index(values, current), append(c.opts, o.reply)
 	mark := s.env.shown
 	for {
 		s.gap()
@@ -597,48 +618,47 @@ func (s *setup) chooseDelay(c *choice, current string, more ...string) (string, 
 			return values[c.cur], nil
 		}
 		if s.pal.tty {
-			s.env.rewind(mark) // « Autre délai » : la ligne qui reste donnera la durée
+			s.env.rewind(mark) // « Autre … » : la ligne qui reste donnera la valeur
 		}
-		if d, err := s.typeDelay(c); !errors.Is(err, errBack) {
-			return d, err
+		if v, err := s.typeOther(c, o); !errors.Is(err, errBack) {
+			return v, err
 		}
 	}
 }
 
-// typeDelay fait saisir une durée ; une saisie qui ne convient pas se corrige sur place. errBack : retour aux délais proposés.
-func (s *setup) typeDelay(c *choice) (string, error) {
-	const help = "Par exemple : 5 jours, 12 heures ou 2 semaines."
+// typeOther fait saisir la valeur ; ce qui ne convient pas se corrige sur place. errBack : retour aux réponses proposées.
+func (s *setup) typeOther(c *choice, o other) (string, error) {
 	if s.pal.tty && s.env.AskSecret != nil {
-		in := &secretInput{step: c.step, label: c.label, title: c.title, text: []string{help}, hint: "durée", empty: "valider", shown: true, back: true}
+		in := &secretInput{step: c.step, label: c.label, title: c.title, text: []string{o.help}, hint: o.hint, empty: "valider", shown: true, back: true}
 		for mark := s.env.shown; ; {
 			in.done = false
 			if err := s.env.AskSecret(s.pal, in); err != nil {
 				return "", err
 			}
 			s.env.rewind(mark)
-			d, err := readDelay(in.buf)
+			v, err := o.read(in.buf)
 			if err == nil {
-				for _, l := range s.pal.answered(c.label, humanDelay(d)) {
+				for _, l := range s.pal.answered(c.label, o.show(v)) {
 					s.log(l)
 				}
-				return d, nil
+				return v, nil
 			}
 			in.warn = err.Error()
 		}
 	}
-	s.log(s.pal.bar(help))
+	s.log(s.pal.bar(o.help))
 	for {
-		a, err := s.pr.ask("   Durée (Entrée : revenir aux délais proposés) : ")
+		a, err := s.pr.ask("   " + o.ask + " : ")
 		if err != nil {
 			return "", err
 		}
 		if a == "" {
 			return "", errBack
 		}
-		d, err := readDelay(a)
+		v, err := o.read(a)
 		if err == nil {
-			s.log(s.pal.answer(humanDelay(d)))
-			return d, nil
+			s.log(s.pal.answer(o.show(v)))
+			return v, nil
 		}
 		s.log("   " + err.Error())
 	}
