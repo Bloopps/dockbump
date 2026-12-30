@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -223,6 +224,26 @@ func loginNote(needs []*loginNeed, room int) string {
 
 // login : une connexion à enregistrer. from : le compte du serveur où elle a été trouvée ("" : saisie).
 type login struct{ host, user, pass, from string }
+
+// tokenLike : un jeton GitHub, GitLab ou Docker Hub saisi à la place du nom du compte.
+var tokenLike = regexp.MustCompile(`(?i)^(gh[a-z]_|github_pat_|glpat-|dckr_)`)
+
+// account : le nom du compte, à afficher. "" : inconnu, ou un jeton a été mis à sa place (il n'est jamais affiché).
+func (l login) account() string {
+	if l.user == "<token>" || tokenLike.MatchString(l.user) { // « <token> » : ce que Docker écrit quand il ne garde pas le nom
+		return ""
+	}
+	return textutil.CleanText(l.user, 60)
+}
+
+// offer : une connexion du serveur, parmi les réponses proposées : le compte du registre d'abord, puis l'utilisateur du serveur.
+func (l login) offer() reply {
+	from := textutil.CleanText(l.from, 32)
+	if name := l.account(); name != "" {
+		return reply{"Utiliser le compte " + name, "enregistré sur ce serveur par " + from}
+	}
+	return reply{"Utiliser la connexion de " + from, "déjà enregistrée sur ce serveur"}
+}
 
 // saveLogin range la connexion dans le config.json de l'outil (600, dossier 700), à côté de celles qui y sont déjà.
 func saveLogin(p paths.Paths, l login) error {
@@ -450,7 +471,7 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 		q := &choice{step: c.step, label: "Connexion", title: "Connexion à " + n.host,
 			text: []string{why, "La connexion est vérifiée aussitôt. Elle n'est gardée que si dockbump peut lire ces images."}}
 		for _, l := range saved {
-			q.opts = append(q.opts, reply{"Utiliser celle du compte " + textutil.CleanText(l.from, 32), "déjà enregistrée sur ce serveur"})
+			q.opts = append(q.opts, l.offer())
 		}
 		q.opts = append(q.opts, reply{label: map[bool]string{true: "Saisir un autre jeton", false: "Saisir un jeton"}[other]}, skip)
 		if !p.tty {

@@ -419,7 +419,7 @@ réponse pour une image privée et pour une image inexistante : seule la vérifi
 
 - Rien n'est proposé pour une image construite sur le serveur (Docker 29 et plus le dit), ni pour une image absente du serveur dont le nom ne cite
   aucun registre.
-- Choix proposés : reprendre une connexion déjà faite avec `docker login` par l'utilisateur qui a lancé `sudo`, ou par root ; saisir un compte et un
+- Choix proposés : reprendre une connexion déjà faite avec `docker login` par l'utilisateur qui a lancé `sudo`, ou par root (le nom du compte est affiché) ; saisir un compte et un
   jeton (saisie masquée) ; plus tard. Hors terminal, `login` lit le compte puis le jeton sur l'entrée standard, un par ligne, jamais en argument.
 - La connexion est essayée aussitôt sur les images des applications suivies. Elle est refusée, et rien n'est enregistré, si elle ne donne accès à
   aucune image de plus (sauf pour renouveler le jeton du même compte) ou si elle en fait perdre une déjà lisible. dockbump, comme Docker, ne garde qu'un compte par registre.
