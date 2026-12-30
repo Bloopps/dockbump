@@ -35,11 +35,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   prévient, ou elle est écartée si son tag ne fixe pas sa version.
 - `init` refait : trois questions, les applications à suivre, le traitement des nouvelles versions et la façon de vous prévenir. D'autres s'ajoutent
   selon vos réponses, et le total s'ajuste. On répond avec les flèches et Entrée, puis viennent un récapitulatif et un seul accord. Rien n'est écrit
-  ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+  ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la vérification
+  toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
 - `init`, « Choisir pour chaque application » : la liste ne reprend que les applications choisies. Espace passe de « Prévenir » à « Installer », et le
   récapitulatif donne le délai de chacune. Pour ignorer une application, il suffit de la décocher dans la première liste.
 - `init` : Échap revient à la question précédente, jusqu'à la première. Vos réponses sont proposées d'avance, et une réponse abandonnée ne laisse
   rien dans les réglages. Avant, il fallait quitter et tout recommencer.
+- `init` accepte n'importe quel délai avant l'installation automatique : 1, 3, 7 ou 14 jours, ou « Autre délai », à saisir en heures, en jours ou en
+  semaines (« 5 jours », « 12 heures »), pour toutes les applications ou pour une seule (touche `d`). `edit` comprend la même écriture.
 - `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.
 - `init` rappelle que le correctif d'une faille grave ou critique attend seulement 6 heures avant de s'installer, et non le délai choisi.
 - `init` avertit dans le récapitulatif, avant l'accord, si ni les notifications ni la page web ne sont configurées.

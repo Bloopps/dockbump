@@ -115,7 +115,8 @@ const (
 	keyContinue = iota
 	keyDone
 	keyQuit
-	keyPrev // la question précédente
+	keyPrev  // la question précédente
+	keyAside // une question à part, puis l'écran revient
 )
 
 // inheritedMode : le mode d'un service sans réglage à part : celui de la pile, sauf qu'une base de données n'est jamais mise en auto par lui.
@@ -199,18 +200,8 @@ func (l *pickList) key(k string) int {
 			it.turn()
 		}
 	case "d", "D":
-		switch {
-		case !it.auto(): // rien ne s'y installe automatiquement : un délai n'aurait aucun effet
-		case it.sub == nil:
-			c.delay = nextDelay(stackDelay(c, l.def))
-			if c.delay == l.def {
-				c.delay = "" // revenu au délai commun
-			}
-		default:
-			it.sub.delay = nextDelay(subDelay(c, it.sub, l.def))
-			if it.sub.delay == stackDelay(c, l.def) {
-				it.sub.delay = ""
-			}
+		if it.auto() { // sinon, rien ne s'y installe automatiquement : un délai n'aurait aucun effet
+			return keyAside
 		}
 	case "a", "A":
 		all := l.full()
@@ -231,6 +222,32 @@ func (l *pickList) key(k string) int {
 		return keyQuit
 	}
 	return keyContinue
+}
+
+// name, delay : la ligne, telle qu'elle est nommée dans une question, et le délai qui s'y applique.
+func (it pickItem) name() string {
+	if it.sub == nil {
+		return it.c.st.Name
+	}
+	return it.c.st.Name + "/" + strings.Join(it.sub.names, " + ")
+}
+
+func (it pickItem) delay(def string) string {
+	if it.sub == nil {
+		return stackDelay(it.c, def)
+	}
+	return subDelay(it.c, it.sub, def)
+}
+
+// setDelay règle le délai de la ligne ; revenu à celui du dessus, il n'y a plus de réglage à part.
+func (it pickItem) setDelay(d, def string) {
+	own, above := &it.c.delay, def
+	if it.sub != nil {
+		own, above = &it.sub.delay, stackDelay(it.c, def)
+	}
+	if *own = d; sameDelay(d, above) {
+		*own = ""
+	}
 }
 
 // check suit la ligne, ou ne la suit plus.
@@ -508,7 +525,7 @@ func (l *pickList) settingRow(p palette, it pickItem, here bool, nameW int) (lin
 			wait = p.delay(shortDelay(delay))
 		}
 	}
-	return name + "   " + padRight(verb, visible(modeVerb("auto"))) + "   " + padRight(wait, 4), note
+	return name + "   " + padRight(verb, visible(modeVerb("auto"))) + "   " + padRight(wait, 5), note
 }
 
 // answer : la réponse en une phrase, pour l'écran final.
@@ -680,8 +697,9 @@ func winSize(f *os.File) (ws struct{ row, col, x, y uint16 }) {
 }
 
 var (
-	errQuit = errors.New("quitté sans rien choisir")
-	errBack = errors.New("retour à la question précédente")
+	errQuit  = errors.New("quitté sans rien choisir")
+	errBack  = errors.New("retour à la question précédente")
+	errAside = errors.New("question à part")
 )
 
 // splitKeys découpe ce que le terminal a rendu en touches : séquences d'échappement (ESC [ … finale, ESC O x), sinon un
@@ -719,7 +737,8 @@ func splitKeys(b []byte) (keys []string, rest []byte) {
 }
 
 // runScreen fait vivre un écran au terminal : lines le dessine (à la largeur du terminal), key applique chaque touche,
-// jusqu'à keyDone (nil, écran redessiné une dernière fois), keyQuit (errQuit) ou keyPrev (errBack, écran effacé). Le terminal est remis dans son état
+// jusqu'à keyDone (nil, écran redessiné une dernière fois), keyQuit (errQuit), keyPrev (errBack, écran effacé) ou keyAside (errAside, écran effacé).
+// Le terminal est remis dans son état
 // d'origine en sortant, et sur SIGTERM ou SIGHUP.
 func runScreen(in *os.File, out io.Writer, lines func(width int) []string, key func(string) int) error {
 	fd := int(in.Fd())
@@ -788,15 +807,15 @@ func runScreen(in *os.File, out io.Writer, lines func(width int) []string, key f
 			pending = nil
 		}
 		for _, k := range keys { // une lecture peut porter plusieurs touches (flèche maintenue, frappe rapide)
-			switch key(k) {
+			switch r := key(k); r {
 			case keyDone:
 				draw()
 				return nil
 			case keyQuit:
 				return errQuit
-			case keyPrev:
+			case keyPrev, keyAside:
 				fmt.Fprintf(out, "\x1b[%dA\r\x1b[J", drawn)
-				return errBack
+				return map[int]error{keyPrev: errBack, keyAside: errAside}[r]
 			}
 		}
 		draw()

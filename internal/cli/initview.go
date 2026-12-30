@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -185,33 +186,85 @@ func (p palette) modeColor(m string) string {
 
 func (p palette) delay(s string) string { return p.accent(s) }
 
-// delayChoices : les délais proposés par init (d les fait tourner dans la liste détaillée) ; tout autre se règle avec edit.
+// delayChoices : les délais proposés par init ; tout autre peut y être saisi (readDelay).
 var delayChoices = []string{"1d", "3d", "7d", "14d"}
 
 const defaultDelay = "3d"
 
-// nextDelay : le délai suivant de delayChoices (3 j → 7 j → 14 j → 1 j).
-func nextDelay(d string) string {
-	i := slices.Index(delayChoices, d)
-	return delayChoices[(i+1)%len(delayChoices)]
-}
-
-// humanDelay : « 1 jour », « 3 jours » ; une autre durée telle quelle.
-func humanDelay(d string) string {
-	if n, ok := strings.CutSuffix(d, "d"); ok {
-		if v, err := strconv.Atoi(n); err == nil {
-			return n + " " + plural(v, "jour", "jours")
+// delayOptions : les délais courants et ceux-ci, du plus court au plus long, chacun une fois.
+func delayOptions(more ...string) []string {
+	out := slices.Clone(delayChoices)
+	for _, d := range more {
+		if !slices.ContainsFunc(out, func(o string) bool { return sameDelay(o, d) }) {
+			out = append(out, d)
 		}
 	}
-	return d
+	slices.SortStableFunc(out, byLength)
+	return out
 }
 
-// shortDelay : « 3 j » pour la colonne de la liste.
-func shortDelay(d string) string {
-	if n, ok := strings.CutSuffix(d, "d"); ok {
-		return n + " j"
+func seconds(d string) int64     { n, _ := textutil.ParseDuration(d); return n }
+func byLength(a, b string) int   { return cmp.Compare(seconds(a), seconds(b)) }
+func sameDelay(a, b string) bool { return seconds(a) == seconds(b) }
+func noDelay(d string) bool      { return seconds(d) == 0 }
+
+// typedDelay : « 5 », « 5 jours », « 12h », « 2 semaines ». Ni minutes, car la vérification passe toutes les heures, ni mois : « 1m » se lirait
+// d'une façon ou de l'autre.
+var typedDelay = regexp.MustCompile(`^([0-9]{1,5})\s*(|d|j|jours?|h|heures?|w|semaines?)$`)
+
+const longestDelay = 365
+
+// readDelay lit une durée saisie, et la rend telle qu'elle s'écrit dans le fichier : « 5d », « 12h », « 0 ». L'erreur se lit telle quelle.
+func readDelay(text string) (string, error) {
+	m := typedDelay.FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
+	if m == nil {
+		return "", errors.New("Durée non reconnue. Exemples : 5 jours, 12 heures, 2 semaines.")
 	}
-	return d
+	n, _ := strconv.Atoi(m[1])
+	hours := n * 24
+	switch {
+	case strings.HasPrefix(m[2], "h"):
+		hours = n
+	case m[2] == "w" || strings.HasPrefix(m[2], "s"):
+		hours = n * 7 * 24
+	}
+	switch {
+	case hours > longestDelay*24:
+		return "", fmt.Errorf("Délai trop long : %d jours au plus.", longestDelay)
+	case hours == 0:
+		return "0", nil
+	case hours%24 == 0:
+		return fmt.Sprintf("%dd", hours/24), nil
+	}
+	return fmt.Sprintf("%dh", hours), nil
+}
+
+// humanDelay : « 1 jour », « 12 heures », « Aucun délai ». afterDelay : « après 1 jour », « sans délai ».
+func humanDelay(d string) string {
+	switch n, err := textutil.ParseDuration(d); {
+	case err != nil:
+		return d
+	case n == 0:
+		return "Aucun délai"
+	case n%86400 != 0 && n%3600 == 0:
+		return fmt.Sprintf("%d %s", n/3600, plural(int(n/3600), "heure", "heures"))
+	}
+	return durationText(d)
+}
+
+func afterDelay(d string) string {
+	if noDelay(d) {
+		return "sans délai"
+	}
+	return "après " + humanDelay(d)
+}
+
+// shortDelay : « 3 j », « 12 h », pour la colonne de la liste.
+func shortDelay(d string) string {
+	if n := seconds(d); n > 0 && n%86400 == 0 {
+		return fmt.Sprintf("%d j", n/86400)
+	}
+	return durationText(d)
 }
 
 func (p palette) mark(k check) string {
@@ -384,6 +437,5 @@ func parseModes(a string, chosen []int) (map[int]string, string, bool) {
 
 // delaysOf : les délais de ces groupes, du plus court au plus long.
 func delaysOf(groups map[string][]string) []string {
-	long := func(d string) int64 { n, _ := textutil.ParseDuration(d); return n }
-	return slices.SortedFunc(maps.Keys(groups), func(a, b string) int { return cmp.Or(cmp.Compare(long(a), long(b)), cmp.Compare(a, b)) })
+	return slices.SortedFunc(maps.Keys(groups), func(a, b string) int { return cmp.Or(byLength(a, b), cmp.Compare(a, b)) })
 }

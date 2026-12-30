@@ -90,6 +90,12 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 		switch do := next(l.title, l.step, l.back).(type) {
 		case goBack:
 			return errBack
+		case func(*pickList) int:
+			if do(l) == keyAside {
+				return errAside
+			}
+			l.cur = -1
+			return left(l.lines(p, 100))
 		case func(*pickList):
 			do(l)
 			l.cur = -1
@@ -251,7 +257,8 @@ func TestInitGoingBackKeepsThePerApplicationSettings(t *testing.T) {
 	screen := r.plays(turn{qApps, func(*pickList) {}}, turn{qMode, 1}, turn{qDelay, goBack{}}, turn{qMode, 2},
 		turn{qEach, func(l *pickList) {
 			modes("notify notify notify")(l)
-			keys(l, "\x1b[B", " ", "d") // edge en auto, 7 jours
+			keys(l, "\x1b[B", " ") // edge en auto, 7 jours
+			wait(t, l, "7d")
 		}},
 		turn{qHours, goBack{}}, turn{qEach, modes("notify auto7d notify")}, turn{qHours, goBack{}}, turn{qEach, goBack{}},
 		turn{qMode, 0}, turn{qTell, goBack{}}, turn{qMode, 1}, turn{qDelay, 0}, turn{qHours, goBack{}}, turn{qDelay, goBack{}},
@@ -268,7 +275,7 @@ func TestInitGoingBackKeepsThePerApplicationSettings(t *testing.T) {
 // Un délai réglé pour une application, puis abandonné, ne vaut plus quand tout s'installe automatiquement.
 func TestInitGoingBackDropsAnAbandonedDelay(t *testing.T) {
 	r := newInitRig(t)
-	screen := r.plays(turn{qApps, func(*pickList) {}}, turn{qMode, 2}, turn{qEach, func(l *pickList) { keys(l, " ", "d", "d", "d") }}, // app : 1 jour
+	screen := r.plays(turn{qApps, func(*pickList) {}}, turn{qMode, 2}, turn{qEach, func(l *pickList) { keys(l, " "); wait(t, l, "1d") }}, // app : 1 jour
 		turn{qHours, goBack{}}, turn{qEach, goBack{}}, turn{qMode, 1}, turn{qDelay, 2}, turn{qHours, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, screen())
@@ -437,10 +444,14 @@ func openTerminal(t *testing.T) (master, tty *os.File) {
 	return master, tty
 }
 
-// Avec un vrai terminal : l'écran quitté et la réponse précédente s'effacent, la question revient à la même place.
-func TestInitGoesBackAtARealTerminal(t *testing.T) {
+// touch : ce qui doit être à l'écran, puis la touche.
+type touch struct{ wait, key string }
+
+// atTerminal lance « init --dry-run » dans un vrai terminal et y joue ces touches ; seen reçoit l'écran avant chacune. Rend l'écran final.
+func (r *rig) atTerminal(touches []touch, seen func(i int, screen string)) string {
+	t := r.t
+	t.Helper()
 	master, tty := openTerminal(t)
-	r := newInitRig(t)
 	r.env.Stdin, r.env.Stdout, r.env.IsTerminal = tty, tty, isTerminal
 	var mu sync.Mutex
 	var raw strings.Builder
@@ -459,12 +470,7 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 	screen := func() string { mu.Lock(); defer mu.Unlock(); return screenOf(raw.String()) }
 	done := make(chan int, 1)
 	go func() { done <- r.run("--dry-run", "init") }()
-	first := ""
-	for i, s := range []struct{ wait, key string }{ // l'écran attendu, puis la touche
-		{"3 applications sélectionnées", "\r"}, {qMode, "\x1b[B"}, {"▌ L'installer", "\r"}, {qDelay, "\r"}, {qHours, "\x1b"}, {qDelay, "\x1b"}, {qMode, "\x1b"},
-		{"3 applications sélectionnées", "\r"}, {"▌ L'installer", "\x1b[A"}, {"▌ Me prévenir", "\r"}, {qTell, "\x1b"}, {"▌ Me prévenir", "\r"}, {qTell, "\r"}, {qAlert, "\x1b"},
-		{qTell, "\r"}, {qAlert, "\r"}, {"▌ Enregistrer", "\r"},
-	} {
+	for i, s := range touches {
 		limit := time.Now().Add(10 * time.Second)
 		for !strings.Contains(screen(), s.wait) {
 			if time.Now().After(limit) {
@@ -472,14 +478,7 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		switch got := screen(); i {
-		case 0:
-			first = got
-		case 7: // au total près : « installer automatiquement » est encore proposé, et ajoute des questions
-			if count := regexp.MustCompile(`1 sur \d|[━─]+`); count.ReplaceAllString(got, "") != count.ReplaceAllString(first, "") {
-				t.Fatalf("la première question revient telle quelle :\n%s\n--- au lieu de\n%s", got, first)
-			}
-		}
+		seen(i, screen())
 		time.Sleep(20 * time.Millisecond) // ce qui est tapé avant la question est oublié
 		if _, err := master.WriteString(s.key); err != nil {
 			t.Fatal(err)
@@ -488,7 +487,26 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 	if code := <-done; code != 0 {
 		t.Fatalf("code %d\n%s", code, screen())
 	}
-	got := screen()
+	return screen()
+}
+
+// Avec un vrai terminal : l'écran quitté et la réponse précédente s'effacent, la question revient à la même place.
+func TestInitGoesBackAtARealTerminal(t *testing.T) {
+	first := ""
+	got := newInitRig(t).atTerminal([]touch{
+		{"3 applications sélectionnées", "\r"}, {qMode, "\x1b[B"}, {"▌ L'installer", "\r"}, {qDelay, "\r"}, {qHours, "\x1b"}, {qDelay, "\x1b"}, {qMode, "\x1b"},
+		{"3 applications sélectionnées", "\r"}, {"▌ L'installer", "\x1b[A"}, {"▌ Me prévenir", "\r"}, {qTell, "\x1b"}, {"▌ Me prévenir", "\r"}, {qTell, "\r"}, {qAlert, "\x1b"},
+		{qTell, "\r"}, {qAlert, "\r"}, {"▌ Enregistrer", "\r"},
+	}, func(i int, got string) {
+		switch i {
+		case 0:
+			first = got
+		case 7: // au total près : « installer automatiquement » est encore proposé, et ajoute des questions
+			if count := regexp.MustCompile(`1 sur \d|[━─]+`); count.ReplaceAllString(got, "") != count.ReplaceAllString(first, "") {
+				t.Fatalf("la première question revient telle quelle :\n%s\n--- au lieu de\n%s", got, first)
+			}
+		}
+	})
 	if strings.Contains(got, "✓ Délai") || strings.Count(got, "✓ Nouvelles versions ") != 1 || strings.Count(got, "✓ Applications ") != 1 ||
 		strings.Count(got, "✓ Pour vous prévenir ") != 1 {
 		t.Fatalf("écran :\n%s", got)

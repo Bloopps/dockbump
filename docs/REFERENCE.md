@@ -40,13 +40,13 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, cette
    connexion est demandée à la fin (étape 5).
 3. **Quand une nouvelle version sort.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
-   application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
-   sauf avec `--delai`. La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
+   application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun, sauf avec `--delai` :
+   1, 3 (sélectionné d'avance), 7 ou 14 jours, ou « Autre délai », à saisir en heures, en jours ou en semaines (`5 jours`, `12 heures` ; un an au plus). La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
    `delai_securite` (6 h).
    Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), ou la nuit, de 2 h à 5 h. La question montre l'heure
    du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Une autre plage se règle avec `edit`. Rien de cela n'est demandé si aucune application n'est en `auto`.
-   Application par application, au terminal : la liste reprend les applications choisies ; Espace passe de « Prévenir » à « Installer », et `d` change
-   le délai de ce qui s'installe (3 → 7 → 14 → 1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), les mêmes touches lui
+   Application par application, au terminal : la liste reprend les applications choisies ; Espace passe de « Prévenir » à « Installer », et `d` ouvre
+   la question du délai pour ce qui s'installe, avec les mêmes réponses (revenu au délai du dessus, plus de réglage à part). Sur un service (→), les mêmes touches lui
    donnent un mode ou un délai à part (table `[application.service]`). Hors terminal : `2=auto, 5=auto` ; `manual` (ignorer) y est accepté aussi.
 4. **Comment vous prévenir ?** Par un message (sélectionné d'avance), sur une page web, les deux, ou plus tard.
    Pour un message, `init` demande ensuite l'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
@@ -231,7 +231,7 @@ une application ou un service qui n'a pas sa propre valeur la suit.
 | --- | --- |
 | ↑ ↓ | se déplacer |
 | ← → | changer la valeur |
-| Entrée | ouvrir une ligne, ou saisir une autre valeur (un délai de `36h`, une fenêtre, une adresse…) |
+| Entrée | ouvrir une ligne, ou saisir une autre valeur (un délai de `36h` ou de `5 jours`, une fenêtre, une adresse…) |
 | `m` | mode suivant (Prévenir, Installer automatiquement, Ignorer) |
 | `x` ou Espace | ne plus suivre, ou suivre de nouveau, une application ou un service |
 | `r` | remettre un réglage à sa valeur par défaut |

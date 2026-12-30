@@ -56,6 +56,7 @@ type setup struct {
 	delay      string // le délai commun
 	usual      string // le délai commun avant la question : celui de --delai, de la version 0.1 ou par défaut
 	delayGiven bool   // --delai : pas de question
+	wait       string // le délai commun répondu, proposé d'avance si l'on y revient
 	oldWindow  string // la plage horaire de la version 0.1
 
 	// réponses
@@ -495,7 +496,7 @@ func (s *setup) askEachApp() question {
 		s.gap()
 		var err error
 		if s.env.PickStacks != nil {
-			err = s.env.PickStacks(s.pal, &pickList{rows: s.chosen, def: s.usual, title: "Réglages par application", label: "Réglages", step: s.step(), back: s.back})
+			err = s.pickEach(&pickList{rows: s.chosen, def: s.usual, title: "Réglages par application", label: "Réglages", step: s.step(), back: s.back})
 		} else {
 			err = s.askEach(s.cands)
 		}
@@ -504,6 +505,26 @@ func (s *setup) askEachApp() question {
 		}
 		return s.settle()
 	}}
+}
+
+// pickEach montre la liste ; d y ouvre la question du délai, pour la ligne où l'on est, puis la liste revient.
+func (s *setup) pickEach(l *pickList) error {
+	for {
+		err := s.env.PickStacks(s.pal, l)
+		if !errors.Is(err, errAside) {
+			return err
+		}
+		it, mark := l.visibleItems()[l.cur], s.env.shown
+		c := &choice{step: l.step, title: "Délai pour " + it.name(), label: "Délai", back: true,
+			text: []string{"Ce délai ne vaut que pour " + map[bool]string{true: "cette application", false: "ce service"}[it.sub == nil] + "."}}
+		switch d, err := s.chooseDelay(c, it.delay(l.def), l.def); {
+		case err == nil:
+			it.setDelay(d, l.def)
+			s.env.rewind(mark) // la réponse se lit dans la liste
+		case !errors.Is(err, errBack):
+			return err
+		}
+	}
 }
 
 // askHours : quand installer. Une application redémarre pendant son installation : la question n'est posée que si l'une d'elles
@@ -546,21 +567,81 @@ func (s *setup) askDelay() question {
 }
 
 func (s *setup) delayQuestion() error {
-	values := slices.Clone(delayChoices)
-	if !slices.Contains(values, s.usual) { // repris d'une version 0.1
-		values = append([]string{s.usual}, values...)
-	}
-	c := &choice{step: s.step(), title: "Délai avant l'installation automatique", label: "Délai", cur: slices.Index(values, s.usual),
+	c := &choice{step: s.step(), title: "Délai avant l'installation automatique", label: "Délai", back: s.back,
 		text: []string{"Si la version est retirée ou remplacée pendant ce délai, elle n'est pas installée.",
 			"Un correctif pour une faille grave ou critique attend seulement " + fixDelay + "."}}
+	d, err := s.chooseDelay(c, cmp.Or(s.wait, s.usual), s.usual)
+	if err != nil {
+		return err
+	}
+	s.delay, s.wait = d, d
+	return nil
+}
+
+// chooseDelay pose la question c : un des délais courants, celui en place (current), d'autres à proposer (more), ou un autre, à saisir.
+func (s *setup) chooseDelay(c *choice, current string, more ...string) (string, error) {
+	values := delayOptions(append(more, current)...)
+	c.cur = slices.IndexFunc(values, func(v string) bool { return sameDelay(v, current) })
 	for _, v := range values {
 		c.opts = append(c.opts, reply{humanDelay(v), map[bool]string{true: "recommandé"}[v == defaultDelay]})
 	}
-	if err := s.ask(c); err != nil {
-		return err
+	c.opts = append(c.opts, reply{"Autre délai", "en heures, en jours ou en semaines"})
+	mark := s.env.shown
+	for {
+		s.gap()
+		c.done = false
+		if err := c.ask(s.env, s.pal, s.pr, s.log); err != nil {
+			return "", err
+		}
+		if c.cur < len(values) {
+			return values[c.cur], nil
+		}
+		if s.pal.tty {
+			s.env.rewind(mark) // « Autre délai » : la ligne qui reste donnera la durée
+		}
+		if d, err := s.typeDelay(c); !errors.Is(err, errBack) {
+			return d, err
+		}
 	}
-	s.delay = values[c.cur]
-	return nil
+}
+
+// typeDelay fait saisir une durée ; une saisie qui ne convient pas se corrige sur place. errBack : retour aux délais proposés.
+func (s *setup) typeDelay(c *choice) (string, error) {
+	const help = "Par exemple : 5 jours, 12 heures ou 2 semaines."
+	if s.pal.tty && s.env.AskSecret != nil {
+		in := &secretInput{step: c.step, label: c.label, title: c.title, text: []string{help}, hint: "durée", empty: "valider", shown: true, back: true}
+		for mark := s.env.shown; ; {
+			in.done = false
+			if err := s.env.AskSecret(s.pal, in); err != nil {
+				return "", err
+			}
+			s.env.rewind(mark)
+			d, err := readDelay(in.buf)
+			if err == nil {
+				for _, l := range s.pal.answered(c.label, humanDelay(d)) {
+					s.log(l)
+				}
+				return d, nil
+			}
+			in.warn = err.Error()
+		}
+	}
+	s.log(s.pal.bar(help))
+	for {
+		a, err := s.pr.ask("   Durée (Entrée : revenir aux délais proposés) : ")
+		if err != nil {
+			return "", err
+		}
+		if a == "" {
+			return "", errBack
+		}
+		d, err := readDelay(a)
+		if err == nil {
+			s.log(s.pal.answer(humanDelay(d)))
+			return d, nil
+		}
+		s.log("   " + err.Error())
+	}
 }
 
 // githubPace : l'intervalle de lecture de GitHub qui convient à ces applications, le plus court qui tienne dans sa limite de requêtes. "" : celui
@@ -647,7 +728,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	}
 	common := cmp.Or(strings.Join(delays, ""), def) // leur délai à toutes, dans ce cas
 	told := map[bool]string{true: "annoncées, "}[s.yes || !s.observes() && !s.untold()]
-	means := map[string]string{"notify": told + "jamais installées automatiquement", "auto": "installées automatiquement après " + humanDelay(common),
+	means := map[string]string{"notify": told + "jamais installées automatiquement", "auto": "installées automatiquement" + map[bool]string{true: ","}[noDelay(common)] + " " + afterDelay(common),
 		"manual": "ignorées : aucun message, aucune installation"}
 	for _, m := range []string{"notify", "auto", "manual"} {
 		switch l, label := byMode[m], modeVerb(m); {
@@ -656,7 +737,7 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 			row("Nouvelles versions", means[m])
 		case m == "auto":
 			for _, d := range delays {
-				row(label, "après "+humanDelay(d)+" : "+strings.Join(after[d], ", "))
+				row(label, afterDelay(d)+" : "+strings.Join(after[d], ", "))
 				label = ""
 			}
 		default:
@@ -666,7 +747,11 @@ func (s *setup) recap(chosen []*candidate, def, window string, replacing bool) [
 	if len(bases) > 0 {
 		row("Bases de données", told+"jamais installées automatiquement : "+strings.Join(bases, ", "))
 	}
-	if n, err := textutil.ParseDuration(def); err == nil && n > config.DefaultDelaiSecurite && len(byMode["auto"]) > 0 {
+	longest := def
+	if len(delays) > 0 {
+		longest = delays[len(delays)-1]
+	}
+	if n, err := textutil.ParseDuration(longest); err == nil && n > config.DefaultDelaiSecurite && len(byMode["auto"]) > 0 {
 		row("Sécurité", "faille grave ou critique corrigée après "+fixDelay)
 	}
 	if window != "" && len(byMode["auto"]) > 0 {

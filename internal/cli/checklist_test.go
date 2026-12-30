@@ -32,6 +32,15 @@ func keys(l *pickList, ks ...string) int {
 	return r
 }
 
+// wait appuie sur d, qui demande un délai pour la ligne, et y répond.
+func wait(t *testing.T, l *pickList, d string) {
+	t.Helper()
+	if r := l.key("d"); r != keyAside {
+		t.Fatalf("d doit demander le délai (%d)", r)
+	}
+	l.visibleItems()[l.cur].setDelay(d, l.def)
+}
+
 // eachList : la liste détaillée comme init la montre, avec les applications suivies seulement.
 func eachList(cands []*candidate, def string) *pickList {
 	return &pickList{rows: newPickList(cands, def).rows, def: def, title: "Réglages par application", label: "Réglages"}
@@ -307,9 +316,9 @@ func TestPickListServices(t *testing.T) {
 	if tl.subs[1].mode != "auto" || tl.subs[0].mode != "" || tl.mode != "notify" {
 		t.Fatalf("réglages : %+v %+v", *tl.subs[0], *tl.subs[1])
 	}
-	mustHave(t, screen(each), "     boutique ▾      Prévenir\n       migrate       Prévenir\n   >   web + admin   Installer   3 j    même image : mis à jour ensemble\n")
+	mustHave(t, screen(each), "     boutique ▾      Prévenir\n       migrate       Prévenir\n   >   web + admin   Installer   3 j     même image : mis à jour ensemble\n")
 	keys(each, "\x1b[D")
-	mustHave(t, screen(each), "   > boutique ▸      Prévenir           réglages par service (→)\n", "dont 1 en installation automatique")
+	mustHave(t, screen(each), "   > boutique ▸      Prévenir            réglages par service (→)\n", "dont 1 en installation automatique")
 	keys(each, " ") // la pile aussi : le service n'a plus rien de différent
 	mustHave(t, screen(each), "   > boutique ▸      Installer   3 j\n")
 	keys(each, " ", "\x1b[C", "\x1b[B", "\x1b[B", " ") // revenu au mode de la pile : plus de réglage à part
@@ -404,41 +413,45 @@ func TestPickListDelay(t *testing.T) {
 	edge, tl := cands[0], cands[1]
 	l := eachList(cands, "3d")
 	screen := func() string { return strings.Join(l.lines(palette{}, 100), "\n") }
-	keys(l, "d")
-	if s := screen(); edge.delay != "" || strings.Contains(s, "3 j") || strings.Contains(s, "d délai") {
+	if s := screen(); l.key("d") != keyContinue || edge.delay != "" || strings.Contains(s, "3 j") || strings.Contains(s, "d délai") {
 		t.Fatalf("« Prévenir » : aucun délai (%q)\n%s", edge.delay, s)
 	}
 	keys(l, " ")
 	if s := screen(); strings.Count(s, "3 j") != 1 || !strings.Contains(s, "d délai") {
 		t.Fatalf("en automatique :\n%s", s)
 	}
-	keys(l, "d")
+	wait(t, l, "7d")
 	if edge.delay != "7d" || !strings.Contains(screen(), "7 j") {
-		t.Fatalf("d : %q", edge.delay)
+		t.Fatalf("7 jours : %q", edge.delay)
 	}
-	keys(l, "d", "d")
-	if edge.delay != "1d" {
-		t.Fatalf("d ×3 : %q", edge.delay)
+	wait(t, l, "12h")
+	if edge.delay != "12h" || !strings.Contains(screen(), "12 h") {
+		t.Fatalf("12 heures : %q", edge.delay)
 	}
-	keys(l, "d")
+	wait(t, l, "3d")
 	if edge.delay != "" {
 		t.Fatalf("revenu au délai commun : %q", edge.delay)
 	}
-	keys(l, "d", " ")
+	wait(t, l, "7d")
+	keys(l, " ")
 	if edge.delay != "" || strings.Contains(initText(cands, "2026-01-01", "3d", "", ""), "7d") {
 		t.Fatalf("« Prévenir » de nouveau : le délai est oublié, à l'écran comme dans le fichier : %q", edge.delay)
 	}
-	keys(l, "\x1b[B", " ", "d", "\x1b[C", "\x1b[B", "d")
+	keys(l, "\x1b[B", " ")
+	wait(t, l, "7d")
+	keys(l, "\x1b[C", "\x1b[B")
+	wait(t, l, "14d")
 	if tl.delay != "7d" || tl.subs[0].delay != "14d" {
 		t.Fatalf("pile %q, service %q", tl.delay, tl.subs[0].delay)
 	}
 	mustHave(t, screen(), "boutique ▾      Installer   7 j", "  migrate       Installer   14 j", "  web + admin   Installer   7 j")
-	keys(l, "d", "d", "d")
+	wait(t, l, "7d")
 	if tl.subs[0].delay != "" {
 		t.Fatalf("service revenu au délai de la pile : %q", tl.subs[0].delay)
 	}
 	// un service reste en automatique quand sa pile revient à « Prévenir » : il garde le délai de la pile, montré sur sa seule ligne
-	keys(l, "d", "\x1b[B", " ", " ")
+	wait(t, l, "14d")
+	keys(l, "\x1b[B", " ", " ")
 	tl.subs[1].mode = "auto"
 	keys(l, "\x1b[A", "\x1b[A", " ")
 	if tl.mode != "notify" || tl.delay != "7d" || tl.subs[0].delay != "" {
@@ -463,7 +476,12 @@ func TestInitWritesDelays(t *testing.T) {
 		if l.def != "7d" {
 			t.Errorf("délai commun de la liste : %q", l.def)
 		}
-		keys(l, " ", "d", "\x1b[B", " ", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d")
+		keys(l, " ")
+		wait(t, l, "14d")
+		keys(l, "\x1b[B", " ", "\x1b[C", "\x1b[B")
+		wait(t, l, "14d")
+		keys(l, "\x1b[B")
+		wait(t, l, "1d")
 	}, 2, 0, byNothing)
 	if code := r.run("init", "--delai", "7d"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)

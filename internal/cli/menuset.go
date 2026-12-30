@@ -68,7 +68,7 @@ var settingsList = []*setting{
 		help: "Que faire quand une nouvelle version sort ?"},
 	{key: keyDelay, label: "Délai", kind: kindDuration, def: "3d", root: true, stack: true, service: true,
 		opts: []option{{val: "1d"}, {val: "3d"}, {val: "7d"}, {val: "14d"}},
-		ask:  "Durée (exemples : 12h, 2d, 1w)",
+		ask:  "Durée (exemples : 5 jours, 12 heures, 2 semaines)",
 		help: "Temps d'attente avant une installation automatique. Si la version change entre-temps, l'attente recommence."},
 	{key: keyHours, label: "Heures d'installation", kind: kindWindow, root: true, stack: true, service: true,
 		opts: []option{{"", "À toute heure", ""}, {val: nightHours}},
@@ -274,6 +274,14 @@ func (s *setting) parse(text string) ([]string, error) {
 	v := []string{text}
 	doc := "[x]\n" + s.key + " = "
 	switch s.key {
+	case keyDelay:
+		if _, err := textutil.ParseDuration(text); err != nil { // « 5 jours », « 5 » : comme dans init
+			d, err := readDelay(text)
+			if err != nil {
+				return nil, err
+			}
+			v = []string{d}
+		}
 	case keyCodes:
 		v = strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == ';' })
 		for _, c := range v {

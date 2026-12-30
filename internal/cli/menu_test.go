@@ -189,8 +189,14 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	openRow(t, m, "edge")
 	goTo(t, m, "Délai")
 	press(m, keyEnter)
-	typed(m, "12 jours")
-	mustHave(t, m.input.err, "durée invalide")
+	typed(m, "1 mois")
+	mustHave(t, m.input.err, "Durée non reconnue")
+	press(m, "\x15")
+	typed(m, "12 jours") // les mots d'init valent ici aussi
+	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "12d" {
+		t.Fatalf("saisie : %+v", m.cur)
+	}
+	press(m, keyEnter)
 	press(m, "\x15")
 	typed(m, "36h")
 	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "36h" {

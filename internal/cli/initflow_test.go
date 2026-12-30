@@ -156,7 +156,7 @@ func TestInitRecapNamesEachApplicationOnce(t *testing.T) {
 	db.Database = true
 	r.world = append(r.world, &stacks.Stack{Name: "notes", Services: []*stacks.Service{db, web}})
 	recap, _ := r.recap(turn{qApps, nothing}, turn{qMode, 2},
-		turn{qEach, func(l *pickList) { keys(l, "\x1b[B", " ", "\x1b[B", " ", "d", "\x1b[B", " ") }}, // edge, other (7 jours) et notes en auto
+		turn{qEach, func(l *pickList) { keys(l, "\x1b[B", " ", "\x1b[B", " "); wait(t, l, "7d"); keys(l, "\x1b[B", " ") }}, // edge, other (7 jours) et notes en auto
 		turn{qHours, 1}, turn{qTell, byPage}, turn{qConnect, 2}, turn{qRecap, 0})
 	for name, n := range map[string]int{"edge": 1, "other": 1, "notes": 2, "app": 2} { // la base de notes ; l'image de app
 		if got := strings.Count(" "+strings.NewReplacer(",", " ", "/", " ", "'", " ").Replace(recap)+" ", " "+name+" "); got != n {
@@ -175,7 +175,9 @@ func TestInitRecapSaysTheDelayThatApplies(t *testing.T) {
 	r := newInitRig(t)
 	recap, _ := r.recap(turn{qApps, nothing}, turn{qMode, 2}, turn{qEach, func(l *pickList) {
 		for range l.rows {
-			keys(l, " ", "d", "\x1b[B")
+			keys(l, " ")
+			wait(t, l, "7d")
+			keys(l, "\x1b[B")
 		}
 	}}, turn{qHours, 0}, turn{qTell, byPage}, turn{qRecap, 0})
 	mustHave(t, recap, "Applications app, edge, other Nouvelles versions installées automatiquement après 7 jours Sécurité ")
