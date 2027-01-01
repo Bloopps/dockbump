@@ -18,6 +18,7 @@ type choice struct {
 	cur   int
 	done  bool // écran final : la question et la réponse, seulement
 	low   bool // terminal peu haut
+	back  bool // Échap revient à la question précédente
 }
 
 type reply struct{ label, note string }
@@ -38,6 +39,10 @@ func (c *choice) key(k string) int {
 		return keyDone
 	case "q", "Q", "\x03", "\x04":
 		return keyQuit
+	case keyEsc, keyBack:
+		if c.back {
+			return keyPrev
+		}
 	default:
 		if i, err := strconv.Atoi(k); err == nil && i >= 1 && i <= len(c.opts) {
 			c.cur = i - 1
@@ -124,7 +129,7 @@ func (c *choice) lines(p palette, width int) []string {
 		out = append(out, p.bar(p.row(i == c.cur, fit(label, note, less(p.room(width, 4), 2)))))
 	}
 	out = append(out, p.gap())
-	for _, l := range p.keys([]string{"↑↓ choisir", "Entrée valider", "q quitter"}, 0) {
+	for _, l := range p.keys(withBack([]string{"↑↓ choisir", "Entrée valider", "q quitter"}, c.back), 0) {
 		out = append(out, fit(p.bar(l), "", width))
 	}
 	if p.frame {

@@ -189,9 +189,9 @@ func splitValues(vals []string) []string {
 
 // askStacks : les applications à suivre : une liste à cocher au terminal, sinon leurs numéros. Celles qui ont quelque chose à suivre
 // sont prises d'office : Entrée suffit.
-func (s *setup) askStacks(cands []*candidate, delay string) error {
-	l := newPickList(cands, delay)
-	l.simple, l.title, l.step, l.label = true, "Applications à suivre", s.next(), "Applications"
+func (s *setup) askStacks(l *pickList) error {
+	cands := s.cands
+	l.simple, l.title, l.label = true, "Applications à suivre", "Applications"
 	if s.env.PickStacks != nil {
 		return s.env.PickStacks(s.pal, l)
 	}

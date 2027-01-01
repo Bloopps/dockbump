@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -224,6 +225,31 @@ func loginNote(needs []*loginNeed, room int) string {
 // login : une connexion à enregistrer. from : le compte du serveur où elle a été trouvée ("" : saisie).
 type login struct{ host, user, pass, from string }
 
+// tokenLike : un jeton GitHub, GitLab ou Docker Hub saisi à la place du nom du compte.
+var tokenLike = regexp.MustCompile(`(?i)^(gh[a-z]_|github_pat_|glpat-|dckr_)`)
+
+// account : le nom du compte, à afficher. "" : inconnu, ou un jeton a été mis à sa place (il n'est jamais affiché).
+func (l login) account() string {
+	if l.user == "<token>" || tokenLike.MatchString(l.user) { // « <token> » : ce que Docker écrit quand il ne garde pas le nom
+		return ""
+	}
+	return textutil.CleanText(l.user, 60)
+}
+
+// offer : une connexion du serveur, parmi les réponses proposées : le compte du registre d'abord, puis l'utilisateur du serveur.
+func (l login) offer() reply {
+	from, name := textutil.CleanText(l.from, 32), l.account()
+	switch {
+	case from == "" && name == "": // saisie avant de revenir en arrière
+		return reply{"Garder la connexion saisie", "déjà vérifiée"}
+	case from == "":
+		return reply{"Garder le compte " + name, "connexion déjà vérifiée"}
+	case name != "":
+		return reply{"Utiliser le compte " + name, "enregistré sur ce serveur par " + from}
+	}
+	return reply{"Utiliser la connexion de " + from, "déjà enregistrée sur ce serveur"}
+}
+
 // saveLogin range la connexion dans le config.json de l'outil (600, dossier 700), à côté de celles qui y sont déjà.
 func saveLogin(p paths.Paths, l login) error {
 	path := filepath.Join(p.DockerConfig, "config.json")
@@ -301,6 +327,10 @@ type connector struct {
 	pr   *prompter
 	log  func(string)
 	step progress
+	// en revenant sur la question : back, Échap mène à la précédente ; kept, later, la réponse déjà donnée
+	back  bool
+	kept  *login
+	later bool
 }
 
 // saved : les connexions à ce registre déjà enregistrées par `docker login` sur le serveur, pour l'utilisateur qui a lancé sudo, puis
@@ -378,9 +408,12 @@ func someImages(images []string) string {
 // field fait saisir une ligne ; "" : rien. bad dit pourquoi une saisie ne convient pas.
 func (c *connector) field(in *secretInput, bad func(string) string) (string, error) {
 	if c.pal.tty && c.env.AskSecret != nil {
+		in.empty = "valider" // Échap est la touche montrée pour revenir au choix
 		for {
-			in.buf, in.done = "", false
-			if err := c.env.AskSecret(c.pal, in); err != nil {
+			in.buf, in.done, in.back = "", false, true
+			if err := c.env.AskSecret(c.pal, in); errors.Is(err, errBack) {
+				return "", nil
+			} else if err != nil {
 				return "", err
 			}
 			v := strings.TrimSpace(in.buf)
@@ -421,7 +454,7 @@ func (c *connector) field(in *secretInput, bad func(string) string) (string, err
 }
 
 // erase retire la ligne « vérification… » : son résultat la remplace.
-func (c *connector) erase() { fmt.Fprint(c.env.Stdout, "\x1b[1A\x1b[2K") }
+func (c *connector) erase() { c.env.rewind(c.env.shown - 1) }
 
 func (c *connector) typed(host string) (*login, error) {
 	user, err := c.field(&secretInput{step: c.step, label: "Compte", title: "Compte pour " + host, text: []string{accountHelp(host)},
@@ -440,19 +473,30 @@ func (c *connector) typed(host string) (*login, error) {
 // ask pose la question pour un registre jusqu'à une connexion qui fonctionne, ou skip (« Plus tard » : nil). all : toutes les images suivies
 // de ce registre, que la connexion devra lire. Rien n'est écrit ici.
 func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) {
-	p, saved := c.pal, c.saved(n.host)
+	p, saved, cur := c.pal, c.saved(n.host), 0
+	if c.kept != nil {
+		cur = slices.IndexFunc(saved, func(l login) bool { return l.user == c.kept.user && l.pass == c.kept.pass })
+		if cur < 0 {
+			saved, cur = slices.Insert(saved, 0, *c.kept), 0
+		}
+	}
 	other := len(saved) > 0
 	why := "dockbump lit déjà les images de " + n.host + ". Une nouvelle connexion remplacera l'actuelle."
 	if len(n.images) > 0 {
 		why = n.problem()
 	}
 	for {
-		q := &choice{step: c.step, label: "Connexion", title: "Connexion à " + n.host,
+		mark := c.env.shown
+		q := &choice{step: c.step, back: c.back, label: "Connexion", title: "Connexion à " + n.host,
 			text: []string{why, "La connexion est vérifiée aussitôt. Elle n'est gardée que si dockbump peut lire ces images."}}
 		for _, l := range saved {
-			q.opts = append(q.opts, reply{"Utiliser celle du compte " + textutil.CleanText(l.from, 32), "déjà enregistrée sur ce serveur"})
+			q.opts = append(q.opts, l.offer())
 		}
 		q.opts = append(q.opts, reply{label: map[bool]string{true: "Saisir un autre jeton", false: "Saisir un jeton"}[other]}, skip)
+		if q.cur = cur; c.later {
+			q.cur = len(q.opts) - 1
+		}
+		c.later, cur = false, 0
 		if !p.tty {
 			c.log("")
 		}
@@ -463,7 +507,8 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 			return nil, nil
 		}
 		var l *login
-		if q.cur < len(saved) {
+		known := q.cur < len(saved)
+		if known {
 			l = &saved[q.cur]
 			if p.tty {
 				c.log(" " + p.dim("· "+padRight(q.label, labelWidth)+"vérification…"))
@@ -474,16 +519,19 @@ func (c *connector) ask(n *loginNeed, all []string, skip reply) (*login, error) 
 				return nil, err
 			}
 			if l == nil {
+				if p.tty { // ni ce choix ni le compte déjà saisi ne restent à l'écran
+					c.env.rewind(mark)
+				}
 				continue
 			}
 		}
 		left, err := c.check(*l, all)
-		if p.tty && (l.from != "" || c.env.AskSecret != nil) {
+		if p.tty && (known || c.env.AskSecret != nil) {
 			c.erase()
 		}
 		if err != nil {
 			p.para(p.warn("⚠")+" ", err.Error(), nil, c.log)
-			if l.from != "" {
+			if known {
 				saved = slices.Delete(slices.Clone(saved), q.cur, q.cur+1)
 			}
 			other = true
@@ -647,7 +695,20 @@ func (c *candidate) followedImages() appImages {
 }
 
 func (s *setup) connector(step progress) *connector {
-	return &connector{env: s.env, p: s.p, run: s.run, pal: s.pal, pr: s.pr, log: s.log, step: step}
+	return &connector{env: s.env, p: s.p, run: s.run, pal: s.pal, pr: s.pr, log: s.log, step: step, back: s.back}
+}
+
+// privateHosts : les registres dont dockbump ne peut pas lire des images, pour toutes les applications détectées.
+func (s *setup) privateHosts() []string {
+	var apps []appImages
+	for _, c := range s.cands {
+		apps = append(apps, imagesOf(c.st, func(string) bool { return true }))
+	}
+	var out []string
+	for _, n := range needsOf(s.readable, apps) {
+		out = append(out, n.host)
+	}
+	return out
 }
 
 // findLogins, avant la première question : les images que dockbump ne peut pas lire, notées à côté de chaque application.
@@ -662,24 +723,34 @@ func (s *setup) findLogins(cands []*candidate) {
 	}
 }
 
-// askLogins : une question par registre, pour les applications choisies. Les connexions ne sont enregistrées qu'à l'installation.
-func (s *setup) askLogins(needs []*loginNeed, apps []appImages, step func() progress) error {
-	for _, n := range needs {
-		if s.yes {
-			s.unread = append(s.unread, n)
-			continue
+// askLogin : la connexion à un registre, si les applications choisies en ont besoin. Elle n'est enregistrée qu'à l'installation.
+func (s *setup) askLogin(host string, step func() progress, apps func() []appImages) question {
+	return func() (bool, error) {
+		s.logins = slices.DeleteFunc(s.logins, func(l login) bool { return l.host == host })
+		s.unread = slices.DeleteFunc(s.unread, func(n *loginNeed) bool { return n.host == host })
+		all := apps()
+		needs := needsOf(s.readable, all)
+		i := slices.IndexFunc(needs, func(n *loginNeed) bool { return n.host == host })
+		if i < 0 {
+			return false, nil
 		}
-		l, err := s.connector(step()).ask(n, allImages(apps, n.host), reply{"Plus tard", "ces images ne seront pas vérifiées"})
+		c := s.connector(step())
+		before, answered := s.known[host]
+		c.kept, c.later = before, answered && before == nil
+		l, err := c.ask(needs[i], allImages(all, host), reply{"Plus tard", "ces images ne seront pas vérifiées"})
 		if err != nil {
-			return err
+			return true, err
 		}
-		if l == nil {
-			s.unread = append(s.unread, n)
-			continue
+		if s.known == nil {
+			s.known = map[string]*login{}
 		}
-		s.logins = append(s.logins, *l)
+		if s.known[host] = l; l == nil {
+			s.unread = append(s.unread, needs[i])
+		} else {
+			s.logins = append(s.logins, *l)
+		}
+		return true, nil
 	}
-	return nil
 }
 
 // followedApps : les applications choisies, avec les images de leurs services cochés.
@@ -707,6 +778,6 @@ func (s *setup) missingLogins(ch *config.Choices) ([]appImages, []*loginNeed) {
 		return nil, nil // Docker ne répond pas : `check` le dira
 	}
 	apps := followedImages(ch, detected)
-	got, _ := readableNow(s.env, s.p, s.run, allImages(apps, ""))
-	return apps, needsOf(got, apps)
+	s.readable, _ = readableNow(s.env, s.p, s.run, allImages(apps, ""))
+	return apps, needsOf(s.readable, apps)
 }

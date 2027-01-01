@@ -59,6 +59,10 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    - il enregistre les connexions aux registres et l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
      page si vous l'avez voulue. Sans historique, la première vérification part aussitôt : elle ne peut rien installer, le délai commence.
 
+**Revenir en arrière.** Au terminal, Échap ramène à la question précédente, du récapitulatif jusqu'à la première question. La réponse déjà donnée est
+sélectionnée d'avance : une adresse, une connexion ou des réglages par application ne sont pas à refaire. Une réponse abandonnée ne laisse rien dans
+le fichier de choix. Après « Installer », il n'y a plus de retour : les réglages se changent avec `edit`.
+
 L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : notifications non configurées, minuteur arrêté.
 Il rappelle les connexions laissées pour plus tard, et signale un Watchtower en marche, sans l'arrêter.
 
@@ -419,7 +423,7 @@ réponse pour une image privée et pour une image inexistante : seule la vérifi
 
 - Rien n'est proposé pour une image construite sur le serveur (Docker 29 et plus le dit), ni pour une image absente du serveur dont le nom ne cite
   aucun registre.
-- Choix proposés : reprendre une connexion déjà faite avec `docker login` par l'utilisateur qui a lancé `sudo`, ou par root ; saisir un compte et un
+- Choix proposés : reprendre une connexion déjà faite avec `docker login` par l'utilisateur qui a lancé `sudo`, ou par root (le nom du compte est affiché) ; saisir un compte et un
   jeton (saisie masquée) ; plus tard. Hors terminal, `login` lit le compte puis le jeton sur l'entrée standard, un par ligne, jamais en argument.
 - La connexion est essayée aussitôt sur les images des applications suivies. Elle est refusée, et rien n'est enregistré, si elle ne donne accès à
   aucune image de plus (sauf pour renouveler le jeton du même compte) ou si elle en fait perdre une déjà lisible. dockbump, comme Docker, ne garde qu'un compte par registre.

@@ -18,6 +18,7 @@ type secretInput struct {
 	buf   string
 	done  bool
 	low   bool
+	back  bool // Échap revient à la question précédente
 }
 
 const secretMax = 2000 // une adresse de webhook en fait quelques centaines au plus
@@ -29,6 +30,10 @@ func (in *secretInput) key(k string) int {
 		return keyDone
 	case "\x03", "\x04":
 		return keyQuit
+	case keyEsc:
+		if in.back {
+			return keyPrev
+		}
 	case "\x7f", "\b":
 		_, n := utf8.DecodeLastRuneInString(in.buf)
 		in.buf = in.buf[:len(in.buf)-n]
@@ -84,7 +89,7 @@ func (in *secretInput) lines(p palette, width int) []string {
 	if n == 0 {
 		valid = "Entrée " + in.empty
 	}
-	for _, l := range p.keys([]string{valid, "Ctrl-C quitter"}, 0) {
+	for _, l := range p.keys(withBack([]string{valid, "Ctrl-C quitter"}, in.back), 0) {
 		out = append(out, p.bar(l))
 	}
 	return append(out, p.end(""))

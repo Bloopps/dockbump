@@ -179,7 +179,7 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	r.env.Choose = func(_ palette, c *choice) error {
 		var o []string
 		for _, x := range c.opts {
-			o = append(o, x.label)
+			o = append(o, strings.TrimSpace(x.label+" "+x.note))
 		}
 		offers = append(offers, o)
 		c.cur, replies = replies[0], replies[1:]
@@ -188,8 +188,8 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), output())
 	}
-	want := [][]string{{"Utiliser celle du compte ubuntu", "Utiliser celle du compte root", "Saisir un autre jeton", "Annuler"},
-		{"Utiliser celle du compte root", "Saisir un autre jeton", "Annuler"}}
+	byUbuntu, byRoot := "Utiliser le compte moi enregistré sur ce serveur par ubuntu", "Utiliser le compte moi enregistré sur ce serveur par root"
+	want := [][]string{{byUbuntu, byRoot, "Saisir un autre jeton", "Annuler"}, {byRoot, "Saisir un autre jeton", "Annuler"}}
 	if !reflect.DeepEqual(offers, want) || len(*asked) != 0 {
 		t.Fatalf("choix proposés : %q", offers)
 	}
@@ -200,13 +200,34 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	// la connexion en place n'est pas proposée ; annuler ne change rien
 	before, _ := os.ReadFile(r.credsFile())
 	offers, replies = nil, []int{2}
-	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{"Utiliser celle du compte ubuntu", "Saisir un autre jeton", "Annuler"}}) {
+	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{byUbuntu, "Saisir un autre jeton", "Annuler"}}) {
 		t.Fatalf("code %d, choix %q", code, offers)
 	}
 	if after, _ := os.ReadFile(r.credsFile()); string(after) != string(before) {
 		t.Fatal("annuler a modifié les identifiants")
 	}
 	mustHave(t, output(), "Rien n'a été modifié.")
+}
+
+// Un jeton mis à la place du nom du compte n'est affiché ni dans la question, ni dans le récapitulatif.
+func TestLoginNeverShowsATokenAsTheAccount(t *testing.T) {
+	for _, user := range []string{"ghp_SECRET", "github_pat_SECRET", "GHO_SECRET", "glpat-SECRET", "dckr_pat_SECRET", "<token>"} {
+		r := newBareRig(t)
+		r.private = map[string]string{appImage: user + ":SECRET-bon"}
+		r.vars["SUDO_USER"] = "ubuntu"
+		r.dockerLogin("ubuntu", "ghcr.io", user, "SECRET-bon")
+		r.env.Stdin = lines("", "1", "", "", "", "")
+		if code := r.run("init"); code != 0 || r.logged("ghcr.io") != user+":SECRET-bon" {
+			t.Fatalf("%s : code %d\n%s", user, code, r.out)
+		}
+		r.must("1. Utiliser la connexion de ubuntu (déjà enregistrée sur ce serveur)")
+		r.must("   Connexion            ghcr.io\n")
+		r.mustNot(user)
+		r.noSecret()
+	}
+	if got := (login{user: "ghost"}).account(); got != "ghost" { // un nom qui commence seulement comme un jeton
+		t.Fatalf("compte %q", got)
+	}
 }
 
 func TestLoginTypedAtTheTerminal(t *testing.T) {
@@ -249,7 +270,7 @@ func TestInitNotesPrivateImagesThenAsksOnce(t *testing.T) {
 		t.Fatalf("la mention précède la première question, la connexion la suit, une seule fois :\n%s", out)
 	}
 	for _, want := range []string{"dockbump ne peut pas lire les images d'app et d'other : elles sont privées, ou\n",
-		"1. Utiliser celle du compte ubuntu (déjà enregistrée sur ce serveur)", "2. Saisir un autre jeton", "3. Plus tard",
+		"1. Utiliser le compte moi (enregistré sur ce serveur par ubuntu)", "2. Saisir un autre jeton", "3. Plus tard",
 		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/4  Quand une nouvelle version sort",
 		"   Connexion            ghcr.io, compte moi\n", "Connexion à ghcr.io enregistrée"} {
 		r.must(want)

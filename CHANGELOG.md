@@ -19,7 +19,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   réglage, et `init` le propose dès l'installation.
 - Images privées : `init` les reconnaît avant la première question, les signale dans la liste des applications et propose de se connecter à leur
   registre. `add` et `edit` font de même quand on commence à suivre une application. Si le serveur est déjà connecté avec `docker login`, dockbump
-  propose de reprendre cette connexion. Elle n'est enregistrée que si les images sont vraiment lisibles.
+  propose de reprendre cette connexion et affiche le nom du compte. Elle n'est enregistrée que si les images sont vraiment lisibles.
 - Commande `sudo dockbump login REGISTRE`, pour se connecter plus tard ou remplacer un jeton expiré. `check` et la page web la donnent à la place de
   la longue commande `docker login`.
 
@@ -36,6 +36,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - `init` refait : quatre questions numérotées, aux textes courts et précis, auxquelles on répond avec les flèches et Entrée, puis un récapitulatif et un
   seul accord. Rien n'est écrit ni installé avant. Le délai n'est demandé que si vous choisissez l'installation automatique, et la
   vérification toutes les heures est activée avec le reste. Pour observer seulement, sans message : `sudo dockbump init --passage check`.
+- `init` : Échap revient à la question précédente, jusqu'à la première. Vos réponses sont proposées d'avance, et une réponse abandonnée ne laisse
+  rien dans les réglages. Avant, il fallait quitter et tout recommencer.
 - `init` demande à quel moment installer, à toute heure ou la nuit, si vous choisissez l'installation automatique. La question montre l'heure du serveur.
 - `init` rappelle qu'un correctif de sécurité confirmé attend seulement 6 heures avant de s'installer, et non le délai choisi.
 - `init` hors terminal (réponses envoyées par un tube) : l'ordre des questions a changé, et on répond par numéro. `--yes` ne change pas.
