@@ -94,6 +94,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   commande n'est plus coupée au milieu d'un mot.
 - Page web : quand un seul service d'une application a des failles, la ligne le nomme (« Corrige 5 failles graves dans redis »). Dans « Suivi
   incomplet », les applications qui ont des failles à confirmer passent en premier, en orange ; les autres sont en gris.
+- Page web : « Installations prévues » devient une liste. Chaque vérification qui installera quelque chose y a sa ligne : l'heure, les applications et
+  le temps restant. Un bouclier rouge marque un correctif de sécurité. Avant, les points d'un axe de 24 heures pouvaient se cacher l'un l'autre, et
+  rien ne les reliait aux noms.
 - Le délai avant une installation automatique se compte d'une vérification à l'autre : avec 5 heures, une version vue à 2 h 12 s'installe à 7 h 12.
   Avant, il manquait parfois quelques secondes, et l'installation attendait une heure de plus.
 - « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.

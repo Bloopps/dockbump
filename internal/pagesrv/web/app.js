@@ -1,7 +1,7 @@
 // Page de suivi des mises à jour de dockbump. Lecture seule.
 //
 // Tout le texte est composé par l'outil (Go) et lu dans /etat.json ; le navigateur ne calcule que ce qui dépend de l'heure
-// (décomptes, « depuis … », heure locale, frise). Le DOM est construit avec createElement et du texte : rien de ce que
+// (décomptes, « depuis … », heure locale). Le DOM est construit avec createElement et du texte : rien de ce que
 // l'instantané contient n'est interprété comme du HTML.
 //
 // ?theme=dark|light · ?ouvert=app1,app2 (ou tout)
@@ -70,6 +70,7 @@ function tick() {
   const n = now();
   document.querySelectorAll("[data-live]").forEach(e => { const t = LIVE[e.dataset.live](+e.dataset.t, n); if (e.textContent !== t) e.textContent = t; });
   document.querySelectorAll("[data-until]").forEach(e => { e.hidden = +e.dataset.until <= n; });
+  if (planCard && !planCard.contains(document.activeElement)) planCard.draw();   // sauf si le clavier y est : il perdrait sa place
 }
 
 // ── morceaux de texte ──────────────────────────────────────────────────────
@@ -209,71 +210,32 @@ function unwatched(off) {
 }
 function foot(s) { return el("footer", "foot", el("p", "", (s.settings || []).map(x => el("span", "", tidy(x))))); }
 
-// ── frise : les noms tant qu'ils tiennent, sinon des points empilés à toucher ──
-let meter;
-const zoom = () => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;     // 1 = taille normale du texte
-function widthOf(t) { meter = meter || document.createElement("canvas").getContext("2d"); meter.font = `600 ${14 * zoom()}px ${getComputedStyle(document.body).fontFamily}`; return Math.ceil(meter.measureText(t).width) + 16; }
-function plan(events, onCount) {
-  const all = events.map(e => ({ ...e, at: e.at * 1000 })), box = el("div", "plan"), pick = el("div", "pick"), card = el("div", "card", box); pick.hidden = true;
-  if (all.some(e => e.sec) && all.some(e => !e.sec)) card.append(el("div", "legend", el("span", "", el("i", "sec"), "correctif de sécurité"), el("span", "", el("i"), "nouvelle version")));
-  card.append(pick);
-  const draw = () => {
-    const W = box.clientWidth, n = now(), Z = zoom(), LV = 28 * Z; if (!W) return;
-    const list = all.filter(e => e.at > n); box.replaceChildren(); pick.hidden = true; onCount(list.length); if (!list.length) return;
-    const last = list.at(-1).at - n, span = last > D ? Math.min(Math.ceil(last / (6 * H)) * 6 * H, 4 * D) : D, x = t => Math.min(1, (t - n) / span) * W, xe = e => Math.min(W - 6, Math.max(16, x(e.at)));
-    // 1. les noms sur au plus 4 niveaux
-    const levels = [], placed = [];
-    for (const e of list) {
-      const w = widthOf(e.name), left = Math.max(-12, Math.min(xe(e) - w / 2, W + 12 - w)); let l = 0;
-      while (l < 4 && (levels[l] || []).some(([a, b]) => left < b + 4 && left + w > a - 4)) l++;
-      if (l === 4) break;
-      (levels[l] = levels[l] || []).push([left, left + w]); placed.push({ e, left, l });
-    }
-    const names = placed.length === list.length, put = (n, s) => { for (const k in s) n.style[k] = typeof s[k] === "number" ? s[k] + "px" : s[k]; box.append(n); return n; };
-    // 2. à défaut, des colonnes de points
-    const slotN = W < 480 ? 10 : 20, cols = new Map();
-    if (!names) for (const e of list) { const i = Math.min(slotN - 1, Math.floor((e.at - n) / span * slotN)); cols.set(i, [...(cols.get(i) || []), e]); }
-    const top = names ? levels.length * LV + 8 : Math.max(44, Math.min(5, Math.max(...[...cols.values()].map(c => c.length))) * 17 + 12);
-    put(el("div", "axis"), { top });
-    if (names) {
-      for (const { e, l } of placed) if (l && !placed.some(o => !o.l && Math.abs(xe(o.e) - xe(e)) < 4)) put(el("i", "stem"), { left: xe(e), top: top - l * LV - 8, height: l * LV + 8 });
-      for (const { e, left, l } of placed) { const b = btn("ev", e.name); b.dataset.go = e.app; b.setAttribute("aria-label", `${e.name}, ${clock(e.at, n)}`); put(b, { left, top: top - (l + 1) * LV - 8 }); }
-      for (const { e } of placed) put(el("i", "pt" + (e.sec ? " sec" : "")), { left: xe(e), top });
-    } else for (const [i, c] of cols) {
-      const w = W / slotN, b = btn("slot"), max = c.length > 5 ? 4 : c.length; b.setAttribute("aria-expanded", "false"); b.setAttribute("aria-label", `${plural(c.length, "installation")}, ${clock(c[0].at, n)}`);
-      for (let k = 0; k < max; k++) { const p = el("i", "pt" + (c[k].sec ? " sec" : "")); p.style.top = (top - 11 - k * 17) + "px"; b.append(p); }
-      if (c.length > max) { const m = el("span", "plus", "+" + (c.length - max)); m.style.top = (top - 14 - max * 17) + "px"; b.append(m); }
-      b.addEventListener("click", ev => { ev.stopPropagation(); const on = b.getAttribute("aria-expanded") === "true"; box.querySelectorAll(".slot").forEach(s => s.setAttribute("aria-expanded", "false")); if (on) { pick.hidden = true; return; }
-        b.setAttribute("aria-expanded", "true"); pick.replaceChildren(el("p", "", plural(c.length, "installation")), ...c.map(e => { const g = btn("", el("i", "pt" + (e.sec ? " sec" : "")), el("span", "h", clock(e.at, now()).replace("à" + NB, "")), el("span", "m", e.name), version(e)); g.dataset.go = e.app; return g; })); pick.hidden = false; });
-      put(b, { left: i * w, top: 0, width: w, height: top + 8 });
-    }
-    // 3. l'axe : maintenant, puis des heures rondes (ou des jours)
-    put(el("i", "now"), { left: 0, top });
-    const t = new Date(n), step = W < 480 ? 6 : 3;
-    if (span > D) {                                          // plusieurs jours : une bande et un nom par jour
-      for (let from = n; from < n + span;) {
-        t.setHours(24, 0, 0, 0); const to = Math.min(+t, n + span), a = x(from), b = x(to), k = days(from, n);
-        if (+t < n + span) box.prepend(put(el("i", "sep"), { left: b, top: 0, height: top + 14 + 16 * Z }));
-        for (const txt of k === 0 ? ["aujourd'hui", "auj."] : k === 1 ? ["demain", "dem."] : [wday(from), String(new Date(from).getDate())]) { const lab = put(el("span", "tl", txt), { left: (a + b) / 2, top: top + 15 }); if (lab.offsetWidth <= b - a - 4) break; lab.remove(); }
-        from = +t;
-      }
-    } else {
-      const nowL = put(el("span", "tl first", "maintenant"), { left: -4, top: top + 15 }); let right = nowL.offsetWidth + 6;
-      t.setMinutes(0, 0, 0); do t.setHours(t.getHours() + 1); while (t.getHours() % step);
-      for (; +t - n <= span; t.setHours(t.getHours() + step)) {
-        const px = x(+t); if (!names || !placed.some(({ e }) => Math.abs(xe(e) - px) < 12)) put(el("i", "tk"), { left: px, top: top - 3 });
-        const lab = put(el("span", "tl", t.getHours() ? t.getHours() + NB + "h" : "minuit"), { left: px, top: top + 15 }), w = lab.offsetWidth / 2;
-        if (px - w < right || px + w > W + 14) lab.remove(); else right = px + w + 8;
-      }
-    }
-    box.style.height = (top + 16 + 18 * Z) + "px";
+// ── installations prévues : une ligne par vérification, l'heure puis ce qu'elle installera ──
+function plan(events, count) {
+  const list = el("ol", "plan"), card = el("div", "card", list); let drawn = null;
+  const moment = (at, k) => k > 6 ? "le " + dmy(at) : k > 1 ? wday(at) : (k ? "demain" + NB : "") + hm(at);
+  const what = e => {
+    const b = btn("p-go", e.sec ? icon("shield") : null, e.app, e.name === e.app ? null : el("span", "", ` (${e.name})`), e.sec ? el("span", "sr", ", correctif de sécurité") : null);
+    b.dataset.go = e.app; return b;
   };
-  card.draw = draw; card.busy = () => !pick.hidden; return card;
+  card.draw = () => {
+    const n = now(), stops = [];
+    for (const e of events) {
+      const at = e.at * 1000, k = days(at, n), key = k > 1 ? "j" + k : k + hm(at); if (at <= n) continue;   // après demain, le jour suffit
+      if (!stops.length || stops.at(-1).key !== key) stops.push({ key, at, k, list: [] });
+      stops.at(-1).list.push(e);
+    }
+    const keys = stops.map(s => s.key).join(); if (keys === drawn) return;
+    drawn = keys; count(stops.reduce((sum, s) => sum + s.list.length, 0));
+    list.replaceChildren(...stops.map(({ at, k, list }) => el("li", "", el("b", "", moment(at, k)),
+      el("span", "p-what", list.sort((a, b) => !!b.sec - !!a.sec).map(what)), el("span", "p-in", k > 1 ? "dans " + k + NB + "j" : live("in", at / 1000)))));
+  };
+  return card;
 }
 
 // ── page ───────────────────────────────────────────────────────────────────
 const app = document.getElementById("app"), fav = document.querySelector("link[rel=icon]");
-let data = null, raw = "", drawPlan = null, planCard = null, offline = 0, isNew = new Set(), opened = (Q.get("ouvert") || Q.get("open") || "").split(",").filter(Boolean);
+let data = null, raw = "", planCard = null, offline = 0, isNew = new Set(), opened = (Q.get("ouvert") || Q.get("open") || "").split(",").filter(Boolean);
 const FAV = { red: "#bd3028", sec: "#bd3028", amber: "#a86a0c", blue: "#1a55bf", green: "#1a7a43", grey: "#535d69" };
 function tab(title, tone, ic) {
   document.title = title;
@@ -284,7 +246,7 @@ const order = c => el("p", "order", tidy(c.label + " :"), " ", parts([{ k: "cmd"
 const screen = (s, act) => { tab(s.title, s.tone, s.icon); scope = "ecran"; uid = 0; return [header({ ...s, parts: s.text ? [{ k: "text", t: s.text }] : null }), act ? order(act) : null]; };
 
 function draw() {
-  drawPlan = planCard = null;
+  planCard = null;
   if (!data) return screen({ tone: "amber", icon: "warn", title: "Page déconnectée", text: "Nouvel essai dans quelques secondes." });
   if (data.screen) return screen(data.screen, data.screen.act);
   const s = data.snapshot, down = data.down, out = [], main = el("main");
@@ -298,7 +260,7 @@ function draw() {
   for (const g of GROUPS) {
     if (g === "Sécurité" && s.plan && !down) {
       const n = el("span", "n"), sec = el("section", "", el("h2", "", "Installations prévues", n));
-      planCard = plan(s.plan, k => { n.textContent = k; sec.hidden = !k; }); sec.append(planCard); main.append(sec); drawPlan = planCard.draw;
+      planCard = plan(s.plan, k => { n.textContent = k; sec.hidden = !k; }); sec.append(planCard); main.append(sec); planCard.draw();
     }
     const l = s.apps.filter(a => KIND[a.kind][0] === g); if (!l.length) continue;
     const quiet = l.filter(a => a.kind === "ok" && !a.say), loud = l.filter(a => !quiet.includes(a)), alone = l.length === s.apps.length;
@@ -322,7 +284,6 @@ function render() {
     document.querySelectorAll(all ? "details" : "details.app").forEach(d => { if (all || opened.includes(d.dataset.app)) { d.open = true; const f = d.closest(".fold"); if (f) f.open = true; } });
     opened = [];
   }
-  if (drawPlan) drawPlan();
   const f = focus && get(focus); if (f) f.focus({ preventScroll: true });
   const again = mark && get(mark.id); if (again) scrollBy(0, again.getBoundingClientRect().top - top);
 }
@@ -390,8 +351,8 @@ function openFlaws({ flaws: name, who, label }, from) {
 if (history.state && history.state.flaws) history.replaceState(null, "");
 addEventListener("popstate", () => { const d = document.querySelector(".flaws"); if (d) d.close(); });
 const motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-function go(name) {                                          // de la frise à la ligne de l'application
-  const d = document.getElementById("app-" + name); closePick(); if (!d) return;
+function go(name) {                                          // d'une installation prévue à la ligne de l'application
+  const d = document.getElementById("app-" + name); if (!d) return;
   d.open = true; d.classList.remove("flash"); void d.offsetWidth; d.classList.add("flash");
   d.scrollIntoView({ behavior: motion(), block: "start" }); d.querySelector("summary").focus({ preventScroll: true });
 }
@@ -400,16 +361,8 @@ document.addEventListener("click", e => {
   if (b = q("[data-flaws]")) { e.preventDefault(); return openFlaws(b.dataset, b.id); }       // dans la ligne : sans ouvrir la fiche
   if (b = q("[data-go]")) return go(b.dataset.go);
   if (b = q(".app[open] > summary")) { const d = b.parentElement; if (d.getBoundingClientRect().top < 0) requestAnimationFrame(() => d.scrollIntoView({ block: "start" })); return; }   // fermée d'en bas : on reste sur elle
-  if (!q(".pick")) closePick();
 });
-app.addEventListener("click", () => {});                     // Safari sur iPhone : un toucher hors d'un bouton n'arrive à document que si un parent écoute
-function closePick() { document.querySelectorAll(".pick").forEach(p => { p.hidden = true; }); document.querySelectorAll(".slot").forEach(s => s.setAttribute("aria-expanded", "false")); }
-document.addEventListener("keydown", e => {
-  if (e.key === "Escape") closePick();
-});
-let rz, minute = 0;
-addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => drawPlan && drawPlan(), 80); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { tick(); load(); } });
-setInterval(() => { tick(); if (drawPlan && ++minute % 6 === 0 && !planCard.busy() && !planCard.contains(document.activeElement)) drawPlan(); }, TICK);
+setInterval(tick, TICK);
 load();
 })();

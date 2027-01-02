@@ -11,7 +11,7 @@ import (
 )
 
 // Jeux d'essai neutres de la page (aucune donnée d'un vrai serveur : exemple.fr, example.org, 192.0.2.x). Les heures sont
-// relatives à `now`, pour que les décomptes et la frise aient toujours quelque chose à montrer.
+// relatives à `now`, pour que les décomptes et les installations prévues aient toujours quelque chose à montrer.
 //
 //	DOCKBUMP_PAGE_DEMO=/tmp/demos go test -count=1 -run TestWriteDemos ./internal/pagesrv
 //
