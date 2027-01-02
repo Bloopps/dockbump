@@ -220,7 +220,7 @@ func (u *Updater) pendingFact(e *Eval) Fact {
 			}
 			f.More = []string{"sudo dockbump now " + n + " --yes"}
 		}
-	case e.Fast:
+	case e.hurried():
 		f.Text += " · installation dans " + textutil.FmtDuration(max(0, u.readyAt(e)-u.now())) + " (délai réduit)"
 	default:
 		f.Text += " · installation dans " + textutil.FmtDuration(max(0, e.Svc.Cooldown-age)) + " (délai " + textutil.FmtDuration(e.Svc.Cooldown) + ")"

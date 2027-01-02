@@ -70,7 +70,7 @@ func after(flag string) string {
 // fakeSystemctl : le faux `systemctl` des tests (le même programme, lancé sous ce nom) ne répond qu'à la lecture du minuteur
 // que l'outil envoie, avec une heure fixe ; tout le reste est refusé. Jamais le vrai systemd.
 func fakeSystemctl() {
-	want := []string{"--timestamp=unix", "show", "dockbump.timer", "--property=ActiveState,NextElapseUSecRealtime"}
+	want := []string{"--timestamp=unix", "show", "dockbump.timer", "--property=ActiveState,NextElapseUSecRealtime,LastTriggerUSec,TimersCalendar"}
 	if !slices.Equal(args, want) {
 		fmt.Fprintf(os.Stderr, "faux systemctl : commande inattendue : %v\n", args)
 		os.Exit(3)

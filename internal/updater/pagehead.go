@@ -35,7 +35,7 @@ func (c *composer) headline(apps []*pageApp) page.Verdict {
 	}
 	v = page.Verdict{Tone: page.ToneBlue, Icon: page.IconClock, Title: title, Parts: frag(text("F" + what))}
 	if c.next != 0 {
-		v.Parts = append(v.Parts, text(", suite "), livePart(page.PartClock, c.next))
+		v.Parts = append(v.Parts, text(", suite "), livePart(page.PartClock, c.check(0)))
 	}
 	return v
 }
@@ -200,23 +200,18 @@ func failedTitle(apps []*pageApp) string {
 	return some(n, "échec", "échecs")
 }
 
-// plan : les installations que l'outil fera tout seul, dont l'heure est connue, la première d'abord.
+// plan : les installations que l'outil fera tout seul, dont l'heure est connue, la première d'abord. Un service secondaire est nommé : ce
+// n'est pas l'application elle-même qui change.
 func plan(apps []*pageApp) []page.Event {
 	var out []page.Event
 	for _, a := range apps {
-		imgs := 0
+		main := a.main()
 		for _, n := range a.units {
-			if n.image != nil && n.image.at != 0 {
-				imgs++
-			}
-		}
-		for _, n := range a.units {
-			in := n.image
-			name := a.name
+			in, name := n.image, n.name
 			if n.plug != nil || a.tool {
-				in, name = n.inst, n.name
-			} else if imgs > 1 {
-				name = n.name
+				in = n.inst
+			} else if n == main {
+				name = a.name
 			}
 			if in == nil || !in.auto || in.at == 0 {
 				continue

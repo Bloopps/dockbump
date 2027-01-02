@@ -240,7 +240,7 @@ func (c *composer) pluginLate(n *unit) {
 		if !p.auto {
 			break
 		}
-		n.inst, n.todo = c.planned(k.Ready, p.svc.e.Svc.Window, false), false
+		n.inst, n.todo = c.planned(k.Ready, 0, p.svc.e.Svc.Window, false), false
 		after := ", contrôles passés"
 		if state == CheckWait {
 			after = ", sauf issue bloquante"

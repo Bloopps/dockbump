@@ -245,7 +245,7 @@ func verdictText(s *page.Snapshot) string {
 	return t
 }
 
-// planText : la frise : « nom de → à dans N s », « ! » devant un correctif de sécurité.
+// planText : les installations prévues : « nom de → à dans N s », « ! » devant un correctif de sécurité.
 func planText(s *page.Snapshot) string {
 	var l []string
 	for _, e := range s.Plan {
@@ -331,7 +331,7 @@ func TestPage_AnUpToDateAppShowsItsVersionAndItsTagOnly(t *testing.T) {
 	b.eq(verdictText(s), "green | Tout est à jour")
 }
 
-// En notify ou manual rien n'est programmé : ni décompte, ni barre, ni frise ; la version est disponible dès qu'elle est vue.
+// En notify ou manual rien n'est programmé : ni décompte, ni installation prévue ; la version est disponible dès qu'elle est vue.
 func TestPage_WithoutAutoANewVersionIsAvailableAtOnceWithoutACountdown(t *testing.T) {
 	for _, mode := range []string{"notify", "manual"} {
 		b, u := pendingSetup(t, M{"mode": mode, "advisories": []string{"example/traefik"}})
@@ -360,7 +360,7 @@ func TestPage_AnUpcomingInstallIsNeverHiddenByAnAvailableVersion(t *testing.T) {
 	adv := []string{"example/app"}
 	u := b.mkPage([]M{svcN("app/web", "/stack/app", "web", M{"mode": "notify", "stack": "app", "advisories": adv}), svcN("app/api", "/stack/app", "api", M{"mode": "auto", "stack": "app", "advisories": adv})})
 	s := b.snap(u, false)
-	b.eq(planText(s), "app nouvelle image dans 259200", "l'installation à venir est sur la frise")
+	b.eq(planText(s), "api nouvelle image dans 259200", "l'installation à venir est annoncée, avec le nom du service")
 	b.voit(s, "app", `
 		new |  | 2 services · le premier s'installe {dans 259200}
 		* new web | nouvelle image | Disponible depuis {depuis 0}
@@ -382,7 +382,7 @@ func TestPage_AReadyUpdateIsReadyAtItsReadyTimeWithAnInstallCommand(t *testing.T
 	b.voit(s, "traefik", `
 		auto | 3.6.2 → 3.6.3 | S'installe à la prochaine vérification
 		Tag : [v3.6]`)
-	b.eq(planText(s), "", "heure du prochain passage inconnue : rien à placer sur la frise")
+	b.eq(planText(s), "", "heure de la prochaine vérification inconnue : rien d'annoncé")
 
 	// heure du prochain passage connue : c'est elle qui compte
 	b.world.Systemctl = fmt.Sprintf("ActiveState=active\nNextElapseUSecRealtime=@%d\n", b.clock.t+1800)
@@ -1111,6 +1111,8 @@ func TestPage_TheHeadlineSaysTheFirstReadingIsNotOver(t *testing.T) {
 	s := b.snap(u, false)
 	b.eq(s.Verdict.Icon, page.IconClock)
 	b.eq(s.Verdict.Parts[1:], []page.Part{{K: page.PartText, T: ", suite "}, {K: page.PartClock, At: b.clock.t + 1800}}, "l'heure de la suite, quand elle est connue")
+	b.world.Systemctl = tick(b.clock.t - 12)
+	b.eq(b.snap(u, false).Verdict.Parts[2].At, b.clock.t-40+3600, "connue aussi pendant la vérification automatique, à la minute")
 
 	// la lecture avance : la faille trouvée passe devant, l'application restante est dite dessous
 	b.clock.days(0.05)
@@ -1508,7 +1510,7 @@ func TestPage_TheSnapshotCarriesTheTimerTheToolReadItself(t *testing.T) {
 	b.eq(*s.Timer, page.Timer{Active: "active", Next: 1797880023})
 	// une seule commande, de lecture, exactement celle-là
 	b.eq(len(b.world.SystemctlCalls), 1)
-	b.eq(strings.Join(b.world.SystemctlCalls[0], " "), "systemctl --timestamp=unix show dockbump.timer --property=ActiveState,NextElapseUSecRealtime")
+	b.eq(strings.Join(b.world.SystemctlCalls[0], " "), "systemctl --timestamp=unix show dockbump.timer --property=ActiveState,NextElapseUSecRealtime,LastTriggerUSec,TimersCalendar")
 }
 
 func TestPage_AStoppedTimerHasNoNextRun(t *testing.T) {

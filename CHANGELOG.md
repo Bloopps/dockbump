@@ -94,6 +94,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   commande n'est plus coupée au milieu d'un mot.
 - Page web : quand un seul service d'une application a des failles, la ligne le nomme (« Corrige 5 failles graves dans redis »). Dans « Suivi
   incomplet », les applications qui ont des failles à confirmer passent en premier, en orange ; les autres sont en gris.
+- Le délai avant une installation automatique se compte d'une vérification à l'autre : avec 5 heures, une version vue à 2 h 12 s'installe à 7 h 12.
+  Avant, il manquait parfois quelques secondes, et l'installation attendait une heure de plus.
 - « Étiquette » devient « tag » quand il s'agit du tag d'une image, dans la page, les commandes, les notifications et la documentation.
 - `uninstall` demande maintenant s'il faut tout supprimer ou garder les réglages et l'historique. « Annuler » est choisi d'avance. Avant, il
   fallait connaître l'option `--keep-data`, qui existe toujours. Avec `--yes` ou hors terminal, rien ne change.
@@ -112,6 +114,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   maintenant.
 - Page web : quand seules les notes d'une version annonçaient un correctif, une autre faille connue pouvait passer pour corrigée. Elle est
   maintenant marquée « Restante ».
+- Page web : l'heure annoncée d'une installation est celle de la vérification qui la fera. Avant, c'était la fin du délai, et l'installation arrivait
+  jusqu'à une heure plus tard.
+- Page web : quand seul un service d'une application s'installe, « Installations prévues » le nomme. Avant, toute l'application semblait concernée.
+- Page web et `check` : avec `securite = "alerte"`, ou quand le dépôt GitHub n'est pas confirmé, le correctif d'une faille grave était annoncé au bout
+  de 6 heures alors qu'il attend le délai normal.
 - Failles : un avis qui couvre plusieurs branches (« 9.0.2, 8.1.6, 8.0.7 ») est lu branche par branche. Avant, la page pouvait garder comme
   « Restante » une faille déjà corrigée dans votre version. À l'inverse, une version touchée pouvait ne pas être signalée quand l'avis
   donnait une limite par branche (« <= 9.0.4, <= 8.1.8 »).

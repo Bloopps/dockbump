@@ -1,6 +1,6 @@
 // Package page définit l'instantané que la page web lit : ce que le dernier passage complet (check, run) a trouvé,
 // déjà composé pour l'affichage. Une seule définition, écrite par l'outil (internal/updater) et lue par `dockbump
-// page`. Le navigateur ne calcule que ce qui dépend de l'heure (décomptes, « depuis … », fuseau, géométrie de la frise).
+// page`. Le navigateur ne calcule que ce qui dépend de l'heure (décomptes, « depuis … », fuseau).
 //
 // Règles :
 //   - les heures sont des secondes epoch UTC ;
@@ -102,7 +102,7 @@ type Snapshot struct {
 	Verdict Verdict `json:"verdict"`
 	// Apps : les applications dans l'ordre de la page.
 	Apps []App `json:"apps"`
-	// Plan : les installations que l'outil fera tout seul et dont l'heure est connue, la première d'abord (frise).
+	// Plan : les installations que l'outil fera tout seul et dont l'heure est connue, la première d'abord.
 	Plan []Event `json:"plan,omitempty"`
 	// Off : ce que l'outil ne suit pas, volontairement.
 	Off *Off `json:"off,omitempty"`
@@ -249,7 +249,8 @@ type Svc struct {
 	Tag  string `json:"tag,omitempty"`
 }
 
-// Event : une installation prévue. Name : ce que la frise écrit ; App : la ligne à ouvrir.
+// Event : une installation prévue. App : l'application, dont la ligne s'ouvre ; Name : le service ou le plugin installé, App si c'est
+// l'application elle-même ; At : l'heure de la vérification qui l'installera.
 type Event struct {
 	App  string `json:"app"`
 	Name string `json:"name"`

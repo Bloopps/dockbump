@@ -22,7 +22,7 @@ type composer struct {
 	u      *Updater
 	common modeKey // réglage le plus courant : seul un réglage différent est dit dans une fiche
 	runs   bool    // le passage automatique installe (faux : il ne fait que vérifier, aucune installation n'est annoncée)
-	next   int64   // prochain passage prévu (0 : inconnu)
+	pace
 }
 
 // unit : un service (ou plusieurs qui disent exactement la même chose), ou un plugin.
@@ -68,7 +68,7 @@ func (n *unit) fixes() bool { return n.inst != nil && !n.open && (len(n.flaws) >
 // install : une nouvelle version à installer, par l'outil (auto) ou à la main.
 type install struct {
 	auto   bool
-	at     int64  // heure de l'installation automatique, ou début de la fenêtre horaire (0 : au prochain passage)
+	at     int64  // heure de la vérification qui l'installera ; à défaut, fin du délai ou début de la fenêtre horaire (0 : à la prochaine)
 	window string // « 02:00 et 05:00 » : installée dans la fenêtre horaire
 	byHand string // étiquette ou version à changer à la main : ce que la ligne en dit
 }
@@ -170,10 +170,26 @@ func secKind(vulns []Vuln) string {
 // installs : l'outil installera lui-même les nouvelles versions de ce service.
 func (c *composer) installs(svc *config.Service) bool { return scheduled(svc) && c.runs }
 
-// planned : quand l'outil installera une version prête à l'heure ready. urgent : la fenêtre horaire est ignorée.
-func (c *composer) planned(ready int64, w textutil.Window, urgent bool) *install {
+// check : la vérification automatique qui installera une version prête à l'heure ready (arrondie à la minute). Rythme du minuteur inconnu :
+// ready, ou la prochaine vérification si elle vient après.
+func (c *composer) check(ready int64) int64 {
+	if c.every == 0 {
+		return max(ready, c.next)
+	}
+	at := c.next
+	if ready > at {
+		at += (ready - at + c.every - 1) / c.every * c.every
+	}
+	return (at + 30) / 60 * 60
+}
+
+// planned : quand l'outil installera une version dont le délai finit à l'heure ready. urgent : la fenêtre horaire est ignorée.
+func (c *composer) planned(ready, delay int64, w textutil.Window, urgent bool) *install {
 	now := c.u.now()
-	in := &install{auto: true, at: max(ready, c.next)}
+	if c.every > 0 {
+		ready -= early(delay)
+	}
+	in := &install{auto: true, at: c.check(ready)}
 	if in.at <= now {
 		in.at = 0
 	}
@@ -196,7 +212,17 @@ func (c *composer) planned(ready int64, w textutil.Window, urgent bool) *install
 	if in.at-now < 86400 {
 		in.window = fmt.Sprintf("%02d:%02d et %02d:%02d", w.Start/60, w.Start%60, w.End/60, w.End%60)
 	}
+	first := time.Unix(c.check(in.at), 0) // la première vérification dans la fenêtre
+	if textutil.InWindow(w, first.Hour()*60+first.Minute()) {
+		in.at = first.Unix()
+	}
 	return in
+}
+
+// install : quand l'outil installera la nouvelle image d'un service.
+func (c *composer) install(e *Eval) *install {
+	ready, delay := c.u.readyTime(e)
+	return c.planned(ready, delay, e.Svc.Window, e.Urgent)
 }
 
 // when : « dans 4 h 10 », « au prochain passage », « entre 02:00 et 05:00 ».
@@ -391,7 +417,7 @@ func (c *composer) failure(n *unit, s *pageSvc) {
 		n.row("Disponible", text(s.to))
 	}
 	if c.installs(s.e.Svc) {
-		in := c.planned(c.u.readyTime(s.e), s.e.Svc.Window, s.e.Urgent)
+		in := c.install(s.e)
 		n.rows = append(n.rows, page.Row{Label: "Installation", Plan: true, Parts: frag(text(map[bool]string{true: "nouvel essai ", false: ""}[again]), in.when())})
 	}
 	if again {
@@ -431,7 +457,7 @@ func (c *composer) active(n *unit, s *pageSvc) {
 		n.inst = &install{}
 		n.seen = s.e.FirstSeen
 		if c.installs(s.e.Svc) {
-			n.inst = c.planned(c.u.readyTime(s.e), s.e.Svc.Window, s.e.Urgent)
+			n.inst = c.install(s.e)
 		}
 		n.image = n.inst
 		n.ver = page.Ver{From: s.cur, To: s.to, Img: s.to == ""}

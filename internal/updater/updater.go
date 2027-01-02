@@ -153,6 +153,11 @@ func (e *Eval) fastAllowed() bool {
 	return len(e.Svc.Advisories) > 0 || e.RepoLevel == sources.Certain
 }
 
+// hurried : le délai réduit s'applique à ce correctif de sécurité ; sinon, il attend le délai normal comme toute nouvelle version.
+func (e *Eval) hurried() bool {
+	return e.Fast && e.Svc.SecurityPolicy == "fast" && e.fastAllowed()
+}
+
 // Updater fait un passage.
 type Updater struct {
 	cfg      *config.Config
@@ -481,8 +486,12 @@ func (u *Updater) evaluateErr(svc *config.Service) (*Eval, error) {
 	}
 	first := rec.FirstSeen
 	return &Eval{Svc: svc, Status: "pending", Ref: ref, Remote: remote, OldImageID: imageID, OldDigest: local[0], OldName: name,
-		FirstSeen: first, Eligible: !scheduled(svc) || now-first >= svc.Cooldown, FailedBefore: rec.Failed}, nil
+		FirstSeen: first, Eligible: !scheduled(svc) || now-first >= svc.Cooldown-early(svc.Cooldown), FailedBefore: rec.Failed}, nil
 }
+
+// early : de combien une vérification peut devancer la fin d'un délai. Une heure pile les sépare, mais elles n'examinent pas toujours une
+// application à la même seconde : sans cette marge, une version vue à 2 h 12 avec un délai de 5 h attendrait parfois 8 h 12.
+func early(delay int64) int64 { return min(5*60, delay/12) }
 
 // localImage : l'image vient de ce serveur, il n'y a aucune nouvelle version à y chercher.
 func localImage(svc *config.Service, ref string) *Eval {
@@ -521,12 +530,12 @@ func (u *Updater) describe(e *Eval) string {
 	if e.Eligible {
 		return fmt.Sprintf("%s: nouvelle image %s prête (vue depuis %s), mode %s%s", n, short(e.Remote), textutil.FmtDuration(age), e.Svc.Mode, sec)
 	}
-	if e.Fast {
+	if e.hurried() {
 		left := max(0, u.readyAt(e)-u.now())
 		return fmt.Sprintf("%s: nouvelle image %s différée%s — encore %s (délai de sécurité)", n, short(e.Remote), sec, textutil.FmtDuration(left))
 	}
 	left := e.Svc.Cooldown - age
-	return fmt.Sprintf("%s: nouvelle image %s différée — encore %s sur %s", n, short(e.Remote), textutil.FmtDuration(left), textutil.FmtDuration(e.Svc.Cooldown))
+	return fmt.Sprintf("%s: nouvelle image %s différée%s — encore %s sur %s", n, short(e.Remote), sec, textutil.FmtDuration(left), textutil.FmtDuration(e.Svc.Cooldown))
 }
 
 func (u *Updater) cleanupState(evals []*Eval) {

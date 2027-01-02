@@ -60,7 +60,7 @@ func (c *composer) toolNew(n *unit, cur, tag string, ready int64) {
 	}
 	same := selfupdate.SameLine(tag, cur)
 	if c.runs && t.installs() && same {
-		n.inst = c.planned(ready+t.Cooldown, t.Window, false)
+		n.inst = c.planned(ready+t.Cooldown, 0, t.Window, false)
 	} else {
 		n.inst, n.seen = &install{}, ready
 	}

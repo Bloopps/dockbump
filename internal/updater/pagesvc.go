@@ -193,15 +193,12 @@ func (u *Updater) doneRecently(en *state.JournalEntry) bool {
 	return en != nil && en.Type == state.JournalDone && u.now()-en.At <= 24*3600
 }
 
-// readyTime : l'heure à laquelle la nouvelle version sera prête ; hors auto, celle où elle a été vue.
-func (u *Updater) readyTime(e *Eval) int64 {
-	if !scheduled(e.Svc) {
-		return e.FirstSeen
+// readyTime : quand finit le délai de la nouvelle version, et ce délai.
+func (u *Updater) readyTime(e *Eval) (at, delay int64) {
+	if e.hurried() {
+		return u.readyAt(e), e.Svc.SecurityCooldown
 	}
-	if e.Fast {
-		return u.readyAt(e)
-	}
-	return e.FirstSeen + e.Svc.Cooldown
+	return e.FirstSeen + e.Svc.Cooldown, e.Svc.Cooldown
 }
 
 // stopped : le conteneur est arrêté (volontairement) ; un échec de mise à jour reste dit, lui.

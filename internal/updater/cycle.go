@@ -101,7 +101,7 @@ func (u *Updater) statusRow(e *Eval) (string, string, string) {
 		return n, "prête", fmt.Sprintf("image %s, mode %s, vue depuis %s", short(e.Remote), e.Svc.Mode, textutil.FmtDuration(age))
 	}
 	left := e.Svc.Cooldown - age
-	if e.Fast {
+	if e.hurried() {
 		left = u.readyAt(e) - u.now()
 	}
 	suffix := ""

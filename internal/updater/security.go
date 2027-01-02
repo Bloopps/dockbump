@@ -366,8 +366,8 @@ func (u *Updater) securityPass(evals []*Eval, allowPull bool) {
 		}
 		e.AdvPub = adv
 		fixedNames := strings.Join(fixedParts, ", ")
-		if svc.SecurityPolicy == "fast" && svc.Mode == "auto" && e.fastAllowed() {
-			if !e.FailedBefore && now >= u.readyAt(e) {
+		if svc.Mode == "auto" && e.hurried() {
+			if !e.FailedBefore && now >= u.readyAt(e)-early(svc.SecurityCooldown) {
 				e.Eligible = true
 			}
 			u.secAlert(svc, fmt.Sprintf("correctif:%s:%s", svc.Name, e.Remote), "Correctif de sécurité détecté : "+svc.Name,

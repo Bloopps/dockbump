@@ -144,6 +144,8 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
   (3 jours par défaut), compté depuis la première fois que dockbump l'a **vu**. Une date écrite dans l'image, qu'un éditeur peut
   fausser, n'entre pas en jeu. Si le tag bouge avant la fin, le compteur repart. Le délai ne joue qu'en `auto` : en `notify`, une
   nouvelle version est annoncée à la vérification qui la voit, et reste « disponible » jusqu'à ce que vous l'installiez.
+  Il se compte d'une vérification à l'autre : avec `5h`, une version vue à la vérification de 2 h 12 s'installe à celle de 7 h 12, même
+  si son tour y vient quelques secondes plus tôt (marge d'un douzième du délai, 5 minutes au plus).
 - **Veille de sécurité.** Il lit les avis de sécurité publiés par les dépôts GitHub des projets suivis. Si un avis touche la
   version **en cours** et que l'image candidate n'est **plus** touchée, le délai est ramené à `delai_securite` (6 h par défaut).
   Tout cas ambigu devient une **alerte**, jamais une accélération.
@@ -800,8 +802,11 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
   incomplet), `hold` (en pause), `ok`. La nature d'une application est la plus pressante de celles de ses services et de ses plugins Traefik ;
   elle donne son groupe dans la page.
 - **Service concerné** : quand les failles sont dans un seul service ou plugin, la ligne de l'application le nomme.
-- **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), fenêtre horaire comprise. En `notify` ou `manual`,
-  la ligne dit « disponible depuis … ». Si le minuteur ne fait que vérifier (`check`), rien n'est annoncé comme installé.
+- **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), avec l'heure de la vérification qui l'installera,
+  fenêtre horaire comprise. Un service ou un plugin qui n'est pas l'application elle-même est nommé. Pendant une vérification automatique,
+  systemd ne donne pas l'heure de la suivante : dockbump la compte, une heure après le départ. Si vous avez changé l'horaire du minuteur,
+  l'heure annoncée est celle où finit le délai. En `notify` ou `manual`, la ligne dit « disponible depuis … ». Si le minuteur ne fait que
+  vérifier (`check`), rien n'est annoncé comme installé.
 - **Commandes** : la page ne donne que celles qui réparent, débloquent ou complètent le suivi : revenir à la version d'avant, réessayer, lire le
   journal ou recréer le conteneur après un échec, ignorer une issue, ajouter un accès à un registre, indiquer un dépôt. Elles n'apparaissent
   que quand dockbump les accepterait, et un groupe est toujours nommé en entier. Pour installer, `sudo dockbump check` donne la commande ;

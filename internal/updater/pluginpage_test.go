@@ -47,7 +47,7 @@ const plugNotes = `
 
 func (w *plugWorld) day(at int64) string { return dayMonth(at) }
 
-func TestPluginPage_AWaitingPluginInAutoHasItsCountdownAndIsOnTheTimeline(t *testing.T) {
+func TestPluginPage_AWaitingPluginInAutoHasItsCountdownAndIsPlanned(t *testing.T) {
 	w := newPluginPage(t)
 	w.d3 = w.clock.t - 2*86400
 	w.rels("", "")
@@ -61,7 +61,7 @@ func TestPluginPage_AWaitingPluginInAutoHasItsCountdownAndIsOnTheTimeline(t *tes
 	w.eq(s.Plan[0].App, "traefik", "la ligne à ouvrir")
 	w.eq(s.Settings, []string{"Installation : à la main", "Plugins Traefik : automatiques après 3 jours", "Notifications : Discord"})
 
-	// à prévenir : rien ne s'installera tout seul, donc ni décompte ni frise
+	// à prévenir : rien ne s'installera tout seul, donc ni décompte ni installation prévue
 	s = w.passage(true, "notify")
 	w.voit(s, "traefik", `
 		new |  | 1 plugin en retard · à changer dans traefik.yml
@@ -86,7 +86,7 @@ func TestPluginPage_AReadyPluginSaysWhenItWillBeInstalled(t *testing.T) {
 	}
 	s := w.passage(true, "auto", M{"window": "22:00-23:00"})
 	w.eq(partsAt(s.End, rowOf(t, appNamed(t, s, "traefik"), "Installation").Parts), "entre 22:00 et 23:00, contrôles passés")
-	w.eq(s.Plan[0].At, open.Unix(), "sur la frise : l'ouverture de la fenêtre")
+	w.eq(s.Plan[0].At, open.Unix(), "installation prévue : l'ouverture de la fenêtre")
 	w.voit(w.passage(false, "notify"), "traefik", `
 		new |  | 1 plugin en retard · à changer dans traefik.yml
 		* new bouncer | 1.8.1 → 1.8.5
@@ -446,11 +446,11 @@ func TestPage_ThePlannedTimeFollowsTheWindow(t *testing.T) {
 		return time.Date(n.Year(), n.Month(), n.Day()+days, h, m, 0, 0, n.Location()).Unix()
 	}
 	b.clock.t = at(12, 0, 0)
-	in := c.planned(b.clock.t-60, win, false)
+	in := c.planned(b.clock.t-60, 0, win, false)
 	b.eq(*in, install{auto: true, at: at(2, 0, 1), window: "02:00 et 05:00"}, "prête : la nuit prochaine")
-	b.eq(*c.planned(b.clock.t-60, win, true), install{auto: true}, "critique : à la prochaine vérification")
-	b.eq(*c.planned(at(3, 0, 3), win, false), install{auto: true, at: at(3, 0, 3)}, "prête pendant la fenêtre")
-	b.eq(*c.planned(at(6, 0, 3), win, false), install{auto: true, at: at(2, 0, 4)}, "dans plus d'un jour : un décompte")
+	b.eq(*c.planned(b.clock.t-60, 0, win, true), install{auto: true}, "critique : à la prochaine vérification")
+	b.eq(*c.planned(at(3, 0, 3), 0, win, false), install{auto: true, at: at(3, 0, 3)}, "prête pendant la fenêtre")
+	b.eq(*c.planned(at(6, 0, 3), 0, win, false), install{auto: true, at: at(2, 0, 4)}, "dans plus d'un jour : un décompte")
 	c.next = b.clock.t + 900
-	b.eq(c.planned(b.clock.t-60, textutil.Window{}, false).at, b.clock.t+900, "prête : à la prochaine vérification, dont l'heure est connue")
+	b.eq(c.planned(b.clock.t-60, 0, textutil.Window{}, false).at, b.clock.t+900, "prête : à la prochaine vérification, dont l'heure est connue")
 }
