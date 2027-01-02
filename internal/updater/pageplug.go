@@ -80,14 +80,16 @@ func (c *composer) plugin(p *pagePlugin) *unit {
 		n.pluginVulns(c, p.Vulns, nil)
 	case !p.UpToDate:
 		n.kind = page.KindPart
-		why, do := "versions GitHub illisibles", "nouvel essai à la prochaine vérification"
+		what, why, do := "Plugin non suivi : ", "versions GitHub illisibles", "nouvel essai à la prochaine vérification"
 		switch _, ok := textutil.ParseReleaseVersion(p.Version); {
 		case p.Repo == "":
 			why, do = "module hors GitHub", ""
 		case !ok:
 			why, do = "version illisible dans "+p.file, ""
+		case p.Unread:
+			what, why, do = "Plugin ", "pas encore vérifié", "première lecture de GitHub en cours, suite à la prochaine vérification"
 		}
-		n.say = say(frag(text("Plugin non suivi : " + why)))
+		n.say = say(frag(text(what + why)))
 		if do != "" {
 			n.row("Suivi", text(do))
 		}

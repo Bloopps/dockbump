@@ -1035,6 +1035,42 @@ func TestPage_ThePluginsOfTraefikAreAGroupWithTheirFaillesAndTheUpToDateOnesJoin
 	b.eq(len(appNamed(t, s, "traefik").Sheet.Items), 3, "l'image, le plugin en retard, celui qu'on ne peut pas comparer")
 }
 
+// Limite de GitHub atteinte pendant la première vérification : le plugin attend son tour, rien n'est « illisible ».
+func TestPage_APluginWhoseFirstReadingIsPostponedIsNotCalledUnreadable(t *testing.T) {
+	b := newBase(t)
+	b.world.Add("traefik", "/stack/traefik", "traefik", "traefik:v3.6", 1, fakeworld.WithVersion("3.6.2"))
+	b.world.Registry["traefik:v3.6"] = manifest(1)
+	cfg := b.traefikConfig("traefik.yml", crowdsecPluginYAML)
+	repo := "maxlerebourg/crowdsec-bouncer-traefik-plugin"
+	b.releasesOf(repo, "e1", release(b.clock, "v1.7.1", ""))
+	b.gh[repo] = ghReply{200, []any{}, "e"}
+	b.gh["example/traefik"] = ghReply{200, []any{}, "e"}
+	u := b.mkPage([]M{svc(M{"mode": "notify", "traefik_config": cfg, "advisories": []string{"example/traefik"}})})
+	for range githubShare {
+		u.state.CountGithub(u.now())
+	}
+	b.voit(b.snap(u, false), "traefik", `
+		part | 3.6.2 | Plugin pas encore vérifié
+		* part crowdsec-bouncer-traefik-plugin | 1.7.1
+		  Suivi : première lecture de GitHub en cours, suite à la prochaine vérification
+		= traefik 3.6.2 [v3.6]`)
+
+	b.clock.days(0.05) // plus d'une heure après : le plugin est lu
+	b.voit(b.snap(u, false), "traefik", `
+		ok | 3.6.2 [v3.6]
+		= crowdsec-bouncer-traefik-plugin 1.7.1
+		= traefik 3.6.2`)
+
+	// GitHub qui ne répond pas, lui, reste dit tel quel
+	delete(u.state.Releases, repo)
+	b.ghRel[repo] = ghReply{500, nil, ""}
+	b.clock.days(0.05)
+	s := b.snap(u, false)
+	if got := vue(s, appNamed(t, s, "traefik")); !strings.Contains(got, "Plugin non suivi : versions GitHub illisibles") {
+		t.Errorf("échec de lecture mal dit :\n%s", got)
+	}
+}
+
 // ── pied de page, services écartés, ordre, historique ───────────────────────
 
 func TestPage_TheFooterSaysTheCommonSettingsOnceAndTheOddOnesInTheirSheet(t *testing.T) {
