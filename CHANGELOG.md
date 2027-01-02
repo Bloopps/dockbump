@@ -31,7 +31,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 - Recherche du dépôt GitHub de chaque application : plus de deux fois moins de requêtes. Une seule lecture sert à tous les services du même dépôt
   et aux notes de version. Après l'installation, les dépôts sont revérifiés un par un au fil de la semaine, et non plus tous à la même heure.
 - La vérification automatique garde le même décalage d'une heure à l'autre. Avant, il changeait à chaque fois : deux vérifications pouvaient tomber
-  dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`.
+  dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`. Si elle part
+  quand même un peu trop tôt, elle attend la fin de cette heure, cinq minutes au plus.
 - Les proxys d'accès à Docker (`socket-proxy`) sont suivis comme toute application, et `init` les propose. Avant, ils étaient écartés d'office : ni leurs
   nouvelles versions ni leurs failles n'étaient annoncées. Dans une application déjà suivie, ils prennent son mode, y compris `auto`.
 - Une base jusqu'ici prise pour une application (InfluxDB, Elasticsearch, pgvector…) n'est plus installée automatiquement avec elle : elle

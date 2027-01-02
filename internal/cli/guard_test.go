@@ -253,3 +253,20 @@ func TestLegacyChoicesNeverFollowOrInstallMore(t *testing.T) {
 		t.Fatalf("fichier :\n%s", got)
 	}
 }
+
+// Seul le minuteur peut attendre la fin de l'heure de GitHub : à la main, la commande répond tout de suite.
+func TestOnlyTheTimerMayWaitForGitHub(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	_, deps := r.record()
+	for _, id := range []string{"", "abc"} {
+		for _, cmd := range []string{"run", "check"} {
+			r.vars["INVOCATION_ID"] = id
+			if rc := r.run(cmd); rc != 0 {
+				t.Fatalf("%s : code %d", cmd, rc)
+			}
+			if deps.Patient != (id != "") {
+				t.Errorf("%s, INVOCATION_ID=%q : patient %v", cmd, id, deps.Patient)
+			}
+		}
+	}
+}

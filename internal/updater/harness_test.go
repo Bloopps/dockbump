@@ -103,6 +103,10 @@ type env struct {
 	hubErr   error             // panne de Docker Hub
 	hubCalls []string          // descriptions demandées à Docker Hub
 	absent   map[string]bool   // images que le registre ne connaît pas (Available faux)
+	// ghLimit : GitHub compte ses requêtes comme le vrai (60 par heure pleine depuis la première), et chacune met deux secondes à lui arriver.
+	ghLimit          bool
+	ghStart, ghCount int64
+	patient          bool // lancé par le minuteur : peut attendre la fin de cette heure
 	// ghLong : dépôts aux notes très longues ; au-delà de ce nombre de releases, la réponse dépasse la limite de lecture.
 	ghLong map[string]int
 	// ports : « ip:port » -> réponses successives (la dernière reste) ; absent : fermé. portCalls : adresses sondées.
@@ -177,6 +181,14 @@ func newBase(t *testing.T) *env {
 
 func (b *env) log(m string) { b.logs = append(b.logs, m) }
 
+// sleep : rien n'attend pour de vrai. L'horloge n'avance que pour un GitHub qui compte comme le vrai.
+func (b *env) sleep(d time.Duration) {
+	b.sleeps = append(b.sleeps, d)
+	if b.ghLimit {
+		b.clock.t += int64(d / time.Second)
+	}
+}
+
 // port : sonde de port simulée (jamais de vrai réseau).
 func (b *env) port(addr string) smoke.PortResult {
 	b.portCalls = append(b.portCalls, addr)
@@ -195,6 +207,15 @@ func (b *env) logtext() string { return strings.Join(b.logs, "\n") }
 
 func (b *env) ghGet(url, token, etag string) (int, any, string) {
 	b.ghCalls = append(b.ghCalls, ghCall{url, token, etag})
+	if b.ghLimit {
+		b.clock.t += 2
+		if b.clock.t >= b.ghStart+3600 {
+			b.ghStart, b.ghCount = b.clock.t, 0
+		}
+		if b.ghCount++; b.ghCount > 60 {
+			return 429, nil, ""
+		}
+	}
 	var rep ghReply
 	var ok bool
 	if strings.HasSuffix(url, "/repos/Bloopps/dockbump/releases/latest") { // l'outil lui-même
@@ -485,7 +506,7 @@ func (b *env) make(services []M, o ...mk) *Updater {
 		b.t.Fatal(err)
 	}
 	return New(Deps{Cfg: cfg, Run: b.world, Notifier: notifier, State: s, Now: b.clock.now,
-		Sleep: func(d time.Duration) { b.sleeps = append(b.sleeps, d) }, Log: b.log,
+		Sleep: b.sleep, Patient: b.patient, Log: b.log,
 		HTTP: func(url string) int { return b.httpCodes[url] }, Head: b.head, Port: b.port, Minutes: func() int { return b.minutes },
 		NoSave: opt.NoSave, GHGet: b.ghGet, Registry: b.finder(), PageDir: opt.PageDir, DockerConfig: opt.DockerConfig, Tool: b.tool})
 }

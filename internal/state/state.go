@@ -60,42 +60,51 @@ func (f *Feed[T]) Failed() bool { return f.Err != 0 || f.Tried != 0 }
 
 // GithubUse : ce que l'outil demande à GitHub, pour rester sous sa limite (60 requêtes par heure et par adresse sans jeton).
 type GithubUse struct {
-	Calls []GithubCalls `json:"calls,omitempty"` // requêtes de la dernière heure
+	Calls []GithubCalls `json:"calls,omitempty"` // requêtes de l'heure en cours ; elle commence à la première
 	Late  []string      `json:"late,omitempty"`  // listes reportées, la plus ancienne d'abord : les premières à lire
 	Lists int           `json:"lists,omitempty"` // listes que demandent les applications suivies
 }
 
-// GithubCalls : des requêtes faites dans la même minute.
+// GithubCalls : des requêtes comptées ensemble, et la date de la première.
 type GithubCalls struct {
 	At int64 `json:"at"`
 	N  int   `json:"n"`
 }
 
-// githubHour : une heure, à deux minutes près : la vérification de chaque heure ne part pas toujours à la même seconde.
-const githubHour = 58 * 60
+// githubHour : GitHub compte par heure pleine, à partir de la première requête. Passé ce temps, tout est oublié d'un coup, et la requête
+// suivante commence une nouvelle heure.
+const githubHour = 3600
 
-// CountGithub ajoute une requête à la minute en cours et oublie celles de plus d'une heure.
+// CountGithub ajoute une requête à l'heure en cours, ou en commence une.
 func (s *State) CountGithub(now int64) {
 	if s.Github == nil {
 		s.Github = &GithubUse{}
 	}
 	g := s.Github
-	g.Calls = slices.DeleteFunc(g.Calls, func(c GithubCalls) bool { return now-c.At >= githubHour || c.At > now })
-	if n := len(g.Calls); n > 0 && now-g.Calls[n-1].At < 60 {
-		g.Calls[n-1].N++
-		return
+	if s.GithubEnds(now) == 0 {
+		g.Calls = []GithubCalls{{At: now}}
 	}
-	g.Calls = append(g.Calls, GithubCalls{At: now, N: 1})
+	g.Calls[len(g.Calls)-1].N++
 }
 
-// GithubCalled : requêtes faites pendant la dernière heure.
+// GithubEnds : quand finit l'heure en cours. 0 : aucune, la prochaine requête en commence une.
+func (s *State) GithubEnds(now int64) int64 {
+	if s.Github == nil || len(s.Github.Calls) == 0 {
+		return 0
+	}
+	first := s.Github.Calls[0].At
+	if now < first || now >= first+githubHour {
+		return 0
+	}
+	return first + githubHour
+}
+
+// GithubCalled : requêtes faites pendant l'heure en cours.
 func (s *State) GithubCalled(now int64) int {
 	n := 0
-	if s.Github != nil {
+	if s.GithubEnds(now) != 0 {
 		for _, c := range s.Github.Calls {
-			if now-c.At < githubHour && c.At <= now {
-				n += c.N
-			}
+			n += c.N
 		}
 	}
 	return n

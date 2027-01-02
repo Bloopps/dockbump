@@ -82,6 +82,8 @@ type Deps struct {
 	PageDir string
 	// Passage : ce que lance le passage automatique (« run », « check », "" : inconnu), pour l'instantané de la page.
 	Passage string
+	// Patient : lancé par le minuteur, il peut attendre quelques minutes la fin de l'heure de GitHub. À la main, personne ne doit attendre.
+	Patient bool
 	// DockerConfig : dossier des identifiants de registre de l'outil, pour la commande `dockbump login` de la page.
 	DockerConfig string
 	// Tool : l'outil lui-même, pour annoncer ou installer sa nouvelle version (nil : rien n'est vérifié).
@@ -171,6 +173,7 @@ type Updater struct {
 	skipped  []Skipped
 	pageDir  string
 	passage  string
+	patient  bool
 	// startOfPass : début du passage en cours (pour reconnaître les événements du journal écrits par ce passage).
 	startOfPass int64
 	// dockerConfig : voir Deps.DockerConfig.
@@ -212,7 +215,7 @@ func localMinutes() int {
 func New(d Deps) *Updater {
 	u := &Updater{cfg: d.Cfg, run: d.Run, notifier: d.Notifier, state: d.State, now: d.Now, sleep: d.Sleep, log: d.Log,
 		http: d.HTTP, port: d.Port, minutes: d.Minutes, persist: !d.NoSave, ghGet: d.GHGet, head: d.Head, registry: d.Registry, report: notify.NewReport(),
-		stacks: d.Stacks, skipped: d.Skipped, pageDir: d.PageDir, passage: d.Passage, dockerConfig: d.DockerConfig, tool: d.Tool}
+		stacks: d.Stacks, skipped: d.Skipped, pageDir: d.PageDir, passage: d.Passage, patient: d.Patient, dockerConfig: d.DockerConfig, tool: d.Tool}
 	if u.now == nil {
 		u.now = func() int64 { return time.Now().Unix() }
 	}

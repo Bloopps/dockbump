@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Bloopps/dockbump/internal/fakeworld"
 	"github.com/Bloopps/dockbump/internal/state"
@@ -444,4 +445,76 @@ func TestQuota_TheRecheckNeverDelaysTheFlaws(t *testing.T) {
 	}
 	b.eq(len(checks), 18, "toutes revérifiées dans la semaine")
 	b.ok(b.clock.now()-start > 8*day)
+}
+
+// hourly lance des vérifications une fois par heure, décalées de quelques secondes ou minutes comme le fait systemd, devant un GitHub qui
+// compte comme le vrai. Renvoie le nombre de requêtes de chacune.
+func (b *env) hourly(u *Updater, shifts ...int64) (asked []int) {
+	b.ghLimit = true
+	start := b.clock.t
+	for i, shift := range shifts {
+		b.clock.t = max(b.clock.t, start+int64(i)*3600+shift)
+		b.ghCalls = nil
+		b.cycle(u, true)
+		asked = append(asked, len(b.ghCalls))
+		b.ok(u.state.GithubEnds(b.clock.t) >= b.ghStart+3600 || len(b.ghCalls) == 0, "l'heure comptée ne finit jamais avant la vraie")
+		for _, f := range b.githubFact(u) {
+			b.notIn("atteinte", f.Text, fmt.Sprintf("vérification %d : GitHub n'a rien refusé", i))
+		}
+	}
+	return asked
+}
+
+// La vérification automatique part parfois un peu avant la fin de l'heure entamée par la précédente. Elle attend cette fin, et lit tout.
+func TestQuota_TheAutomaticCheckWaitsForTheEndOfTheHour(t *testing.T) {
+	b := newRel(t)
+	b.patient = true
+	u := b.many(20)
+	b.eq(b.hourly(u, 0, -30, 20, -60, 60, 0, -45, -90, 30, -200, -10, 0), []int{40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40})
+	b.ok(len(b.sleeps) > 0, "au moins une attente")
+	for _, d := range b.sleeps {
+		b.ok(d > 0 && d <= 5*time.Minute, d.String())
+	}
+	for repo, f := range u.state.Advisories {
+		b.ok(b.clock.t-f.Fetched < 600, repo+" vient d'être relu")
+	}
+
+	// bien plus d'applications : une attente par vérification, puis la part entière de l'heure
+	b = newRel(t)
+	b.patient = true
+	u = b.many(60)
+	b.eq(b.hourly(u, 0, -30, -60, -20), []int{50, 50, 50, 50})
+	b.eq(b.sleeps, []time.Duration{32 * time.Second, 64 * time.Second, 26 * time.Second}, "jusqu'à la fin de l'heure, pas une seconde de plus")
+}
+
+// À la main, personne n'attend ; et la vérification automatique n'attend ni pour rien, ni trop longtemps.
+func TestQuota_NobodyWaitsForNothing(t *testing.T) {
+	b := newRel(t)
+	u := b.many(20)
+	b.eq(b.hourly(u, 0, -30), []int{40, 10}, "à la main : ce qui reste de l'heure, la suite plus tard")
+	b.eq(len(b.sleeps), 0)
+	b.eq(len(u.state.Github.Late), 30)
+
+	b = newRel(t)
+	b.patient = true
+	u = b.many(20)
+	b.eq(b.hourly(u, 0, -3500), []int{40, 0}, "tout vient d'être lu")
+	b.eq(len(b.sleeps), 0)
+
+	b = newRel(t)
+	b.patient = true
+	u = b.many(20)
+	b.eq(b.hourly(u, 0, -400), []int{40, 10}, "plus de cinq minutes : à la prochaine vérification")
+	b.eq(len(b.sleeps), 0)
+
+	// cinquante listes passent avant : même une heure neuve ne suffirait pas
+	b = newRel(t)
+	b.patient = true
+	u = b.many(1)
+	u.state.Github = &state.GithubUse{Calls: []state.GithubCalls{{At: b.clock.t - 3500, N: 50}}}
+	for i := range 50 {
+		u.state.Github.Late = append(u.state.Github.Late, fmt.Sprintf("acme/before%02d/releases", i))
+	}
+	b.cycle(u, true)
+	b.eq(len(b.ghCalls)+len(b.sleeps), 0)
 }

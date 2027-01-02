@@ -512,6 +512,9 @@ pendant une vérification : ni pour plusieurs services du même dépôt, ni pour
 Sans jeton, GitHub accepte 60 requêtes par heure pour toute votre adresse internet. Chaque dépôt suivi en demande deux par lecture : ses failles et
 ses notes de version. dockbump compte ses requêtes et se limite à 50 par heure ; le reste est pour ce qui partage votre adresse.
 
+GitHub compte par heure pleine, à partir de la première requête. Si la vérification automatique part un peu trop tôt, elle attend la fin de cette
+heure, cinq minutes au plus : ses lectures seraient sinon reportées d'une heure. Une commande lancée à la main n'attend jamais.
+
 - **À l'installation** : la recherche des dépôts s'ajoute à la première lecture. Avec une trentaine de services, tout est lu en deux vérifications.
 - **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
 - **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique

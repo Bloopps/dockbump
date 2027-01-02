@@ -476,7 +476,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	passage, _ := schedule(env)
 	engine := env.NewEngine(updater.Deps{Cfg: l.cfg, Run: runner, Notifier: notifier, State: st, Log: engineLog, NoSave: g.dryRun,
 		Stacks: l.stacks, Skipped: l.skipped, PageDir: filepath.Join(l.paths.StateDir, page.Dir), DockerConfig: l.paths.DockerConfig, Passage: passage,
-		Tool: toolOf(env, l.choices)})
+		Patient: scheduled(env, cmd), Tool: toolOf(env, l.choices)})
 	cycle := func(apply bool, notify bool) (int, error) {
 		code, err := engine.Cycle(apply, sub.names, notify)
 		if v := engine.View(); v != nil {
