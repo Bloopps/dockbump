@@ -189,9 +189,12 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	openRow(t, m, "edge")
 	goTo(t, m, "Délai")
 	press(m, keyEnter)
+	mustHave(t, screenText(m), "Autre délai :", "‹3› jours", "←→ nombre ou unité", "Échap annuler") // part de la valeur en place
 	typed(m, "12 jours")
-	mustHave(t, m.input.err, "durée invalide")
-	press(m, "\x15")
+	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "12d" {
+		t.Fatalf("saisie : %+v", m.cur)
+	}
+	press(m, keyEnter)
 	typed(m, "36h")
 	if m.input != nil || m.cur[scope{stack: "edge"}]["delai"][0] != "36h" {
 		t.Fatalf("saisie : %+v", m.cur)
@@ -199,8 +202,13 @@ func TestMenuTypedValuesAreCheckedLikeTheFile(t *testing.T) {
 	mustHave(t, screenText(m), "‹ 36 h ›", "r valeur par défaut")
 	goTo(t, m, "Heures")
 	press(m, keyEnter)
-	typed(m, "25:00-26:00")
-	mustHave(t, m.input.err, "fenêtre invalide")
+	mustHave(t, screenText(m), "Autre plage :", "De ‹23›:00 à 06:00", "←→ heures ou minutes", hourlyNote)
+	typed(m, "3h-3h")
+	mustHave(t, m.input.err, "identiques")
+	press(m, keyUp)
+	if m.input.err != "" {
+		t.Fatal("la raison s'efface dès que la plage change")
+	}
 	press(m, keyEsc)
 	if m.input != nil || len(m.screens) != 2 {
 		t.Fatal("Échap annule la saisie seulement")

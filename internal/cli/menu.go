@@ -83,6 +83,7 @@ type menuRow struct {
 // menuInput : une saisie en cours.
 type menuInput struct {
 	ask, buf, err string
+	dial          *dial // la valeur se règle avec les flèches au lieu de s'écrire
 	apply         func(string) error
 }
 
@@ -767,6 +768,9 @@ func (m *menu) ask(s *setting, start string, apply func([]string)) {
 		apply(v)
 		return nil
 	}}
+	if s.dialed() {
+		m.input.dial = newDial(s.key == keyHours, start)
+	}
 }
 
 // setItem change un élément d'une liste (i = -1 : l'ajoute ; v vide : le retire).
@@ -928,6 +932,8 @@ func (m *menu) settingKey(r menuRow, k string) {
 		start := ""
 		if v := m.cur[r.t.scopes()[0]][s.key]; free && v != nil {
 			start = strings.Join(v, ", ")
+		} else if v := m.value(m.cur, r.t.scopes()[0], s); s.dialed() && len(v) == 1 { // le réglage part de la valeur en place
+			start = v[0]
 		}
 		m.ask(s, start, func(v []string) { m.set(r.t, s, v) })
 	case k == keyEnter:
@@ -950,11 +956,20 @@ func (m *menu) valid(rows []menuRow, i, d int) int {
 
 func (m *menu) inputKey(k string) int {
 	in := m.input
-	switch k {
-	case "\x03":
+	switch {
+	case k == "\x03":
 		return keyQuit
-	case keyEsc:
+	case k == keyEsc:
 		m.input = nil
+		return keyContinue
+	case in.dial != nil && (k == "\r" || k == "\n"):
+		in.buf = in.dial.text()
+	case in.dial != nil:
+		in.dial.key(k)
+		in.err = ""
+		return keyContinue
+	}
+	switch k {
 	case "\r", "\n":
 		if err := in.apply(in.buf); err != nil {
 			in.err = err.Error()

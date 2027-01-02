@@ -586,37 +586,47 @@ func TestPluginFailuresAreKeptOnceBoundedAndDroppedWhenReached(t *testing.T) {
 	}
 }
 
-func TestGithubCallsAreCountedOverTheLastHour(t *testing.T) {
+// GitHub compte par heure pleine à partir de la première requête, puis oublie tout d'un coup.
+func TestGithubCallsFollowTheHourOfGitHub(t *testing.T) {
 	s, err := Load(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.GithubCalled(0) != 0 || s.Github != nil {
+	const t0 = 1_800_000_000
+	check := func(at int64, calls int, ends int64) {
+		t.Helper()
+		if n, e := s.GithubCalled(at), s.GithubEnds(at); n != calls || e != ends {
+			t.Fatalf("à t0 + %d s : %d requêtes, fin à %d ; attendu %d, %d", at-t0, n, e, calls, ends)
+		}
+	}
+	check(t0, 0, 0)
+	if s.Github != nil {
 		t.Fatal("rien n'a été demandé")
 	}
-	const t0 = 1_800_000_000
 	for i := range int64(50) {
 		s.CountGithub(t0 + i)
 	}
-	if n := s.GithubCalled(t0 + 55*60); n != 50 {
-		t.Fatalf("55 min après : %d", n)
-	}
-	if n := s.GithubCalled(t0 + 59*60); n != 0 {
-		t.Fatalf("une heure après, à une minute près : %d", n)
-	}
-	s.CountGithub(t0 + 3600)
+	s.CountGithub(t0 + 3590)
+	check(t0+3599, 51, t0+3600)
+	check(t0+3600, 0, 0) // même la requête faite dix secondes plus tôt
+	check(t0-1, 0, 0)    // horloge reculée
+	s.CountGithub(t0 + 3640)
+	s.CountGithub(t0 + 3650)
+	check(t0+3700, 2, t0+3640+3600)
 	if n := len(s.Github.Calls); n != 1 {
-		t.Fatalf("les anciennes requêtes sont oubliées : %d entrées", n)
+		t.Fatalf("l'heure précédente est oubliée : %d entrées", n)
 	}
-	if n := s.GithubCalled(t0); n != 0 {
-		t.Fatalf("horloge reculée : %d", n)
-	}
+	s.Github.Calls = []GithubCalls{{At: t0, N: 10}, {At: t0 + 120, N: 5}} // comptées par minute, comme le faisait une version d'essai
+	s.CountGithub(t0 + 200)
+	check(t0+200, 16, t0+3600)
+	s.CountGithub(t0 + 3600)
+	check(t0+3700, 1, t0+7200)
 	s.Github.Late, s.Github.Lists = []string{"a/b/releases"}, 80
 	if err := s.Save(); err != nil {
 		t.Fatal(err)
 	}
 	r, err := Load(s.path)
-	if err != nil || r.Github == nil || r.Github.Lists != 80 || r.Github.Late[0] != "a/b/releases" || r.GithubCalled(t0+3600) != 1 {
+	if err != nil || r.Github == nil || r.Github.Lists != 80 || r.Github.Late[0] != "a/b/releases" || r.GithubCalled(t0+3700) != 1 {
 		t.Fatalf("relu : %+v, %v", r.Github, err)
 	}
 }

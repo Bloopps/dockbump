@@ -25,32 +25,48 @@ attestation d'origine (`gh attestation verify`) et des notes, les changements qu
 accord : rien n'est écrit, installé ni activé avant. `q`, Ctrl-C ou une réponse absente annule tout. Au terminal, chaque question se répond
 avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors terminal (entrée par un tube), avec le numéro de la réponse.
 
-1. **Contrôles** (lecture seule) : Docker et `compose`, `buildx` ou `regctl`, binaire, dossiers et droits, fichiers du webhook et
-   du jeton, unités systemd et minuteur, accès au registre et à GitHub. Une seule ligne si tout va bien ; sinon chaque point ✗ (bloquant :
+1. **Contrôles** (lecture seule) : Docker et `compose`, `buildx` ou `regctl`, systemd, binaire, dossiers et droits, fichiers du webhook et
+   du jeton, unités et minuteur, accès au registre et à GitHub. Une seule ligne si tout va bien ; sinon chaque point ✗ (bloquant :
    `init` s'arrête) ou ⚠ (n'empêche pas), avec la commande qui le corrige. `init --check` rejoue ces contrôles seuls, en détail, à tout
-   moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants. Sans root, `init` s'arrête
+   moment (code 0 si tout est ✓, 1 sinon) ; `init --skip-checks` ne passe que les contrôles non bloquants. Sans systemd en
+   marche, seul `--no-install` convient : il enregistre les réglages, sans la vérification de chaque heure. Sans root, `init` s'arrête
    aussitôt et donne la commande à relancer.
 2. **Applications à suivre.** Les applications détectées (jamais leur environnement), dans une liste à cocher : Espace pour cocher, `a`
-   pour tout cocher ou décocher. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
-   pourquoi, et les erreurs de détection. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
+   pour tout cocher ou décocher. Il en faut au moins une pour valider. Celles qui ont un service à suivre sont cochées d'avance ; chaque ligne dit ce qui n'est pas suivi et
+   pourquoi, et les erreurs de détection sont écrites en entier dessous (fichier compose absent : son nom et son dossier). Celles qui ne
+   peuvent pas être suivies viennent après la liste, rassemblées par raison. Si aucune application ne peut être suivie, `init` donne les raisons et s'arrête. Une application de plusieurs services s'ouvre avec → (← la referme) : une sous-ligne par service, ou par
    groupe de services liés (même image : mis à jour ensemble) ; Espace le suit ou non (`ignorer`). Hors terminal : les numéros (`1,3`).
    Avant la question, `init` demande à chaque registre si ces images peuvent être lues (leur existence seulement, 10 secondes au plus). Une
-   application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, la
-   **connexion à ce registre** est demandée juste après, une fois par registre (voir « Images privées »). « Plus tard » ne bloque rien.
-3. **Traitement des nouvelles versions.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
-   application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun (1, 3, 7 ou 14 jours, 3 d'avance),
-   sauf avec `--delai`. La question et le récapitulatif rappellent qu'un correctif de sécurité confirmé attend seulement `delai_securite` (6 h).
-   Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), ou la nuit, de 2 h à 5 h. La question montre l'heure
-   du serveur. Une autre plage se règle avec `edit`. Rien de cela n'est demandé si aucune application n'est en `auto`.
-   Application par application, au terminal : `m` change le mode de la ligne (Prévenir → Installer automatiquement → Ignorer), `d` son délai (3 → 7 → 14 →
-   1 jour ; revenu au délai du dessus, plus de réglage à part). Sur un service (→), ils lui donnent un mode ou un délai à part (table
-   `[application.service]`). Hors terminal : `2=auto, 5=manual`.
-4. **Notifications.** L'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
-   ou si l'adresse est refusée, la question est reposée. L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard. Rien n'est
-   demandé si une adresse est déjà enregistrée, ou si la vérification observe seulement (aucun message ne part).
-5. **Activer la page web ?** Non d'avance : elle n'a pas de mot de passe. Rien n'est demandé si elle est déjà en marche, ou si
-   le serveur n'a pas d'adresse IPv4 privée : la page refuserait de démarrer.
-6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). `init` fait alors, dans l'ordre :
+   application dont des images ne peuvent pas l'être porte la mention « connexion à ghcr.io nécessaire » ; si elle est choisie, cette
+   connexion est demandée à la fin (étape 5).
+3. **Quand une nouvelle version sort.** Prévenir (`notify`, sélectionné d'avance), installer automatiquement (`auto`), ou choisir
+   application par application. `auto` ne vient que d'un choix ; `init` demande alors le **délai** commun, sauf avec `--delai` :
+   1, 3 (sélectionné d'avance), 7 ou 14 jours, ou « Autre délai » : un nombre d'heures, de jours ou de semaines, réglé avec les
+   flèches ou les chiffres (un an au plus). La question et le récapitulatif rappellent que le correctif confirmé d'une faille grave ou critique attend seulement
+   `delai_securite` (6 h).
+   Vient ensuite l'**heure des installations** (`fenetre`) : à toute heure (sélectionné d'avance), la nuit, de 2 h à 5 h, ou « Autre plage » : l'heure de
+   début et celle de fin, réglées de la même façon (les minutes par pas de 5 avec les flèches). La plage dure au moins une heure, car la
+   vérification, qui installe, passe une fois par heure : l'installation a lieu à la première de la plage. Hors terminal, ces deux réponses
+   s'écrivent : `5 jours`, `22h30-5h`. La question montre l'heure du serveur ; seul le correctif d'une faille critique n'attend pas la plage. Rien de cela n'est demandé si aucune application n'est en `auto`.
+   Application par application, au terminal : la liste reprend les applications choisies ; Espace passe de « Prévenir » à « Installer », et `d` ouvre
+   la question du délai pour ce qui s'installe, avec les mêmes réponses (revenu au délai du dessus, plus de réglage à part). Sur un service (→), les mêmes touches lui
+   donnent un mode ou un délai à part (table `[application.service]`). Hors terminal : `2=auto, 5=auto` ; `manual` (ignorer) y est accepté aussi.
+4. **Comment vous prévenir ?** Par un message (sélectionné d'avance), sur une page web, les deux, ou plus tard.
+   Pour un message, `init` demande ensuite l'adresse du webhook, en saisie masquée (format détecté). Un message de test est envoyé ; en cas d'échec,
+   ou si l'adresse est refusée, la question est reposée avec la raison. Une adresse gardée malgré un échec est signalée jusqu'à l'écran de fin.
+   L'adresse n'est enregistrée qu'avec le reste. Entrée : configurer plus tard.
+   La page n'a pas de mot de passe : seul un choix explicite l'active. Elle n'est pas proposée si le serveur n'a pas d'adresse IPv4 privée, car elle
+   refuserait de démarrer.
+   Ce qui est déjà en place n'est pas redemandé : s'il ne manque que l'adresse, ou que la page, la question ne porte que sur elle. Si la vérification
+   observe seulement, aucun message ne part : l'adresse n'est pas demandée.
+5. **Connexion à un registre**, si des images choisies sont privées : une fois par registre (voir « Images privées »), et jamais pour une application
+   ignorée. Un compte que le serveur connaît déjà est sélectionné d'avance ; sinon, c'est « Plus tard », qui ne bloque rien. Un compte ou un jeton
+   refusé se corrige sur place ; Échap revient du jeton au nom du compte.
+6. **Récapitulatif**, puis « Installer » ou « Annuler » (Entrée : installer). Il reprend vos réponses dans l'ordre des questions, avec le délai qui
+   s'applique à chaque application. Si vos applications demandent trop de requêtes à GitHub pour une lecture par heure, `init` règle `lecture_github`
+   et le récapitulatif donne l'intervalle (voir « Limite de GitHub »). Il avertit si ni les notifications ni la page web ne sont
+   configurées, car rien ne signalera alors les nouvelles versions, et si Watchtower est en marche alors qu'une application s'installe
+   automatiquement. `init` fait ensuite, dans l'ordre :
    - il crée les dossiers de dockbump (section « Fichiers de dockbump »), copie le binaire en cours dans `/usr/local/sbin/dockbump`
      (remplacé s'il diffère), écrit ses unités dans `/etc/systemd/system`, puis `systemctl daemon-reload`. Une unité déjà présente n'est
      remplacée que si elle est d'une version plus ancienne (marqueur `dockbump-unit-version`), après sauvegarde (`.bak-DATE`) ; une unité
@@ -59,17 +75,20 @@ avec ↑ ↓ et Entrée, qui prend la réponse déjà sélectionnée ; hors term
    - il enregistre les connexions aux registres et l'adresse des alertes, active la vérification de chaque heure, qui suit alors les choix du fichier (voir ci-dessous), et la
      page si vous l'avez voulue. Sans historique, la première vérification part aussitôt : elle ne peut rien installer, le délai commence.
 
+Au terminal, chaque question porte son numéro. Le total suit vos réponses : l'installation automatique, par exemple, ajoute deux questions.
+
 **Revenir en arrière.** Au terminal, Échap ramène à la question précédente, du récapitulatif jusqu'à la première question. La réponse déjà donnée est
 sélectionnée d'avance : une adresse, une connexion ou des réglages par application ne sont pas à refaire. Une réponse abandonnée ne laisse rien dans
 le fichier de choix. Après « Installer », il n'y a plus de retour : les réglages se changent avec `edit`.
 
 L'écran de fin donne l'adresse de la page et seulement les commandes qui servent encore : notifications non configurées, minuteur arrêté.
-Il rappelle les connexions laissées pour plus tard, et signale un Watchtower en marche, sans l'arrêter.
+Il rappelle les connexions laissées pour plus tard et un message de test qui n'est pas parti. Si une application s'installe automatiquement, il
+signale aussi un Watchtower en marche, sans l'arrêter, et donne les commandes pour qu'il ne redémarre pas avec le serveur.
 
 Avec `--dry-run`, `init` pose les mêmes questions et s'arrête au récapitulatif : rien n'est écrit, aucun message n'est envoyé.
 
 Relancé sur une installation déjà faite, `init` complète le programme et ses unités s'il le faut (après accord), puis pose seulement les
-questions encore sans réponse : connexion à un registre, alertes, vérification automatique, page. Le fichier de choix ne change pas.
+questions encore sans réponse : la vérification automatique, comment vous prévenir, la connexion à un registre. Le fichier de choix ne change pas.
 
 **`init` ne lance aucune mise à jour et ne touche à aucun conteneur.** Version non interactive, qui n'active ni le minuteur ni la page :
 `init --yes [--mode notify|manual|auto] [--delai 3d] [--passage run|check] [--include application,…] [--exclude application,…]` (sans `--include`, toutes les applications
@@ -125,6 +144,8 @@ L'installation pas à pas, le dépannage et l'arrêt complet sont dans [`DEPLOIE
   (3 jours par défaut), compté depuis la première fois que dockbump l'a **vu**. Une date écrite dans l'image, qu'un éditeur peut
   fausser, n'entre pas en jeu. Si le tag bouge avant la fin, le compteur repart. Le délai ne joue qu'en `auto` : en `notify`, une
   nouvelle version est annoncée à la vérification qui la voit, et reste « disponible » jusqu'à ce que vous l'installiez.
+  Il se compte d'une vérification à l'autre : avec `5h`, une version vue à la vérification de 2 h 12 s'installe à celle de 7 h 12, même
+  si son tour y vient quelques secondes plus tôt (marge d'un douzième du délai, 5 minutes au plus).
 - **Veille de sécurité.** Il lit les avis de sécurité publiés par les dépôts GitHub des projets suivis. Si un avis touche la
   version **en cours** et que l'image candidate n'est **plus** touchée, le délai est ramené à `delai_securite` (6 h par défaut).
   Tout cas ambigu devient une **alerte**, jamais une accélération.
@@ -215,7 +236,7 @@ une application ou un service qui n'a pas sa propre valeur la suit.
 | --- | --- |
 | ↑ ↓ | se déplacer |
 | ← → | changer la valeur |
-| Entrée | ouvrir une ligne, ou saisir une autre valeur (un délai de `36h`, une fenêtre, une adresse…) |
+| Entrée | ouvrir une ligne, ou saisir une autre valeur (un délai et une plage horaire se règlent avec les flèches, comme dans `init` ; une adresse s'écrit) |
 | `m` | mode suivant (Prévenir, Installer automatiquement, Ignorer) |
 | `x` ou Espace | ne plus suivre, ou suivre de nouveau, une application ou un service |
 | `r` | remettre un réglage à sa valeur par défaut |
@@ -480,19 +501,26 @@ d'abord, 3 au plus). GitHub tranche :
   propriétaire, et si l'image n'en désigne pas un autre dans ses étiquettes ;
 - **aucun** : rien n'est lu ; `list` le dit.
 
-Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image (refait à chaque nouvelle
-image, sinon chaque semaine s'il est certain, chaque jour sinon). Une panne n'est pas mémorisée ; GitHub injoignable ou limite de
-requêtes atteinte suspend la détection jusqu'à la vérification suivante. Un dépôt détecté qui change donne une
-alerte unique « Dépôt GitHub changé ».
+Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image : refait à chaque nouvelle
+image, sinon chaque semaine s'il est certain, chaque jour sinon. Chaque image a son heure, pour que tout ne soit pas revérifié en même temps.
+Une panne n'est pas mémorisée ; GitHub injoignable ou limite de requêtes atteinte suspend la détection jusqu'à la vérification suivante. Un
+dépôt détecté qui change donne une alerte unique « Dépôt GitHub changé ».
+
+La recherche lit les 30 dernières releases de chaque candidat. Une version plus ancienne est demandée par son tag. Rien n'est demandé deux fois
+pendant une vérification : ni pour plusieurs services du même dépôt, ni pour les notes de version, qui reprennent la liste déjà lue.
 
 ## Limite de GitHub
 
 Sans jeton, GitHub accepte 60 requêtes par heure pour toute votre adresse internet. Chaque dépôt suivi en demande deux par lecture : ses failles et
-ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 50 par heure ; le reste est pour ce qui partage votre adresse.
+ses notes de version. dockbump compte ses requêtes et se limite à 50 par heure ; le reste est pour ce qui partage votre adresse.
 
+GitHub compte par heure pleine, à partir de la première requête. Si la vérification automatique part un peu trop tôt, elle attend la fin de cette
+heure, cinq minutes au plus : ses lectures seraient sinon reportées d'une heure. Une commande lancée à la main n'attend jamais.
+
+- **À l'installation** : la recherche des dépôts s'ajoute à la première lecture. Avec une trentaine de services, tout est lu en deux vérifications.
 - **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
 - **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique
-  conseillent un intervalle, calculé d'après vos applications ; `init` le propose dès l'installation. Pour le régler : `sudo dockbump edit`,
+  conseillent un intervalle, calculé d'après vos applications ; `init` le règle dès l'installation. Pour le régler : `sudo dockbump edit`,
   « Réglages communs », « Réglages avancés », « Lecture de GitHub ».
 
 | Requêtes par lecture | Intervalle conseillé |
@@ -504,7 +532,8 @@ ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 
 | au-delà | `6h`, `8h`, `12h` ou `1d` |
 
 La recherche des nouvelles versions ne dépend pas de ce réglage : elle interroge le registre des images, toutes les heures. Les issues des plugins
-Traefik en installation automatique ne sont jamais reportées. Avec un jeton GitHub (`/etc/dockbump/github_token`), il n'y a ni étalement ni conseil.
+Traefik en installation automatique ne sont jamais reportées, même au-delà de 50 requêtes : elles peuvent bloquer une installation. Avec un jeton
+GitHub (`/etc/dockbump/github_token`), il n'y a ni étalement ni conseil.
 
 Si GitHub refuse une requête ou ne répond plus, dockbump arrête de l'interroger pour cette vérification, garde ce qu'il a déjà lu, le dit en
 une ligne et reprend à la vérification suivante.
@@ -617,7 +646,8 @@ image.
 
 1. Dépôt lu : `depot`, à défaut le dépôt détecté. dockbump lit `GET /repos/{dépôt}/releases`, avec les mêmes ETag, le même jeton et
    la même fréquence que les avis. La première lecture demande les 30 dernières releases ; ensuite les 10 dernières ; 30 de
-   nouveau après 7 jours sans lecture complète. Un échec de l'API n'est jamais une erreur.
+   nouveau après 7 jours sans lecture complète. Si ces 30 releases dépassent 8 Mo (des notes très longues), dockbump lit les 10
+   dernières. Un échec de l'API n'est jamais une erreur.
 2. Version en cours : voir « Détections ». Illisible : **une seule information « Notes de version non lues »**, aucune note lue.
 3. Sont considérées les releases **strictement plus récentes** que la version en cours. Brouillons, pré-versions (drapeau GitHub
    ou tag `-rc1`) et tags illisibles sont ignorés.
@@ -772,8 +802,11 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
   incomplet), `hold` (en pause), `ok`. La nature d'une application est la plus pressante de celles de ses services et de ses plugins Traefik ;
   elle donne son groupe dans la page.
 - **Service concerné** : quand les failles sont dans un seul service ou plugin, la ligne de l'application le nomme.
-- **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), fenêtre horaire comprise. En `notify` ou `manual`,
-  la ligne dit « disponible depuis … ». Si le minuteur ne fait que vérifier (`check`), rien n'est annoncé comme installé.
+- **Installations prévues** : seulement ce que dockbump installera lui-même (`auto`), avec l'heure de la vérification qui l'installera,
+  fenêtre horaire comprise. Un service ou un plugin qui n'est pas l'application elle-même est nommé. Pendant une vérification automatique,
+  systemd ne donne pas l'heure de la suivante : dockbump la compte, une heure après le départ. Si vous avez changé l'horaire du minuteur,
+  l'heure annoncée est celle où finit le délai. En `notify` ou `manual`, la ligne dit « disponible depuis … ». Si le minuteur ne fait que
+  vérifier (`check`), rien n'est annoncé comme installé.
 - **Commandes** : la page ne donne que celles qui réparent, débloquent ou complètent le suivi : revenir à la version d'avant, réessayer, lire le
   journal ou recréer le conteneur après un échec, ignorer une issue, ajouter un accès à un registre, indiquer un dépôt. Elles n'apparaissent
   que quand dockbump les accepterait, et un groupe est toujours nommé en entier. Pour installer, `sudo dockbump check` donne la commande ;
@@ -803,10 +836,12 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 
 ## Page web (`dockbump page`)
 
-Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Puis les applications par
+Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Tant que la limite de GitHub
+retarde la première lecture des failles, elle dit « Première vérification en cours » et pour combien d'applications. Puis les applications par
 groupe : **Problèmes**, **Sécurité**, **Nouvelles versions**, **Suivi incomplet**, **À jour**. Une ligne dit quoi et quand ; un toucher ouvre
-la fiche (tag, failles, issues, notes, services, historique). « Installations prévues » place sur un axe ce que
-dockbump installera seul. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne
+la fiche (tag, failles, issues, notes, services, historique). « Installations prévues » a une ligne par vérification qui installera quelque
+chose : l'heure, les applications, le temps restant ; au-delà de demain, une ligne par jour. Un bouclier rouge marque un correctif de
+sécurité. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne
 calcule que ce qui dépend de l'heure (décomptes, « il y a … », fuseau). `?theme=dark` ou `light` force le thème, `?ouvert=nom` ouvre une fiche.
 
 **Un second processus, sans droit.** `dockbump page` ne lit ni la configuration, ni l'état, ni le journal, ne prend pas le

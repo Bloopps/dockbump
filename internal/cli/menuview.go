@@ -166,11 +166,18 @@ func (m *menu) lines(p palette, width int) []string {
 	}
 	if in := m.input; in != nil {
 		wrap(in.ask+" :", p.accent)
-		foot = append(foot, p.bar(tail(textutil.CleanText(in.buf, 500), inner-3)+p.wrap("7", " ")))
+		line, keys := tail(textutil.CleanText(in.buf, 500), inner-3)+p.wrap("7", " "), []string{"Entrée valider", "Échap annuler"}
+		if in.dial != nil {
+			line, keys = in.dial.line(p), append(in.dial.keys(), keys...)
+		}
+		foot = append(foot, p.bar(line))
+		if in.dial != nil && in.dial.hours {
+			wrap(hourlyNote, p.dim)
+		}
 		if in.err != "" {
 			wrap("✗ "+in.err, p.bad)
 		}
-		return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, []string{"Entrée valider", "Échap annuler"}, inner))
+		return scrollWindow(p, m.height, 2, out, curLine, m.keysFoot(p, foot, keys, inner))
 	}
 	if h := cur.help; h != "" {
 		if cur.set == nil || sc.kind == screenHome || sc.kind == screenList {

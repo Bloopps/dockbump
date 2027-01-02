@@ -188,34 +188,18 @@ dd > .list:first-child > li:first-child { padding-top: 0; } dd > .list:last-chil
 }
 @media (prefers-reduced-motion: reduce) { .flaws { animation: none; } }
 
-/* ── 4. Frise des installations prévues ── */
-.plan { position: relative; margin: 14px 20px 10px; }
-.plan > * { position: absolute; }
-.axis { left: 0; right: 0; height: 3px; border-radius: 3px; background: var(--line); }
-.tk { width: 2px; height: 9px; margin-left: -1px; background: var(--line); }
-.tl { transform: translateX(-50%); font-size: .8125rem; line-height: 1.2; color: var(--faint); white-space: nowrap; }
-.tl.first { transform: none; }
-.sep { width: 1px; background: var(--line); }
-.now { width: 11px; height: 11px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--text); }
-.pt { width: 15px; height: 15px; margin: -6px 0 0 -7.5px; border-radius: 50%; background: var(--blue); border: 2px solid var(--card); pointer-events: none; }
-.pt.sec { background: var(--red-fill); }
-.stem { width: 2px; margin-left: -1px; background: var(--line); }
-.ev { height: 1.75rem; padding: 0 7px; border: 0; border-radius: 8px; background: var(--card); font-size: .875rem; font-weight: 600; white-space: nowrap; cursor: pointer; z-index: 1; }
-@media (hover: hover) { .ev:hover, .slot:hover { background: var(--soft); } }
-.slot { bottom: auto; padding: 0; border: 0; background: none; border-radius: 9px; cursor: pointer; }
-.slot[aria-expanded="true"] { background: var(--soft); }
-.slot .pt, .slot .plus { position: absolute; left: 50%; }
-.slot .plus { transform: translateX(-50%); font-size: .8125rem; font-weight: 650; line-height: 1; color: var(--muted); }
-.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0 20px 14px; border: 0 !important; font-size: .875rem; color: var(--muted); }
-.legend span { display: inline-flex; align-items: center; gap: 7px; }
-.legend i { width: 11px; height: 11px; border-radius: 50%; background: var(--blue); } .legend .sec { background: var(--red-fill); }
-.pick { padding: 6px; }
-.pick p { margin: 6px 10px 4px; font-size: .9375rem; font-weight: 600; }
-.pick button { width: 100%; min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 6px 10px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
-@media (hover: hover) { .pick button:hover { background: var(--soft); } }
-.pick .pt { position: static; margin: 0; flex: none; border: 0; width: 11px; height: 11px; }
-.pick .h { font-variant-numeric: tabular-nums; color: var(--muted); font-size: .9375rem; }
-.pick .m { font-weight: 600; font-size: .9375rem; } .pick .ver { margin-left: auto; }
+/* ── 4. Installations prévues : une ligne par vérification, sur une ligne de temps. Les points sont sous les pastilles des lignes ── */
+.plan { list-style: none; margin: 0; padding: 15px 18px 16px 14px; display: grid; grid-template-columns: 51px max-content minmax(0, 1fr) max-content; row-gap: 13px; --x: 13px; }
+.plan li { position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: 51px 6.5rem minmax(0, 1fr) max-content; grid-template-columns: subgrid; align-items: baseline; }
+.plan li::after { content: ""; position: absolute; left: var(--x); top: calc(.725rem - 6px); width: 12px; height: 12px; border-radius: 50%; background: var(--blue); }
+.plan li:not(:last-child)::before { content: ""; position: absolute; left: calc(var(--x) + 5px); top: calc(.725rem + 10px); bottom: calc(-3px - .725rem); width: 2px; border-radius: 2px; background: var(--line); }
+.plan b { grid-column: 2; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p-what { display: flex; flex-wrap: wrap; gap: 6px 22px; min-width: 0; padding-left: 20px; }
+.p-go { padding: 3px 6px; margin: -3px -6px; border: 0; border-radius: 7px; background: none; font-weight: 600; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+@media (hover: hover) { .p-go:hover { background: var(--soft); } }
+.p-go svg.ic { display: inline-block; width: 1.05em; height: 1.05em; margin-right: 5px; vertical-align: -.17em; color: var(--red); }
+.p-go span { font-weight: 400; color: var(--muted); }
+.p-in { padding-left: 20px; font-size: .875rem; color: var(--faint); white-space: nowrap; }
 
 /* ── 5. Pied ── */
 .foot { margin: 22px 4px 0; font-size: .9375rem; color: var(--faint); }
@@ -239,7 +223,8 @@ dd > .list:first-child > li:first-child { padding-top: 0; } dd > .list:last-chil
   .multi { padding: 0; } .multi > * { margin-left: 36px; } .it { grid-template-columns: 19px minmax(0, 1fr) 20px; column-gap: 9px; padding: 9px 12px 9px 11px; } .it-d { padding: 2px 14px 16px 11px; }
   .multi > .facts, .multi > .rest { padding: 13px 14px 15px 39px; } .multi .rk svg.ic { left: -28px; }
   .facts { grid-template-columns: 5.4rem minmax(0, 1fr); column-gap: 10px; }
-  .plan { margin: 14px 16px 10px; } .legend { padding: 0 16px 14px; }
+  .plan { display: block; padding: 13px 14px 14px 12px; --x: 12px; } .plan li { display: flex; flex-wrap: wrap; column-gap: 9px; padding-left: 47px; } .plan li + li { margin-top: 13px; }
+  .p-what { order: 1; flex-basis: 100%; gap: 6px 20px; padding: 3px 0 0; } .p-in { padding: 0; }
 }
 /* texte agrandi sur l'appareil : le libellé passe au-dessus de sa réponse */
 @container (max-width: 15.5rem) {
@@ -250,4 +235,4 @@ dd > .list:first-child > li:first-child { padding-top: 0; } dd > .list:last-chil
 @keyframes flash { from { background: var(--blue-bg); } }
 .app.flash > summary { animation: flash 1.8s ease-out; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
-@media (forced-colors: active) { .badge, .v-ic, .tag, h2 .n { border: 1px solid; } .pt { background: CanvasText; } }
+@media (forced-colors: active) { .badge, .v-ic, .tag, h2 .n { border: 1px solid; } .plan li::after { background: CanvasText; } }

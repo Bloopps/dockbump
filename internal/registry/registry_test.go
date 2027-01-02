@@ -562,3 +562,21 @@ func TestHostOf(t *testing.T) {
 		}
 	}
 }
+
+// Un registre protégé par un simple mot de passe (Basic) : sans compte ou avec un mauvais, l'image est illisible, comme sur les autres
+// registres ; ce n'est pas une panne, donc la connexion peut être proposée.
+func TestAvailable_BasicRegistry(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if user, pass, _ := req.BasicAuth(); user != "moi" || pass != "secret" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Registry"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+	for creds, want := range map[[2]string]bool{{"", ""}: false, {"moi", "faux"}: false, {"moi", "secret"}: true} {
+		c := New(Options{BaseURL: srv.URL, HubAPI: srv.URL, Creds: func(string) (string, string) { return creds[0], creds[1] }})
+		if got, err := c.Available("registre.example/app:1"); err != nil || got != want {
+			t.Errorf("%q : %v, %v ; attendu %v", creds, got, err, want)
+		}
+	}
+}

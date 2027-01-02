@@ -15,7 +15,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,7 +30,7 @@ const (
 	FormatJSON    = "json"
 )
 
-// PostFunc envoie un message. Elle peut renvoyer une erreur dont le texte contient l'URL : l'appelant n'en journalise que le type.
+// PostFunc envoie un message. Elle peut renvoyer une erreur dont le texte contient l'URL : l'appelant n'en journalise que la raison (Reason).
 type PostFunc func(url string, body []byte, headers map[string]string) error
 
 // Notifier envoie un message court.
@@ -41,6 +40,7 @@ type Notifier struct {
 	DryRun  bool
 	Log     func(string)
 	Post    PostFunc
+	Failure string // pourquoi le dernier envoi raté n'est pas parti (Reason)
 	address string // adresse pas encore enregistrée (NewFor) ; vide : celle de URLFile
 }
 
@@ -56,7 +56,7 @@ func NewFor(address, format string, log func(string)) *Notifier {
 	return n
 }
 
-// HTTPStatusError est l'erreur d'un POST refusé par le serveur (équivalent de HTTPError en Python).
+// HTTPStatusError est l'erreur d'un POST refusé par le serveur.
 type HTTPStatusError struct{ Code int }
 
 func (e *HTTPStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.Code) }
@@ -82,24 +82,19 @@ func httpPost(url string, body []byte, headers map[string]string) error {
 	return nil
 }
 
-// ErrorKind donne le seul nom du type d'une erreur (jamais son texte : il peut contenir l'URL du webhook).
-func ErrorKind(err error) string {
+// Reason dit pourquoi un envoi a échoué, sans jamais reprendre le texte de l'erreur : il peut contenir l'URL du webhook.
+func Reason(err error) string {
 	var status *HTTPStatusError
 	var netErr net.Error
 	switch {
 	case errors.As(err, &status):
-		return "HTTPError"
+		return fmt.Sprintf("refusé par le serveur (HTTP %d)", status.Code)
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "le serveur n'a pas répondu à temps"
 	case errors.As(err, &netErr):
-		if netErr.Timeout() {
-			return "TimeoutError"
-		}
-		return "URLError"
+		return "la connexion au serveur a échoué"
 	}
-	name := strings.TrimPrefix(reflect.TypeOf(err).String(), "*")
-	if i := strings.LastIndex(name, "."); i >= 0 {
-		name = name[i+1:]
-	}
-	return name
+	return "envoi impossible"
 }
 
 // URL lit l'URL du webhook dans son fichier ; vide si le fichier est absent ou illisible.
@@ -188,7 +183,8 @@ func (n *Notifier) Send(title, text, level string) bool {
 	}
 	if err := n.Post(url, body, headers); err != nil {
 		// jamais l'URL (ni le texte de l'erreur, qui peut la contenir) dans le journal
-		n.Log(fmt.Sprintf("Le message n'a pas pu être envoyé (%s).", ErrorKind(err)))
+		n.Failure = Reason(err)
+		n.Log("Le message n'a pas pu être envoyé : " + n.Failure + ".")
 		return false
 	}
 	return true

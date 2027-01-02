@@ -49,7 +49,7 @@ const (
 type PluginCheck struct {
 	State  string
 	Ready  int64  // attente, prête : heure (epoch) où le délai est écoulé
-	Seen   int64  // attente, prête : publication de la version visée (début du délai, pour la frise de la page)
+	Seen   int64  // attente, prête : publication de la version visée (début du délai)
 	Why    string // raison courte (texte de l'outil)
 	Detail string // texte extérieur nettoyé : titre de l'issue, ligne des notes
 	URL    string // lien construit par l'outil (issue, notes)

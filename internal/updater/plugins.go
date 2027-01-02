@@ -24,6 +24,7 @@ type PluginInfo struct {
 	// UpToDate : version déclarée lisible, releases du dépôt lues, aucune plus récente. Faux quand on ne sait pas : un
 	// plugin qu'on n'a pas pu comparer (aucune release lisible) n'est pas « à jour ».
 	UpToDate bool
+	Unread   bool   // releases jamais lues : leur tour n'est pas encore venu (limite de GitHub, quota.go). Ce n'est pas un échec.
 	Vulns    []Vuln // failles qui touchent la version déclarée
 	// Check : verdict des contrôles avant mise à jour automatique pour Latest (nil : rien à évaluer).
 	Check *PluginCheck
@@ -143,6 +144,7 @@ func (u *Updater) pluginAlert(e *Eval, all []traefik.Plugin, p traefik.Plugin) *
 	if latestTag == "" {
 		rec := u.state.Releases[repo]
 		info.UpToDate = rec != nil && rec.Ok && len(rec.Items) > 0 // un dépôt sans release lisible (404) ne dit rien
+		info.Unread = waits(u.quota(), u.state.Releases, repo, kindReleases)
 		return info
 	}
 	link := fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, latestTag)

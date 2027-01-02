@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/dockerx"
 	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/github"
 	"github.com/Bloopps/dockbump/internal/notify"
 	"github.com/Bloopps/dockbump/internal/registry"
 	"github.com/Bloopps/dockbump/internal/smoke"
@@ -99,7 +101,14 @@ type env struct {
 	digCalls []string          // étiquettes demandées au registre
 	hubDesc  map[string]string // image (telle que dans le compose) -> description Docker Hub
 	hubErr   error             // panne de Docker Hub
+	hubCalls []string          // descriptions demandées à Docker Hub
 	absent   map[string]bool   // images que le registre ne connaît pas (Available faux)
+	// ghLimit : GitHub compte ses requêtes comme le vrai (60 par heure pleine depuis la première), et chacune met deux secondes à lui arriver.
+	ghLimit          bool
+	ghStart, ghCount int64
+	patient          bool // lancé par le minuteur : peut attendre la fin de cette heure
+	// ghLong : dépôts aux notes très longues ; au-delà de ce nombre de releases, la réponse dépasse la limite de lecture.
+	ghLong map[string]int
 	// ports : « ip:port » -> réponses successives (la dernière reste) ; absent : fermé. portCalls : adresses sondées.
 	ports     map[string][]smoke.PortResult
 	portCalls []string
@@ -122,6 +131,7 @@ func (f fakeFinder) VersionOf(image, digest string) (registry.Match, error) {
 }
 
 func (f fakeFinder) Description(image string) (string, error) {
+	f.b.hubCalls = append(f.b.hubCalls, image)
 	if f.b.hubErr != nil {
 		return "", f.b.hubErr
 	}
@@ -160,7 +170,7 @@ func newBase(t *testing.T) *env {
 	t.Helper()
 	b := &env{t: t, tmp: t.TempDir(), clock: &clock{t: 1_000_000}, world: fakeworld.New(), minutes: 180,
 		httpCodes: map[string]int{}, ports: map[string][]smoke.PortResult{}, gh: map[string]ghReply{}, ghRel: map[string]ghReply{}, ghGlobal: map[string]ghReply{},
-		ghIssues: map[string]ghReply{}, heads: map[string]int{}}
+		ghIssues: map[string]ghReply{}, heads: map[string]int{}, ghLong: map[string]int{}}
 	b.urlFile = filepath.Join(b.tmp, "notify_url")
 	if err := os.WriteFile(b.urlFile, []byte("https://discord.test/api/webhooks/1/SECRET-TOKEN\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -170,6 +180,14 @@ func newBase(t *testing.T) *env {
 }
 
 func (b *env) log(m string) { b.logs = append(b.logs, m) }
+
+// sleep : rien n'attend pour de vrai. L'horloge n'avance que pour un GitHub qui compte comme le vrai.
+func (b *env) sleep(d time.Duration) {
+	b.sleeps = append(b.sleeps, d)
+	if b.ghLimit {
+		b.clock.t += int64(d / time.Second)
+	}
+}
 
 // port : sonde de port simulée (jamais de vrai réseau).
 func (b *env) port(addr string) smoke.PortResult {
@@ -189,6 +207,15 @@ func (b *env) logtext() string { return strings.Join(b.logs, "\n") }
 
 func (b *env) ghGet(url, token, etag string) (int, any, string) {
 	b.ghCalls = append(b.ghCalls, ghCall{url, token, etag})
+	if b.ghLimit {
+		b.clock.t += 2
+		if b.clock.t >= b.ghStart+3600 {
+			b.ghStart, b.ghCount = b.clock.t, 0
+		}
+		if b.ghCount++; b.ghCount > 60 {
+			return 429, nil, ""
+		}
+	}
 	var rep ghReply
 	var ok bool
 	if strings.HasSuffix(url, "/repos/Bloopps/dockbump/releases/latest") { // l'outil lui-même
@@ -226,9 +253,19 @@ func (b *env) ghGet(url, token, etag string) (int, any, string) {
 	}
 	if repo, _, isIssues := strings.Cut(strings.SplitN(url, "/repos/", 2)[1], "/issues?"); isIssues {
 		rep, ok = b.ghIssues[repo]
-	} else if strings.Contains(url, "/releases?") {
+	} else if _, page, isList := strings.Cut(url, "/releases?per_page="); isList {
 		repo := strings.SplitN(strings.SplitN(url, "/repos/", 2)[1], "/releases", 2)[0]
 		rep, ok = b.ghRel[repo]
+		n, err := strconv.Atoi(page)
+		if err != nil {
+			b.t.Fatalf("adresse inattendue : %s", url)
+		}
+		if most := b.ghLong[repo]; most > 0 && n > most {
+			return github.TooLarge, nil, ""
+		}
+		if list, _ := rep.body.([]any); len(list) > n {
+			rep.body = list[:n]
+		}
 	} else {
 		repo := strings.SplitN(strings.SplitN(url, "/repos/", 2)[1], "/security-advisories", 2)[0]
 		rep, ok = b.gh[repo]
@@ -469,7 +506,7 @@ func (b *env) make(services []M, o ...mk) *Updater {
 		b.t.Fatal(err)
 	}
 	return New(Deps{Cfg: cfg, Run: b.world, Notifier: notifier, State: s, Now: b.clock.now,
-		Sleep: func(d time.Duration) { b.sleeps = append(b.sleeps, d) }, Log: b.log,
+		Sleep: b.sleep, Patient: b.patient, Log: b.log,
 		HTTP: func(url string) int { return b.httpCodes[url] }, Head: b.head, Port: b.port, Minutes: func() int { return b.minutes },
 		NoSave: opt.NoSave, GHGet: b.ghGet, Registry: b.finder(), PageDir: opt.PageDir, DockerConfig: opt.DockerConfig, Tool: b.tool})
 }

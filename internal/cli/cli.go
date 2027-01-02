@@ -63,7 +63,8 @@ type Env struct {
 	// IsTerminal dit si l'entrée standard est un terminal (défaut : ioctl TCGETS).
 	IsTerminal func(io.Reader) bool
 	// PickStacks fait choisir les piles dans une liste à cocher (défaut : au terminal si l'entrée et la sortie en sont
-	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte, errBack s'il revient en arrière.
+	// un ; nil hors terminal : choix par numéros). Renvoie errQuit si l'utilisateur quitte, errBack s'il revient en arrière, errAside s'il
+	// demande à régler le délai de la ligne.
 	PickStacks func(p palette, l *pickList) error
 	// Choose pose une question à réponse unique (défaut : au terminal, comme PickStacks ; nil : par numéro).
 	Choose func(p palette, c *choice) error
@@ -475,7 +476,7 @@ func execute(g globals, cmd string, sub subArgs, env *Env, log func(string)) (in
 	passage, _ := schedule(env)
 	engine := env.NewEngine(updater.Deps{Cfg: l.cfg, Run: runner, Notifier: notifier, State: st, Log: engineLog, NoSave: g.dryRun,
 		Stacks: l.stacks, Skipped: l.skipped, PageDir: filepath.Join(l.paths.StateDir, page.Dir), DockerConfig: l.paths.DockerConfig, Passage: passage,
-		Tool: toolOf(env, l.choices)})
+		Patient: scheduled(env, cmd), Tool: toolOf(env, l.choices)})
 	cycle := func(apply bool, notify bool) (int, error) {
 		code, err := engine.Cycle(apply, sub.names, notify)
 		if v := engine.View(); v != nil {

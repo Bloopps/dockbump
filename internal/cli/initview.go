@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -183,33 +186,119 @@ func (p palette) modeColor(m string) string {
 
 func (p palette) delay(s string) string { return p.accent(s) }
 
-// delayChoices : les délais proposés par init (d les fait tourner dans la liste détaillée) ; tout autre se règle avec edit.
+// delayChoices : les délais proposés par init ; tout autre peut y être saisi (readDelay).
 var delayChoices = []string{"1d", "3d", "7d", "14d"}
 
 const defaultDelay = "3d"
 
-// nextDelay : le délai suivant de delayChoices (3 j → 7 j → 14 j → 1 j).
-func nextDelay(d string) string {
-	i := slices.Index(delayChoices, d)
-	return delayChoices[(i+1)%len(delayChoices)]
-}
-
-// humanDelay : « 1 jour », « 3 jours » ; une autre durée telle quelle.
-func humanDelay(d string) string {
-	if n, ok := strings.CutSuffix(d, "d"); ok {
-		if v, err := strconv.Atoi(n); err == nil {
-			return n + " " + plural(v, "jour", "jours")
+// delayOptions : les délais courants et ceux-ci, du plus court au plus long, chacun une fois.
+func delayOptions(more ...string) []string {
+	out := slices.Clone(delayChoices)
+	for _, d := range more {
+		if !slices.ContainsFunc(out, func(o string) bool { return sameDelay(o, d) }) {
+			out = append(out, d)
 		}
 	}
-	return d
+	slices.SortStableFunc(out, byLength)
+	return out
 }
 
-// shortDelay : « 3 j » pour la colonne de la liste.
-func shortDelay(d string) string {
-	if n, ok := strings.CutSuffix(d, "d"); ok {
-		return n + " j"
+func seconds(d string) int64     { n, _ := textutil.ParseDuration(d); return n }
+func byLength(a, b string) int   { return cmp.Compare(seconds(a), seconds(b)) }
+func sameDelay(a, b string) bool { return seconds(a) == seconds(b) }
+func noDelay(d string) bool      { return seconds(d) == 0 }
+
+// typedDelay : « 5 », « 5 jours », « 12h », « 2 semaines ». Ni minutes, car la vérification passe toutes les heures, ni mois : « 1m » se lirait
+// d'une façon ou de l'autre.
+var typedDelay = regexp.MustCompile(`^([0-9]{1,5})\s*(|d|j|jours?|h|heures?|w|semaines?)$`)
+
+const longestDelay = 365
+
+// readDelay lit une durée saisie, et la rend telle qu'elle s'écrit dans le fichier : « 5d », « 12h », « 0 ». L'erreur se lit telle quelle.
+func readDelay(text string) (string, error) {
+	m := typedDelay.FindStringSubmatch(strings.ToLower(strings.TrimSpace(text)))
+	if m == nil {
+		return "", errors.New("Durée non reconnue. Exemples : 5 jours, 12 heures, 2 semaines.")
 	}
-	return d
+	n, _ := strconv.Atoi(m[1])
+	hours := n * 24
+	switch {
+	case strings.HasPrefix(m[2], "h"):
+		hours = n
+	case m[2] == "w" || strings.HasPrefix(m[2], "s"):
+		hours = n * 7 * 24
+	}
+	switch {
+	case hours > longestDelay*24:
+		return "", fmt.Errorf("Délai trop long : %d jours au plus.", longestDelay)
+	case hours == 0:
+		return "0", nil
+	case hours%24 == 0:
+		return fmt.Sprintf("%dd", hours/24), nil
+	}
+	return fmt.Sprintf("%dh", hours), nil
+}
+
+// typedHours : « 23h-6h », « 22:30-05:00 », « de 23 h à 6 h ».
+var typedHours = regexp.MustCompile(`^(?:de |entre )?` + typedHour + ` ?(?:-|–|à|a|et) ?` + typedHour + `$`)
+
+const typedHour = `([0-9]{1,2})(?::([0-9]{2})| ?h(?:eures?)?(?: ?([0-9]{2}))?)?`
+
+// readHours lit une plage saisie, et la rend telle qu'elle s'écrit dans le fichier : « 23:00-06:00 ». Une heure au moins : la vérification, qui
+// installe, passe une fois par heure ; une plage plus courte pourrait ne jamais la voir passer. L'erreur se lit telle quelle.
+func readHours(text string) (string, error) {
+	m := typedHours.FindStringSubmatch(strings.Join(strings.Fields(strings.ToLower(text)), " "))
+	if m == nil {
+		return "", errors.New("Plage non reconnue. Exemple : 23h-6h.")
+	}
+	at := func(h, m1, m2 string) int { // en minutes ; -1 : cette heure n'existe pas
+		hour, _ := strconv.Atoi(h)
+		minute, _ := strconv.Atoi(m1 + m2)
+		if hour > 24 || minute > 59 || hour == 24 && minute > 0 {
+			return -1
+		}
+		return (hour*60 + minute) % day
+	}
+	from, to := at(m[1], m[2], m[3]), at(m[4], m[5], m[6])
+	switch long := (to - from + day) % day; {
+	case from < 0 || to < 0:
+		return "", errors.New("Cette heure n'existe pas. Exemple : 23h-6h.")
+	case long == 0:
+		return "", errors.New("Le début et la fin sont identiques. Pour installer à tout moment, choisissez « À toute heure ».")
+	case long < 60:
+		return "", errors.New("Plage trop courte : une heure au moins, car la vérification passe une fois par heure.")
+	}
+	return fmt.Sprintf("%02d:%02d-%02d:%02d", from/60, from%60, to/60, to%60), nil
+}
+
+const day = 24 * 60 // en minutes
+
+// humanDelay : « 1 jour », « 12 heures », « Aucun délai ». afterDelay : « après 1 jour », « sans délai ».
+func humanDelay(d string) string {
+	switch n, err := textutil.ParseDuration(d); {
+	case err != nil:
+		return d
+	case n == 0:
+		return "Aucun délai"
+	case n%86400 != 0 && n%3600 == 0:
+		return fmt.Sprintf("%d %s", n/3600, plural(int(n/3600), "heure", "heures"))
+	}
+	return durationText(d)
+}
+
+func afterDelay(d string) string {
+	if noDelay(d) {
+		return "sans délai"
+	}
+	return "après " + humanDelay(d)
+}
+
+// shortDelay : « 3 j », « 12 h », pour la colonne de la liste.
+func shortDelay(d string) string {
+	if n := seconds(d); n > 0 && n%86400 == 0 {
+		return fmt.Sprintf("%d j", n/86400)
+	}
+	return durationText(d)
 }
 
 func (p palette) mark(k check) string {
@@ -311,12 +400,23 @@ func shortReason(excluded string) string {
 
 var missingFile = regexp.MustCompile(`open ([^:\s]+): no such file or directory`)
 
-// shortProblem : un problème de détection en une ligne (fichier absent : son nom).
-func shortProblem(pb string) string {
+// absentFile : le fichier absent dont parle ce problème ; "" : un autre problème.
+func absentFile(pb string) string {
 	if m := missingFile.FindStringSubmatch(pb); m != nil {
-		return filepath.Base(m[1]) + " introuvable"
+		return textutil.CleanText(m[1], 200)
 	}
-	return textutil.CleanText(pb, 70)
+	return ""
+}
+
+// shortProblem : un problème de détection en peu de mots (fichier absent : son nom, et où il est attendu).
+func shortProblem(pb string) string {
+	if file := absentFile(pb); file != "" {
+		if dir, name := filepath.Split(file); dir != "" {
+			return name + " introuvable dans " + filepath.Clean(dir)
+		}
+		return file + " introuvable"
+	}
+	return textutil.CleanText(pb, 200)
 }
 
 func plural(n int, one, many string) string {
@@ -339,10 +439,19 @@ func stacksTable(p palette, cands []*candidate, log func(string)) {
 			note = "   " + p.dim("non suivie : ") + strings.TrimSpace(note)
 		}
 		line := fmt.Sprintf("%*d. %s", numW, i+1, padRight(c.st.Name, width))
-		if p.frame {
-			line, note = fit(line, note, p.room(p.width, 4)), ""
+		pbs := problems(p, c)
+		if !p.frame {
+			for i, pb := range pbs {
+				note += map[bool]string{true: "   ", false: " · "}[i == 0 && note == ""] + pb.style(pb.text)
+			}
+			log(p.bar(strings.TrimRight(line+note, " ")))
+			continue
 		}
-		log(p.bar(strings.TrimRight(line+note, " ")))
+		room := p.room(p.width, 4)
+		log(p.bar(strings.TrimRight(fit(line, note, room), " ")))
+		for _, l := range p.beside(strings.Repeat(" ", numW+2), pbs, room) {
+			log(l)
+		}
 	}
 }
 
@@ -368,18 +477,7 @@ func parseModes(a string, chosen []int) (map[int]string, string, bool) {
 	return out, "", true
 }
 
-// delayChoicesAnd : les délais de byDelay, du plus court au plus long (ceux de delayChoices d'abord).
-func delayChoicesAnd(byDelay map[string][]string) []string {
-	var out []string
-	for _, d := range delayChoices {
-		if byDelay[d] != nil {
-			out = append(out, d)
-		}
-	}
-	for d := range byDelay {
-		if !slices.Contains(out, d) {
-			out = append(out, d)
-		}
-	}
-	return out
+// delaysOf : les délais de ces groupes, du plus court au plus long.
+func delaysOf(groups map[string][]string) []string {
+	return slices.SortedFunc(maps.Keys(groups), func(a, b string) int { return cmp.Or(byLength(a, b), cmp.Compare(a, b)) })
 }

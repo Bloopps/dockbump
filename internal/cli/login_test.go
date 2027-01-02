@@ -188,19 +188,18 @@ func TestLoginAtTheTerminalOffersTheServerConnection(t *testing.T) {
 	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), output())
 	}
-	byUbuntu, byRoot := "Utiliser le compte moi enregistré sur ce serveur par ubuntu", "Utiliser le compte moi enregistré sur ce serveur par root"
-	want := [][]string{{byUbuntu, byRoot, "Saisir un autre jeton", "Annuler"}, {byRoot, "Saisir un autre jeton", "Annuler"}}
+	want := [][]string{{"moi connexion de ubuntu", "moi connexion de root", "Ajouter un compte", "Annuler"}, {"moi", "Ajouter un compte", "Annuler"}}
 	if !reflect.DeepEqual(offers, want) || len(*asked) != 0 {
 		t.Fatalf("choix proposés : %q", offers)
 	}
-	mustHave(t, output(), "Connexion refusée par ghcr.io", "Connexion réussie : l'image d'app est lisible.", "Connexion à ghcr.io enregistrée.")
+	mustHave(t, output(), "Connexion refusée par ghcr.io", "✓ Connexion            ghcr.io, compte moi, vérifiée", "Connexion à ghcr.io enregistrée.")
 	if strings.Contains(output(), "SECRET") {
 		t.Fatal("jeton affiché")
 	}
 	// la connexion en place n'est pas proposée ; annuler ne change rien
 	before, _ := os.ReadFile(r.credsFile())
 	offers, replies = nil, []int{2}
-	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{byUbuntu, "Saisir un autre jeton", "Annuler"}}) {
+	if code := r.run("login", "ghcr.io"); code != 1 || !reflect.DeepEqual(offers, [][]string{{"moi", "Ajouter un compte", "Annuler"}}) {
 		t.Fatalf("code %d, choix %q", code, offers)
 	}
 	if after, _ := os.ReadFile(r.credsFile()); string(after) != string(before) {
@@ -220,7 +219,7 @@ func TestLoginNeverShowsATokenAsTheAccount(t *testing.T) {
 		if code := r.run("init"); code != 0 || r.logged("ghcr.io") != user+":SECRET-bon" {
 			t.Fatalf("%s : code %d\n%s", user, code, r.out)
 		}
-		r.must("1. Utiliser la connexion de ubuntu (déjà enregistrée sur ce serveur)")
+		r.must("1. Compte enregistré\n")
 		r.must("   Connexion            ghcr.io\n")
 		r.mustNot(user)
 		r.noSecret()
@@ -233,12 +232,12 @@ func TestLoginNeverShowsATokenAsTheAccount(t *testing.T) {
 func TestLoginTypedAtTheTerminal(t *testing.T) {
 	r := newRig(t, "[app]\n")
 	r.private = map[string]string{appImage: "moi:SECRET-bon"}
-	// un compte impossible, puis le bon ; un jeton refusé ramène à la question ; la suite laisse le compte vide, puis va au bout
-	asked, output := atTerminal(t, r, []int{0, 0, 0}, "moi:x", "moi", "SECRET-faux", "", "moi", "SECRET-bon")
+	// un compte impossible, puis le bon ; un jeton refusé, puis oublié, est redemandé seul
+	asked, output := atTerminal(t, r, []int{0}, "moi:x", "moi", "SECRET-faux", "", "SECRET-bon")
 	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), output())
 	}
-	if len(*asked) != 9 || !strings.Contains((*asked)[2], "ni espace ni") {
+	if len(*asked) != 6 || !strings.Contains((*asked)[2], "ni espace ni") {
 		t.Fatalf("écrans : %q", *asked)
 	}
 	if strings.Contains(output(), "SECRET") {
@@ -260,18 +259,18 @@ func TestInitNotesPrivateImagesThenAsksOnce(t *testing.T) {
 	r := privateRig(t)
 	r.world[2].Services[0].Image = "ghcr.io/acme/x:2" // deux applications, un seul registre
 	r.private["ghcr.io/acme/x:2"] = "moi:SECRET-bon"
-	r.env.Stdin = lines("", "1", "", "", "", "")
+	r.env.Stdin = lines("", "", "", "", "1", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
 	out := r.out.String()
-	note, first, ask := strings.Index(out, "image privée : connexion à ghcr.io nécessaire"), strings.Index(out, "Numéros, séparés"), strings.Index(out, "◆ Connexion à ghcr.io")
-	if note < 0 || note > first || ask < first || strings.Count(out, "◆ Connexion à") != 1 {
-		t.Fatalf("la mention précède la première question, la connexion la suit, une seule fois :\n%s", out)
+	note, first, ask := strings.Index(out, "image privée : connexion à ghcr.io nécessaire"), strings.Index(out, "Numéros, séparés"), strings.Index(out, "◆ 5/5  Connexion à ghcr.io")
+	if note < 0 || note > first || ask < first || strings.Count(out, "  Connexion à ghcr.io\n") != 1 {
+		t.Fatalf("la mention précède la première question, la connexion est demandée en dernier, une seule fois :\n%s", out)
 	}
-	for _, want := range []string{"dockbump ne peut pas lire les images d'app et d'other : elles sont privées, ou\n",
-		"1. Utiliser le compte moi (enregistré sur ce serveur par ubuntu)", "2. Saisir un autre jeton", "3. Plus tard",
-		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/4  Quand une nouvelle version sort",
+	for _, want := range []string{"Les images d'app et d'other sont privées, ou introuvables sur ghcr.io.", "Quel compte voulez-vous utiliser ?",
+		"1. moi\n", "2. Ajouter un compte\n", "3. Plus tard\n",
+		"Connexion réussie : les images d'app et d'other sont lisibles.", "◆ 2/5  Quand une nouvelle version sort",
 		"   Connexion            ghcr.io, compte moi\n", "Connexion à ghcr.io enregistrée"} {
 		r.must(want)
 	}
@@ -289,10 +288,10 @@ func TestInitCopiesNoCredentialsWithoutAgreement(t *testing.T) {
 		answers []string
 		code    int
 	}{
-		"refus":      {[]string{"init"}, []string{"", "1", "", "", "", "n"}, 1},
-		"abandon":    {[]string{"init"}, []string{"", "1"}, 1},
-		"question":   {[]string{"init"}, []string{""}, 1},
-		"simulation": {[]string{"--dry-run", "init"}, []string{"", "1", "", "", "", ""}, 0},
+		"refus":      {[]string{"init"}, []string{"", "", "", "", "1", "n"}, 1},
+		"abandon":    {[]string{"init"}, []string{"", "", "4", "1"}, 1},
+		"question":   {[]string{"init"}, []string{"", "", "4"}, 1},
+		"simulation": {[]string{"--dry-run", "init"}, []string{"", "", "4", "1"}, 0},
 		"--yes":      {[]string{"init", "--yes"}, nil, 0},
 	} {
 		r := privateRig(t)
@@ -301,7 +300,7 @@ func TestInitCopiesNoCredentialsWithoutAgreement(t *testing.T) {
 			t.Fatalf("%s : code %d, enregistré %q\n%s", name, code, r.logged("ghcr.io"), r.out)
 		}
 		if name == "--yes" {
-			r.mustNot("◆ Connexion à")
+			r.mustNot("  Connexion à ghcr.io\n")
 			r.must("ghcr.io, à configurer plus tard")
 			r.must("dockbump login ghcr.io")
 		}
@@ -311,20 +310,22 @@ func TestInitCopiesNoCredentialsWithoutAgreement(t *testing.T) {
 
 func TestInitLoginLeftForLaterBlocksNothingAndComesBack(t *testing.T) {
 	r := privateRig(t)
-	r.env.Stdin = lines("", "3", "", "", "", "")
+	r.env.Stdin = lines("", "", "", "", "3", "")
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "" || !strings.Contains(r.read(), "[app]") {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), r.out)
 	}
 	r.must("ghcr.io, à configurer plus tard")
 	r.must("dockbump login ghcr.io")
 	r.fresh()
-	r.env.Stdin = lines("1", "", "n") // init relancé : la connexion, puis ce qui restait (notifications, page)
+	r.env.Stdin = lines("4", "1") // init relancé : ce qui restait (comment être prévenu), puis la connexion
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), r.out)
 	}
+	r.must("◆ 1/3  Comment vous prévenir ?")
+	r.must("◆ 2/2  Connexion à ghcr.io")
 	r.must("Connexion à ghcr.io enregistrée")
 	r.fresh()
-	r.env.Stdin = lines("", "n")
+	r.env.Stdin = lines("4")
 	r.run("init")
 	r.mustNot("Connexion à")
 }
@@ -332,10 +333,13 @@ func TestInitLoginLeftForLaterBlocksNothingAndComesBack(t *testing.T) {
 // Réglages gardés, programme réinstallé, puis abandon au milieu des questions : l'installation reste, aucune connexion n'est copiée.
 func TestInitAgainAbandonedCopiesNoCredentials(t *testing.T) {
 	r := privateRig(t)
+	r.world[2].Services[0].Image = "registre.exemple.fr/x:2" // un second registre : il reste une question après la première connexion
+	r.private["registre.exemple.fr/x:2"] = "moi:SECRET-bon"
 	os.MkdirAll(r.cfgDir, 0o755)
-	r.writeCfg("[app]\n")
-	r.env.Stdin = lines("o", "1")
+	r.writeCfg("[app]\n\n[other]\n")
+	r.env.Stdin = lines("o", "n", "4", "1")
 	r.run("init")
+	r.must("◆ 4/4  Connexion à registre.exemple.fr")
 	r.must("Connexion réussie")
 	r.must("Programme installé")
 	if r.logged("ghcr.io") != "" {
@@ -343,7 +347,7 @@ func TestInitAgainAbandonedCopiesNoCredentials(t *testing.T) {
 	}
 }
 
-// Sans image privée choisie, init garde ses quatre questions ; un registre muet ne bloque rien.
+// Sans image privée choisie, init garde ses autres questions ; un registre muet ne bloque rien.
 func TestInitAsksNoLoginWhenNoneIsNeeded(t *testing.T) {
 	for name, c := range map[string]struct {
 		prepare func(*rig)
@@ -370,7 +374,62 @@ func TestInitAsksNoLoginWhenNoneIsNeeded(t *testing.T) {
 		if noted := strings.Contains(r.out.String(), "image privée"); noted != (name == "pas choisie") {
 			t.Fatalf("%s : mention %v\n%s", name, noted, r.out)
 		}
-		r.must("◆ 4/4  Activer la page web ?")
+		r.must("◆ 4/4  Notifications")
+	}
+}
+
+// Une application ignorée ne sera pas annoncée : init ne demande rien pour elle, ni la première fois, ni relancé. login, lui, reste possible.
+func TestInitAsksNoLoginForAnIgnoredApplication(t *testing.T) {
+	r := privateRig(t)
+	r.env.Stdin = lines("", "3", "1=manual", "4", "")
+	if code := r.run("init"); code != 0 || !strings.Contains(r.read(), "[app]\nmode = \"manual\"\n") {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	r.must("connexion à ghcr.io nécessaire") // la liste la signale : le mode n'est pas encore choisi
+	r.must("   Ignorer              app\n")
+	r.mustNot("Connexion")
+	r.mustNot("dockbump login")
+	for _, cfg := range []string{"[app]\nmode = \"manual\"\n", "[app]\n\n[app.web]\nmode = \"manual\"\n"} {
+		r.writeCfg(cfg)
+		r.fresh()
+		r.env.Stdin = lines("4")
+		r.run("init")
+		r.mustNot("Connexion")
+	}
+	r.fresh()
+	r.env.Stdin = lines("moi", "SECRET-bon")
+	if code := r.run("login", "ghcr.io"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
+		t.Fatalf("login : code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), r.out)
+	}
+	r = privateRig(t)
+	if code := r.run("init", "--yes", "--mode", "manual"); code != 0 {
+		t.Fatalf("code %d\n%s", code, r.out)
+	}
+	r.mustNot("Connexion")
+}
+
+// Entrée passe toutes les questions, même celle d'un registre pour lequel le serveur ne connaît aucun compte ; un compte connu, lui, est
+// proposé d'avance.
+func TestInitEnterPassesEveryQuestion(t *testing.T) {
+	r := privateRig(t)
+	r.vars["SUDO_USER"] = ""
+	recap, _ := r.recap(turn{qApps, nothing}, turn{qMode, enter(0)}, turn{qTell, enter(byMessage)}, turn{qAlert, enterText("")}, turn{qConnect, enter(1)}, turn{qRecap, enter(0)})
+	mustHave(t, recap, "Connexion ghcr.io, à configurer plus tard")
+	if r.logged("ghcr.io") != "" || r.webhook() != "" || slices.Contains(r.docker.mutated, enablePage) {
+		t.Fatalf("enregistré %q, adresse %q, %v", r.logged("ghcr.io"), r.webhook(), r.docker.mutated)
+	}
+	r = privateRig(t)
+	r.recap(turn{qApps, nothing}, turn{qMode, enter(0)}, turn{qTell, enter(byMessage)}, turn{qAlert, enterText("")}, turn{qConnect, enter(0)}, turn{qRecap, enter(0)})
+	if r.logged("ghcr.io") != "moi:SECRET-bon" {
+		t.Fatalf("le compte du serveur est proposé d'avance : enregistré %q", r.logged("ghcr.io"))
+	}
+	r = newRig(t, "[app]\n") // login : on vient pour se connecter, un compte est demandé d'avance
+	r.private = map[string]string{appImage: "moi:SECRET-bon"}
+	var first *choice
+	atTerminal(t, r, nil)
+	r.env.Choose = func(_ palette, c *choice) error { first = c; return errQuit }
+	if r.run("login", "ghcr.io"); first == nil || first.opts[first.cur].label != "Ajouter un compte" {
+		t.Fatalf("login : %+v", first)
 	}
 }
 
@@ -514,7 +573,7 @@ func TestNoLoginForAnImageThatComesFromNoRegistry(t *testing.T) {
 	r.world[2].Services[0].Image = "ghcr.io/acme/x:dev"
 	r.private["ghcr.io/acme/x:dev"] = ""
 	r.docker.reply["docker image inspect --format {{json .Identity}} ghcr.io/acme/x:dev"] = dockerx.Result{Out: built}
-	r.env.Stdin = lines("", "1", "", "", "", "")
+	r.env.Stdin = lines("", "", "", "", "1", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}

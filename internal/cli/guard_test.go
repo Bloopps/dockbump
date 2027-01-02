@@ -209,7 +209,7 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 		stacksTable(pal, cands, log)
 		r.env.IsTerminal = func(io.Reader) bool { return true }
 		r.env.ReadHidden = func(string) (string, error) { return "", nil }
-		if _, err := st.askAlert(); err != nil {
+		if err := st.alertQuestion(); err != nil {
 			t.Fatal(err)
 		}
 		_ = st.agree("Récapitulatif", "Installer ?", st.recap([]*candidate{cands[0], cands[2]}, "3d", "02:00-05:00", true))
@@ -219,8 +219,8 @@ func TestInitScreensFitTheTerminal(t *testing.T) {
 				t.Errorf("%d colonnes : ligne de %d : %q", w, visible(l), l)
 			}
 		}
-		l := newPickList(pickCands(), defaultDelay)
-		keys(l, "m") // le délai ne se règle qu'en automatique
+		l := newPickList(groupedCands(), defaultDelay)
+		keys(l, " ") // le délai ne se règle qu'en automatique
 		screen := strings.Join(l.lines(palette{}, w), "\n")
 		for _, k := range pickKeys {
 			if !strings.Contains(screen, k) {
@@ -251,5 +251,22 @@ func TestLegacyChoicesNeverFollowOrInstallMore(t *testing.T) {
 	}
 	if got := initText(cands, "2026-12-22", "3d", "", ""); !strings.HasSuffix(got, "\n[duo]\nmode = \"notify\"\nignorer = [\"api\"]\n") {
 		t.Fatalf("fichier :\n%s", got)
+	}
+}
+
+// Seul le minuteur peut attendre la fin de l'heure de GitHub : à la main, la commande répond tout de suite.
+func TestOnlyTheTimerMayWaitForGitHub(t *testing.T) {
+	r := newRig(t, "[app]\n")
+	_, deps := r.record()
+	for _, id := range []string{"", "abc"} {
+		for _, cmd := range []string{"run", "check"} {
+			r.vars["INVOCATION_ID"] = id
+			if rc := r.run(cmd); rc != 0 {
+				t.Fatalf("%s : code %d", cmd, rc)
+			}
+			if deps.Patient != (id != "") {
+				t.Errorf("%s, INVOCATION_ID=%q : patient %v", cmd, id, deps.Patient)
+			}
+		}
 	}
 }

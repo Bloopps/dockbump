@@ -1,8 +1,9 @@
 package sources
 
 import (
+	"errors"
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 )
 
@@ -20,6 +21,12 @@ func TestGitHubRepo(t *testing.T) {
 		"https://github.com/-bad/r":                    "",
 		"https://github.com/o/..":                      "",
 		"":                                             "",
+		// pages de GitHub, pas des comptes
+		"https://github.com/user-attachments/assets/0a1b": "",
+		"https://github.com/Sponsors/acme":                "",
+		"https://github.com/orgs/acme/packages":           "",
+		"https://github.com/acme/apps":                    "acme/apps",
+		"https://github.com/starsky/topics":               "starsky/topics",
 	} {
 		got, ok := GitHubRepo(in)
 		if got != want || ok != (want != "") {
@@ -50,58 +57,53 @@ func TestCandidatesOrderAndDedup(t *testing.T) {
 	if len(Candidates(nil, "traefik:v3", "")) != 0 {
 		t.Error("aucune source : aucun candidat")
 	}
+	// des images jointes et un lien de parrainage ne prennent pas la place du dépôt
+	hub = "https://github.com/user-attachments/assets/1 https://github.com/user-attachments/files/2 https://github.com/sponsors/acme " +
+		"https://github.com/topics/docker https://github.com/acme/app"
+	if got := Candidates(nil, "acme/app", hub); !reflect.DeepEqual(got, []Candidate{{"acme/app", FromHub}}) {
+		t.Errorf("obtenu %+v", got)
+	}
 }
 
-// fakeGH : GitHub simulé. releases : dépôt -> étiquettes de release (nil : dépôt absent). renamed : ancien -> nouveau.
+// fakeGH : GitHub simulé. releases : dépôt -> étiquettes, la plus récente d'abord (absent : dépôt inconnu). renamed : ancien -> nouveau nom.
 type fakeGH struct {
 	releases map[string][]string
 	renamed  map[string]string
-	down     bool // panne : toute requête renvoie fail
-	fail     int  // code renvoyé en panne (0 : réseau)
-	calls    []string
+	page     int      // longueur d'une liste (0 : sans limite)
+	err      error    // panne : rien ne répond
+	calls    []string // « dépôt » : ses dernières releases ; « dépôt@étiquette » : une seule
 }
 
-func (f *fakeGH) get(path string) (int, any) {
-	f.calls = append(f.calls, path)
-	if f.down {
-		return f.fail, nil
-	}
-	rest := strings.TrimPrefix(path, "/repos/")
-	parts := strings.SplitN(rest, "/", 3)
-	repo := parts[0] + "/" + parts[1]
-	canon := repo
+func (f *fakeGH) canon(repo string) string {
 	if n, ok := f.renamed[repo]; ok {
-		canon = n
+		return n
 	}
-	tags, ok := f.releases[canon]
-	if !ok {
-		return 404, nil
+	return repo
+}
+
+func (f *fakeGH) Latest(repo string) (Listing, error) {
+	f.calls = append(f.calls, repo)
+	l := Listing{Repo: f.canon(repo)}
+	l.Tags = f.releases[l.Repo]
+	if f.page > 0 && len(l.Tags) >= f.page {
+		l.Tags, l.More = l.Tags[:f.page], true
 	}
-	url := func(tag string) any {
-		return map[string]any{"html_url": "https://github.com/" + canon + "/releases/tag/" + tag, "tag_name": tag}
+	return l, f.err
+}
+
+func (f *fakeGH) Tagged(repo, tag string) (string, error) {
+	f.calls = append(f.calls, repo+"@"+tag)
+	if repo = f.canon(repo); slices.Contains(f.releases[repo], tag) {
+		return repo, f.err
 	}
-	if tag, isTag := strings.CutPrefix(parts[2], "releases/tags/"); isTag {
-		for _, t := range tags {
-			if t == tag {
-				return 200, url(t)
-			}
-		}
-		return 404, nil
-	}
-	if strings.HasPrefix(parts[2], "releases?") {
-		if len(tags) == 0 {
-			return 200, []any{}
-		}
-		return 200, []any{url(tags[0])}
-	}
-	return 404, nil
+	return "", f.err
 }
 
 // Le dépôt d'empaquetage (aucune release) est écarté ; celui qui publie la release de la version est certain.
 func TestResolve_PackagingRepoSkippedProductRepoCertain(t *testing.T) {
 	f := &fakeGH{releases: map[string][]string{"acme/app-docker": {}, "acme/app": {"v2.11.7", "v2.11.6"}}}
 	cands := []Candidate{{"acme/app-docker", FromOCILabel}, {"acme/app", FromHub}}
-	r, err := Resolve(f.get, "example/autre:1", cands, "2.11.7")
+	r, err := Resolve(f, "example/autre:1", cands, "2.11.7")
 	if err != nil || r.Repo != "acme/app" || r.Level != Certain || r.Source != FromHub || len(r.Others) != 0 {
 		t.Fatalf("obtenu %+v, %v", r, err)
 	}
@@ -109,13 +111,53 @@ func TestResolve_PackagingRepoSkippedProductRepoCertain(t *testing.T) {
 
 func TestResolve_TagFormsAndRename(t *testing.T) {
 	f := &fakeGH{releases: map[string][]string{"new-owner/app": {"3.2.0"}}, renamed: map[string]string{"old/app": "new-owner/app"}}
-	r, err := Resolve(f.get, "example/autre:1", []Candidate{{"old/app", FromOCILabel}}, "v3.2.0")
+	r, err := Resolve(f, "example/autre:1", []Candidate{{"old/app", FromOCILabel}}, "v3.2.0")
 	if err != nil || r.Repo != "new-owner/app" || r.Level != Certain {
 		t.Fatalf("obtenu %+v, %v (renommage suivi, « v3.2.0 » trouvé sous « 3.2.0 »)", r, err)
 	}
-	want := []string{"/repos/old/app/releases/tags/v3.2.0", "/repos/old/app/releases/tags/3.2.0"}
-	if !reflect.DeepEqual(f.calls, want) {
-		t.Errorf("requêtes %v", f.calls)
+	if !reflect.DeepEqual(f.calls, []string{"old/app"}) {
+		t.Errorf("la liste suffit : %v", f.calls)
+	}
+}
+
+// Une version plus ancienne que la liste est cherchée par son étiquette, sous le nom actuel du dépôt. Une liste complète, elle, répond à tout.
+func TestResolve_OldVersionIsAskedByItsTag(t *testing.T) {
+	for _, c := range []struct {
+		name, version string
+		page          int
+		level         Level
+		calls         []string
+	}{
+		{"dans la liste", "2.1.0", 2, Certain, []string{"old/app"}},
+		{"plus ancienne que la liste", "1.0.0", 2, Certain, []string{"old/app", "new/app@1.0.0", "new/app@v1.0.0"}},
+		{"jamais publiée", "9.9.9", 2, Probable, []string{"old/app", "new/app@9.9.9", "new/app@v9.9.9"}},
+		{"jamais publiée, liste complète", "9.9.9", 9, Probable, []string{"old/app"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeGH{releases: map[string][]string{"new/app": {"v2.1.0", "v2.0.0", "v1.0.0"}}, renamed: map[string]string{"old/app": "new/app"}, page: c.page}
+			r, err := Resolve(f, "example/autre:1", []Candidate{{"old/app", FromOCILabel}}, c.version)
+			if err != nil || r.Repo != "new/app" || r.Level != c.level {
+				t.Fatalf("obtenu %+v, %v", r, err)
+			}
+			if !reflect.DeepEqual(f.calls, c.calls) {
+				t.Errorf("demandes %v, attendu %v", f.calls, c.calls)
+			}
+		})
+	}
+}
+
+// unread : un dépôt dont la liste est trop longue pour être lue.
+type unread struct{ fakeGH }
+
+func (f *unread) Latest(repo string) (Listing, error) { return Listing{Repo: repo, More: true}, nil }
+
+func TestResolve_UnreadableListStillCounts(t *testing.T) {
+	for version, level := range map[string]Level{"1.0.0": Certain, "9.9.9": Probable, "": Probable} {
+		f := &unread{fakeGH{releases: map[string][]string{"acme/app": {"v1.0.0"}}}}
+		r, err := Resolve(f, "example/autre:1", []Candidate{{"acme/app", FromOCILabel}}, version)
+		if err != nil || r.Repo != "acme/app" || r.Level != level {
+			t.Errorf("version %q : obtenu %+v, %v", version, r, err)
+		}
 	}
 }
 
@@ -124,20 +166,25 @@ func TestResolve_ProbableWhenVersionUnknownOrUnmatched(t *testing.T) {
 	f := &fakeGH{releases: map[string][]string{"a/empty": {}, "a/app": {"1.0.0"}}}
 	cands := []Candidate{{"a/missing", FromOCILabel}, {"a/empty", FromGHCR}, {"a/app", FromHub}}
 	for _, version := range []string{"", "9.9.9"} {
-		r, err := Resolve(f.get, "example/autre:1", cands, version)
+		r, err := Resolve(f, "example/autre:1", cands, version)
 		if err != nil || r.Repo != "a/app" || r.Level != Probable {
 			t.Fatalf("version %q : obtenu %+v, %v", version, r, err)
 		}
+	}
+	// sans version, la recherche s'arrête au premier dépôt utilisable
+	f.calls = nil
+	if r, _ := Resolve(f, "example/autre:1", append([]Candidate{{"a/app", FromOCILabel}}, cands...), ""); r.Source != FromOCILabel || len(f.calls) != 1 {
+		t.Errorf("obtenu %+v, demandes %v", r, f.calls)
 	}
 }
 
 func TestResolve_NoneWithoutValidCandidate(t *testing.T) {
 	f := &fakeGH{releases: map[string][]string{"a/empty": {}}}
-	r, err := Resolve(f.get, "example/autre:1", []Candidate{{"a/missing", FromOCILabel}, {"a/empty", FromHub}}, "1.0.0")
+	r, err := Resolve(f, "example/autre:1", []Candidate{{"a/missing", FromOCILabel}, {"a/empty", FromHub}}, "1.0.0")
 	if err != nil || r.Repo != "" || r.Level != None {
 		t.Fatalf("obtenu %+v, %v", r, err)
 	}
-	if r, _ := Resolve(f.get, "example/autre:1", nil, "1.0.0"); r.Level != None {
+	if r, _ := Resolve(f, "example/autre:1", nil, "1.0.0"); r.Level != None {
 		t.Fatalf("aucun candidat : %+v", r)
 	}
 }
@@ -145,7 +192,7 @@ func TestResolve_NoneWithoutValidCandidate(t *testing.T) {
 // Deux candidats publient la release de la version : le premier est retenu, mais seulement « probable ».
 func TestResolve_AmbiguousIsOnlyProbable(t *testing.T) {
 	f := &fakeGH{releases: map[string][]string{"wrap/app": {"1.2.3"}, "upstream/app": {"v1.2.3"}}}
-	r, err := Resolve(f.get, "example/autre:1", []Candidate{{"wrap/app", FromOCILabel}, {"upstream/app", FromHub}}, "1.2.3")
+	r, err := Resolve(f, "example/autre:1", []Candidate{{"wrap/app", FromOCILabel}, {"upstream/app", FromHub}}, "1.2.3")
 	if err != nil || r.Repo != "wrap/app" || r.Level != Probable || !reflect.DeepEqual(r.Others, []string{"upstream/app"}) {
 		t.Fatalf("obtenu %+v, %v", r, err)
 	}
@@ -173,7 +220,7 @@ func TestResolve_TheRepoNamedLikeTheImageWinsAmongItsSiblings(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeGH{releases: map[string][]string{"Acme/server": {"1.4.0"}, "Acme/agent": {"1.4.0"}, "upstream/agent": {"1.4.0"}}}
-			r, err := Resolve(f.get, c.image, c.cands, "1.4.0")
+			r, err := Resolve(f, c.image, c.cands, "1.4.0")
 			level := Certain
 			if len(c.others) > 0 {
 				level = Probable
@@ -185,23 +232,40 @@ func TestResolve_TheRepoNamedLikeTheImageWinsAmongItsSiblings(t *testing.T) {
 	}
 	// le nom ne suffit pas : sans la release de la version, rien n'est certain
 	f := &fakeGH{releases: map[string][]string{"Acme/server": {"1.4.0"}, "Acme/agent": {"1.3.0"}}}
-	if r, err := Resolve(f.get, "acme/agent", []Candidate{server, agent}, "1.4.0"); err != nil || r.Repo != "Acme/server" {
+	if r, err := Resolve(f, "acme/agent", []Candidate{server, agent}, "1.4.0"); err != nil || r.Repo != "Acme/server" {
 		t.Fatalf("seul le serveur publie cette version : %+v, %v", r, err)
 	}
 }
 
-// Une panne (réseau, limite de débit) n'est pas une réponse : erreur, à réessayer.
+// Une panne n'est pas une réponse : elle est rendue telle quelle, sans rien retenir.
 func TestResolve_OutageIsAnError(t *testing.T) {
-	for _, code := range []int{0, 403, 429, 500} {
-		f := &fakeGH{down: true, fail: code}
-		r, err := Resolve(f.get, "example/autre:1", []Candidate{{"a/app", FromOCILabel}}, "1.0.0")
-		if err == nil || !reflect.DeepEqual(r, Result{}) {
-			t.Fatalf("code %d : obtenu %+v, %v", code, r, err)
-		}
-		if _, err := Resolve(f.get, "example/autre:1", []Candidate{{"a/app", FromOCILabel}}, ""); err == nil {
-			t.Fatalf("code %d (version inconnue) : erreur attendue", code)
+	down := errors.New("GitHub ne répond pas")
+	for _, version := range []string{"1.0.0", ""} {
+		r, err := Resolve(&fakeGH{err: down}, "example/autre:1", []Candidate{{"a/app", FromOCILabel}}, version)
+		if !errors.Is(err, down) || !reflect.DeepEqual(r, Result{}) {
+			t.Fatalf("version %q : obtenu %+v, %v", version, r, err)
 		}
 	}
+	// même si un premier candidat était déjà confirmé : le second aurait pu l'être aussi
+	f := &half{fakeGH{releases: map[string][]string{"a/app": {"1.0.0"}}, err: down}}
+	if r, err := Resolve(f, "example/autre:1", []Candidate{{"a/app", FromOCILabel}, {"b/app", FromHub}}, "1.0.0"); !errors.Is(err, down) || r.Repo != "" {
+		t.Fatalf("obtenu %+v, %v", r, err)
+	}
+	// ni quand seule la demande par étiquette échoue
+	if r, err := Resolve(&unread{fakeGH{err: down}}, "example/autre:1", []Candidate{{"a/app", FromOCILabel}}, "1.0.0"); !errors.Is(err, down) || r.Repo != "" {
+		t.Fatalf("obtenu %+v, %v", r, err)
+	}
+}
+
+// half : GitHub tombe après la première liste.
+type half struct{ fakeGH }
+
+func (f *half) Latest(repo string) (Listing, error) {
+	l, err := f.fakeGH.Latest(repo)
+	if len(f.calls) == 1 {
+		return l, nil
+	}
+	return Listing{}, err
 }
 
 func TestTagForms(t *testing.T) {
@@ -222,7 +286,7 @@ func TestTagForms(t *testing.T) {
 // Une image de variante (`-alpine`) est confirmée par la release du numéro seul.
 func TestResolve_VariantSuffixConfirmedByCoreRelease(t *testing.T) {
 	gh := &fakeGH{releases: map[string][]string{"o/agent": {"v0.21.2"}}}
-	r, err := Resolve(gh.get, "example/autre:1", []Candidate{{"o/agent", FromOCILabel}}, "0.21.2-alpine")
+	r, err := Resolve(gh, "example/autre:1", []Candidate{{"o/agent", FromOCILabel}}, "0.21.2-alpine")
 	if err != nil || r.Level != Certain || r.Repo != "o/agent" {
 		t.Fatalf("obtenu %+v, %v", r, err)
 	}

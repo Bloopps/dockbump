@@ -73,12 +73,9 @@ func (a *pageApp) turn() [2]int64 {
 // pageSnapshot compose l'instantané d'un passage complet.
 func (u *Updater) pageSnapshot(cmd string, start int64, exit int, evals []*Eval) *page.Snapshot {
 	snap := &page.Snapshot{Schema: page.Schema, Start: start, End: u.now(), Cmd: cmd, Exit: exit, Apps: []page.App{}}
-	if snap.Timer = u.pageTimer(); snap.Timer != nil {
-		snap.Timer.Mode = u.passage
-	}
 	c := &composer{u: u, runs: u.passage != "check"}
-	if snap.Timer != nil && snap.Timer.Next > u.now() {
-		c.next = snap.Timer.Next
+	if snap.Timer, c.pace = u.pageTimer(); snap.Timer != nil {
+		snap.Timer.Mode = u.passage
 	}
 	u.lastEvals = evals
 	apps := c.apps(evals)
@@ -91,7 +88,7 @@ func (u *Updater) pageSnapshot(cmd string, start int64, exit int, evals []*Eval)
 			snap.Apps = append(snap.Apps, a.out)
 		}
 	}
-	snap.Verdict = verdict(apps)
+	snap.Verdict = c.headline(apps)
 	snap.Plan = plan(apps)
 	snap.Off = u.off(apps, evals)
 	snap.Settings = c.settings(apps)

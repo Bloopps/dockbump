@@ -32,9 +32,24 @@ func keys(l *pickList, ks ...string) int {
 	return r
 }
 
+// wait appuie sur d, qui demande un délai pour la ligne, et y répond.
+func wait(t *testing.T, l *pickList, d string) {
+	t.Helper()
+	if r := l.key("d"); r != keyAside {
+		t.Fatalf("d doit demander le délai (%d)", r)
+	}
+	l.visibleItems()[l.cur].setDelay(d, l.def)
+}
+
+// eachList : la liste détaillée comme init la montre, avec les applications suivies seulement.
+func eachList(cands []*candidate, def string) *pickList {
+	return &pickList{rows: newPickList(cands, def).rows, def: def, title: "Réglages par application", label: "Réglages"}
+}
+
 // Par défaut : tout ce qui a un service à suivre est coché, en notify ; le reste n'est pas dans la liste.
 func TestPickListDefaultsAndKeys(t *testing.T) {
 	l := newPickList(pickCands(), defaultDelay)
+	l.simple = true
 	if len(l.rows) != 2 || len(l.other) != 1 || l.other[0].st.Name != "dbonly" {
 		t.Fatalf("lignes : %d cochables, %d autres", len(l.rows), len(l.other))
 	}
@@ -46,22 +61,14 @@ func TestPickListDefaultsAndKeys(t *testing.T) {
 	if keys(l, "\r") != keyDone {
 		t.Fatal("Entrée valide")
 	}
-	// flèches (avec retour au début), Espace, m (auto seulement par m), a (tout / rien)
+	// flèches (avec retour au début), Espace, a (tout / rien) ; ni mode ni délai dans cette liste
 	keys(l, "\x1b[B", " ")
 	if l.cur != 1 || l.rows[1].chosen {
 		t.Fatalf("Espace sur edge : cur %d, coché %v", l.cur, l.rows[1].chosen)
 	}
-	keys(l, "m")
-	if !l.rows[1].chosen || l.rows[1].mode != "notify" {
-		t.Fatal("m sur une ligne décochée la coche, sans changer le mode")
-	}
-	keys(l, "m")
-	if l.rows[1].mode != "auto" {
-		t.Fatalf("m : %s", l.rows[1].mode)
-	}
-	keys(l, "m", "m")
-	if l.rows[1].mode != "notify" {
-		t.Fatalf("m fait le tour : %s", l.rows[1].mode)
+	keys(l, "m", "M", "d", "D")
+	if l.rows[1].chosen || l.rows[1].mode != "notify" || l.rows[1].delay != "" {
+		t.Fatalf("m et d sont pour l'autre liste : %+v", *l.rows[1])
 	}
 	keys(l, "\x1b[B")
 	if l.cur != 0 {
@@ -71,9 +78,9 @@ func TestPickListDefaultsAndKeys(t *testing.T) {
 	if l.cur != 1 {
 		t.Fatal("flèche haut depuis la première : la dernière")
 	}
-	keys(l, "a")
+	keys(l, "a", "a")
 	if l.rows[0].chosen || l.rows[1].chosen {
-		t.Fatal("a : tout était coché, tout est décoché")
+		t.Fatal("a : tout est coché, puis tout est décoché")
 	}
 	keys(l, "a")
 	if !l.rows[0].chosen || !l.rows[1].chosen {
@@ -89,28 +96,46 @@ func TestPickListDefaultsAndKeys(t *testing.T) {
 	}
 }
 
-func TestPickListScreen(t *testing.T) {
-	l := newPickList(pickCands(), defaultDelay)
-	keys(l, "\x1b[B", "m")
-	got := strings.Join(l.lines(palette{}, 0), "\n")
-	for _, want := range []string{
-		" │  ↑↓ naviguer · Espace cocher · → services · m mode · d délai",
-		" │    [x] app        1 service    Prévenir           non suivi : db (base sans version précise)",
-		" │  > [x] edge       1 service    Installer   3 j",
-		" │  Ne peuvent pas être suivies :\n │        dbonly     base sans version précise",
-		" │  2 applications sélectionnées · 1 en installation automatique",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("%q absent de :\n%s", want, got)
+// La liste détaillée ne répète pas la première question : Espace passe de « Prévenir » à « Installer » et revient, rien ne s'y décoche.
+func TestPickListModes(t *testing.T) {
+	l := eachList(pickCands(), defaultDelay)
+	app, edge := l.rows[0], l.rows[1]
+	if keys(l, "\x1b[B", " "); edge.mode != "auto" || app.mode != "notify" {
+		t.Fatalf("Espace : app %s, edge %s", app.mode, edge.mode)
+	}
+	if keys(l, "m"); edge.mode != "notify" { // m, comme dans edit
+		t.Fatalf("de nouveau : %s", edge.mode)
+	}
+	keys(l, "x", "a", "A", "\x1b[C")
+	for _, c := range l.rows {
+		if !c.chosen || c.mode != "notify" || c.open {
+			t.Fatalf("x, a et → ne font rien ici : %+v", *c)
 		}
+	}
+	edge.mode = "manual" // repris de la version 0.1 : montré tel quel, puis « Prévenir »
+	if screen := strings.Join(l.lines(palette{}, 0), "\n"); !strings.Contains(screen, "> edge     Ignorer") {
+		t.Fatalf("liste :\n%s", screen)
+	}
+	if keys(l, " "); edge.mode != "notify" || keys(l, "\r") != keyDone {
+		t.Fatalf("mode %s", edge.mode)
+	}
+}
+
+func TestPickListScreen(t *testing.T) {
+	l := eachList(pickCands(), defaultDelay)
+	l.back = true
+	keys(l, "\x1b[B", " ")
+	got := strings.Join(l.lines(palette{flat: true}, 0), "\n")
+	want := " ◆ Réglages par application\n\n     app      Prévenir\n   > edge     Installer   3 j\n\n   2 applications, dont 1 en installation automatique\n" +
+		"   ↑↓ naviguer · Espace changer · d délai · Entrée valider · Échap retour · q quitter"
+	if got != want { // rien de ce que la première liste a déjà dit : ni cases, ni services, ni ce qui n'est pas suivi
+		t.Errorf("liste détaillée :\n%s\nattendu :\n%s", got, want)
 	}
 	simple := newPickList(pickCands(), defaultDelay) // d'abord : suivre ou non, rien d'autre
 	simple.simple, simple.title = true, "1/4  Applications à suivre"
-	if keys(simple, "m", "d", "\x1b[C", "\x1b[B", " "); simple.rows[0].mode != "notify" || simple.rows[0].delay != "" || simple.rows[1].chosen {
-		t.Errorf("liste simple : %+v", simple.rows[0])
-	}
+	keys(simple, "\x1b[C", "\x1b[B", " ")
 	got = strings.Join(simple.lines(palette{flat: true}, 0), "\n")
-	want := " ◆ 1/4  Applications à suivre\n\n     [x] app        non suivi : db (base sans version précise)\n   > [ ] edge\n\n   Ne peuvent pas être suivies :\n         dbonly     base sans version précise\n\n" +
+	want = " ◆ 1/4  Applications à suivre\n\n     [x] app      non suivi : db (base sans version précise)\n   > [ ] edge\n\n   Ne peuvent pas être suivies\n     Base sans version précise   dbonly\n\n" +
 		"   1 application sélectionnée\n   ↑↓ naviguer · Espace cocher · a tout cocher · Entrée valider · q quitter"
 	if got != want {
 		t.Errorf("liste simple :\n%s\nattendu :\n%s", got, want)
@@ -155,8 +180,8 @@ func TestInitWithTheChecklist(t *testing.T) {
 			if len(l.rows) != 2 || len(l.other) != 0 {
 				t.Errorf("la liste détaillée ne montre que les applications choisies : %d", len(l.rows))
 			}
-			keys(l, "\x1b[B", "m") // edge en auto
-		}, 2, 0, 1)
+			keys(l, "\x1b[B", " ") // edge en auto
+		}, 2, 0, byNothing)
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -164,7 +189,7 @@ func TestInitWithTheChecklist(t *testing.T) {
 	if got := r.read(); !strings.HasSuffix(got, initMid+"[app]\nmode = \"notify\"\n\n[edge]\nmode = \"auto\"\n") {
 		t.Fatalf("fichier :\n%s", got)
 	}
-	if len(*asked) != 3 { // le délai se règle dans la liste détaillée ; mode, heures, page
+	if len(*asked) != 3 { // le délai se règle dans la liste détaillée ; mode, heures, comment être prévenu
 		t.Fatalf("questions : %q", *asked)
 	}
 	r.must("Installer            après 3 jours : edge")
@@ -221,7 +246,7 @@ func TestInitLeavesAServiceOutFromTheFirstList(t *testing.T) {
 		if got := l.answer(); got != "edge, boutique (hors migrate)" {
 			t.Errorf("réponse : %q", got)
 		}
-	}, nil, 0, 1) // tout prévenir, pas de page
+	}, nil, 0, byNothing)
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -262,43 +287,51 @@ func groupedCands() []*candidate {
 	})
 }
 
-// → ouvre une pile de plusieurs services ; les services liés (même image) sont une seule sous-ligne ; Espace et m
-// règlent un service à part ; ← referme et ramène le curseur sur la pile.
+// → ouvre une pile de plusieurs services ; les services liés (même image) sont une seule sous-ligne ; ← referme et ramène le curseur sur la
+// pile. Espace suit ou non un service dans la première liste, change son mode dans l'autre, qui ne montre que ce qui est suivi.
 func TestPickListServices(t *testing.T) {
 	cands := groupedCands()
-	tl := cands[1]
+	edge, tl := cands[0], cands[1]
 	if len(tl.subs) != 2 || strings.Join(tl.subs[0].names, "+") != "migrate" || strings.Join(tl.subs[1].names, "+") != "web+admin" {
 		t.Fatalf("sous-lignes : %+v", tl.subs)
 	}
-	l := newPickList(cands, defaultDelay)
-	keys(l, "\x1b[C")
-	if cands[0].open {
-		t.Fatal("une pile d'un seul service ne s'ouvre pas")
-	}
-	keys(l, "\x1b[B", "\x1b[C")
-	if !tl.open || len(l.visibleItems()) != 4 {
-		t.Fatalf("ouverte : %v, %d lignes", tl.open, len(l.visibleItems()))
-	}
-	keys(l, "\x1b[B", " ", "\x1b[B", "m") // migrate non suivi ; web+admin en auto
-	if tl.subs[0].follow || tl.subs[1].mode != "auto" {
-		t.Fatalf("réglages : %+v %+v", *tl.subs[0], *tl.subs[1])
-	}
-	screen := strings.Join(l.lines(palette{}, 0), "\n")
-	for _, want := range []string{"[x] boutique ▾", "    [ ] migrate", "non suivi", "> " + "    [x] web + admin", "auto", "même image : mis à jour ensemble"} {
-		if !strings.Contains(screen, want) {
-			t.Errorf("%q absent de :\n%s", want, screen)
+	screen := func(l *pickList) string { return strings.Join(l.lines(palette{flat: true}, 0), "\n") }
+	first, each := newPickList(cands, defaultDelay), eachList(cands, defaultDelay)
+	first.simple = true
+	for _, l := range []*pickList{first, each} {
+		keys(l, "\x1b[C")
+		if edge.open {
+			t.Fatal("une pile d'un seul service ne s'ouvre pas")
+		}
+		keys(l, "\x1b[B", "\x1b[C")
+		if !tl.open || len(l.visibleItems()) != 4 {
+			t.Fatalf("ouverte : %v, %d lignes", tl.open, len(l.visibleItems()))
+		}
+		keys(l, "\x1b[B", "\x1b[D")
+		if tl.open || l.visibleItems()[l.cur].c != tl || l.visibleItems()[l.cur].sub != nil {
+			t.Fatal("← referme et revient sur la pile")
 		}
 	}
-	keys(l, "m", "m") // auto → manual → notify = mode de la pile : plus de réglage à part
-	if tl.subs[1].mode != "" {
-		t.Fatalf("revenu au mode de la pile : %q", tl.subs[1].mode)
+	keys(each, "\x1b[C", "\x1b[B", "\x1b[B", " ") // web+admin en auto
+	if tl.subs[1].mode != "auto" || tl.subs[0].mode != "" || tl.mode != "notify" {
+		t.Fatalf("réglages : %+v %+v", *tl.subs[0], *tl.subs[1])
 	}
-	keys(l, "m", "\x1b[D")
-	if tl.open || l.visibleItems()[l.cur].c != tl || l.visibleItems()[l.cur].sub != nil {
-		t.Fatal("← referme et revient sur la pile")
+	mustHave(t, screen(each), "     boutique ▾      Prévenir\n       migrate       Prévenir\n   >   web + admin   Installer   3 j     même image : mis à jour ensemble\n")
+	keys(each, "\x1b[D")
+	mustHave(t, screen(each), "   > boutique ▸      Prévenir            réglages par service (→)\n", "dont 1 en installation automatique")
+	keys(each, " ") // la pile aussi : le service n'a plus rien de différent
+	mustHave(t, screen(each), "   > boutique ▸      Installer   3 j\n")
+	keys(each, " ", "\x1b[C", "\x1b[B", "\x1b[B", " ") // revenu au mode de la pile : plus de réglage à part
+	if tl.subs[1].mode != "" || tl.mode != "notify" {
+		t.Fatalf("pile %q, service %q", tl.mode, tl.subs[1].mode)
 	}
-	if !strings.Contains(strings.Join(l.lines(palette{}, 0), "\n"), "réglages par service (→)") {
-		t.Fatal("une pile fermée dit qu'elle a des réglages par service")
+	keys(each, "\x1b[D")
+	keys(first, "\x1b[C", "\x1b[B", " ") // migrate laissé de côté : l'autre liste ne le montre plus, et n'a rien à ouvrir
+	if got := screen(each); strings.Contains(got, "migrate") || strings.Contains(got, "▸") || strings.Contains(got, "→") || len(each.visibleItems()) != 2 {
+		t.Fatalf("un seul service suivi :\n%s", got)
+	}
+	if mustHave(t, screen(first), "   >     [ ] migrate"); tl.subs[0].follow {
+		t.Fatal("migrate n'est plus suivi")
 	}
 	// tout décoché dans une pile cochée : elle ne suit rien, elle n'est pas écrite
 	tl.subs[1].follow = false
@@ -306,8 +339,8 @@ func TestPickListServices(t *testing.T) {
 		t.Fatal("aucun service suivi")
 	}
 	// suivre un service d'une pile décochée : la pile est cochée, avec ce seul service
-	l = newPickList(groupedCands(), defaultDelay)
-	tl = l.rows[1]
+	l := newPickList(groupedCands(), defaultDelay)
+	l.simple, tl = true, l.rows[1]
 	keys(l, "\x1b[B", " ", "\x1b[C", "\x1b[B", " ")
 	if !tl.chosen || !tl.subs[0].follow || tl.subs[1].follow {
 		t.Fatalf("pile %v, %+v %+v", tl.chosen, *tl.subs[0], *tl.subs[1])
@@ -321,7 +354,9 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 	for _, c := range groupedCands() {
 		r.world = append(r.world, c.st)
 	}
-	r.screens(func(*pickList) {}, func(l *pickList) { keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ", "\x1b[B", "m") }, 2, 0, 1)
+	r.world[1].Services = append(r.world[1].Services, stackSvc("boutique", "cron", "ghcr.io/x/c:1"))
+	r.screens(func(l *pickList) { keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ") }, // migrate laissé de côté
+		func(l *pickList) { keys(l, "\x1b[B", "\x1b[C", "\x1b[B", " ") }, 2, 0, byNothing) // web + admin en auto
 	r.env.Stdin = lines("", "")
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -334,7 +369,7 @@ func TestInitWritesPerServiceChoices(t *testing.T) {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
 	r.must("✓ Réglages enregistrés")
-	r.must("Installer            après 3 jours : boutique/web,")
+	r.must("   Prévenir             edge, boutique\n   Installer            après 3 jours : boutique/web, boutique/admin\n")
 	r.must("Services non suivis  boutique/migrate\n")
 }
 
@@ -372,43 +407,58 @@ func TestSplitKeys(t *testing.T) {
 }
 
 // d fait tourner le délai de la ligne (3 j → 7 j → 14 j → 1 j) ; revenu à celui du dessus, plus de réglage à part.
-// Sans installation automatique, le délai n'est ni montré ni réglable.
+// Sans installation automatique, le délai n'est ni montré ni réglable, et celui qui avait été choisi est oublié.
 func TestPickListDelay(t *testing.T) {
 	cands := groupedCands()
 	edge, tl := cands[0], cands[1]
-	l := newPickList(cands, "3d")
+	l := eachList(cands, "3d")
 	screen := func() string { return strings.Join(l.lines(palette{}, 100), "\n") }
-	keys(l, "d")
-	if s := screen(); edge.delay != "" || strings.Contains(s, "3 j") || strings.Contains(s, "d délai") {
+	if s := screen(); l.key("d") != keyContinue || edge.delay != "" || strings.Contains(s, "3 j") || strings.Contains(s, "d délai") {
 		t.Fatalf("« Prévenir » : aucun délai (%q)\n%s", edge.delay, s)
 	}
-	keys(l, "m")
+	keys(l, " ")
 	if s := screen(); strings.Count(s, "3 j") != 1 || !strings.Contains(s, "d délai") {
 		t.Fatalf("en automatique :\n%s", s)
 	}
-	keys(l, "d")
-	if edge.delay != "7d" {
-		t.Fatalf("d : %q", edge.delay)
+	wait(t, l, "7d")
+	if edge.delay != "7d" || !strings.Contains(screen(), "7 j") {
+		t.Fatalf("7 jours : %q", edge.delay)
 	}
-	keys(l, "d", "d")
-	if edge.delay != "1d" {
-		t.Fatalf("d ×3 : %q", edge.delay)
+	wait(t, l, "12h")
+	if edge.delay != "12h" || !strings.Contains(screen(), "12 h") {
+		t.Fatalf("12 heures : %q", edge.delay)
 	}
-	keys(l, "d")
+	wait(t, l, "3d")
 	if edge.delay != "" {
 		t.Fatalf("revenu au délai commun : %q", edge.delay)
 	}
-	keys(l, " ", "d")
-	if edge.chosen || edge.delay != "" {
-		t.Fatalf("d sur une ligne décochée ne fait rien : %v %q", edge.chosen, edge.delay)
+	wait(t, l, "7d")
+	keys(l, " ")
+	if edge.delay != "" || strings.Contains(initText(cands, "2026-01-01", "3d", "", ""), "7d") {
+		t.Fatalf("« Prévenir » de nouveau : le délai est oublié, à l'écran comme dans le fichier : %q", edge.delay)
 	}
-	keys(l, " ", "\x1b[B", "m", "d", "\x1b[C", "\x1b[B", "d")
+	keys(l, "\x1b[B", " ")
+	wait(t, l, "7d")
+	keys(l, "\x1b[C", "\x1b[B")
+	wait(t, l, "14d")
 	if tl.delay != "7d" || tl.subs[0].delay != "14d" {
 		t.Fatalf("pile %q, service %q", tl.delay, tl.subs[0].delay)
 	}
-	keys(l, "d", "d", "d")
+	mustHave(t, screen(), "boutique ▾      Installer   7 j", "  migrate       Installer   14 j", "  web + admin   Installer   7 j")
+	wait(t, l, "7d")
 	if tl.subs[0].delay != "" {
 		t.Fatalf("service revenu au délai de la pile : %q", tl.subs[0].delay)
+	}
+	// un service reste en automatique quand sa pile revient à « Prévenir » : il garde le délai de la pile, montré sur sa seule ligne
+	wait(t, l, "14d")
+	keys(l, "\x1b[B", " ", " ")
+	tl.subs[1].mode = "auto"
+	keys(l, "\x1b[A", "\x1b[A", " ")
+	if tl.mode != "notify" || tl.delay != "7d" || tl.subs[0].delay != "" {
+		t.Fatalf("pile %q %q, migrate %q", tl.mode, tl.delay, tl.subs[0].delay)
+	}
+	if s := screen(); strings.Count(s, "7 j") != 1 || strings.Contains(s, "d délai") {
+		t.Fatalf("le délai est à côté du service seulement :\n%s", s)
 	}
 }
 
@@ -426,8 +476,13 @@ func TestInitWritesDelays(t *testing.T) {
 		if l.def != "7d" {
 			t.Errorf("délai commun de la liste : %q", l.def)
 		}
-		keys(l, "m", "d", "\x1b[B", "m", "\x1b[C", "\x1b[B", "d", "\x1b[B", "d", "d")
-	}, 2, 0, 1)
+		keys(l, " ")
+		wait(t, l, "14d")
+		keys(l, "\x1b[B", " ", "\x1b[C", "\x1b[B")
+		wait(t, l, "14d")
+		keys(l, "\x1b[B")
+		wait(t, l, "1d")
+	}, 2, 0, byNothing)
 	if code := r.run("init", "--delai", "7d"); code != 0 {
 		t.Fatalf("code %d\n%s", code, r.out)
 	}
@@ -439,10 +494,10 @@ func TestInitWritesDelays(t *testing.T) {
 	if _, err := r.env.LoadChoices(r.cfg); err != nil {
 		t.Fatalf("le fichier écrit doit se relire : %v", err)
 	}
-	r.must("   Autre délai          1 jour : boutique/web, boutique/admin\n   Autre délai          14 jours : edge, boutique/migrate\n")
+	r.must("   Installer            après 1 jour : boutique/web, boutique/admin\n                        après 7 jours : boutique\n                        après 14 jours : edge, boutique/migrate\n")
 
 	r = newInitRig(t) // tout en auto : le délai est demandé, et peut être changé
-	asked := r.screens(func(*pickList) {}, nil, 1, 0, 0, 1)
+	asked := r.screens(func(*pickList) {}, nil, 1, 0, 0, byNothing)
 	r.env.Stdin = lines("", "")
 	r.run("init")
 	if got := r.read(); !strings.Contains(got, "\ndelai = \"1d\"\n") || strings.Count(got, "mode = \"auto\"") != 3 {
@@ -462,7 +517,7 @@ func TestInitWritesDelays(t *testing.T) {
 // --delai remplace la question ; une durée illisible est refusée avant tout.
 func TestInitDelayFlag(t *testing.T) {
 	r := newInitRig(t)
-	asked := r.screens(func(*pickList) {}, nil, 1, 0, 1) // mode, heures, page : pas de question sur le délai
+	asked := r.screens(func(*pickList) {}, nil, 1, 0, byNothing) // mode, heures, comment être prévenu : pas de question sur le délai
 	r.env.Stdin = lines("", "")
 	if code := r.run("init", "--delai", "1d"); code != 0 || len(*asked) != 3 {
 		t.Fatalf("code %d\n%s", code, r.out)
@@ -490,28 +545,36 @@ func TestPickListScrollsWhenTallerThanTheTerminal(t *testing.T) {
 		name := fmt.Sprintf("pile%02d", i)
 		sts = append(sts, &stacks.Stack{Name: name, Services: []*stacks.Service{stackSvc(name, "web", "nginx:1")}})
 	}
-	l := newPickList(describeCandidates(sts), defaultDelay)
-	l.height = 12
-	for _, down := range []int{0, 10, 19} {
-		l.cur = down
-		got := l.lines(palette{}, 0)
-		text := strings.Join(got, "\n")
-		if len(got) > l.height-1 {
-			t.Errorf("curseur %d : %d lignes pour un terminal de %d", down, len(got), l.height)
+	first, each := newPickList(describeCandidates(sts), defaultDelay), eachList(describeCandidates(sts), defaultDelay)
+	first.simple = true
+	for _, c := range []struct {
+		l                      *pickList
+		title, row, total, end string
+	}{
+		{first, "◆ Applications à suivre", "> [x] pile%02d", "20 applications sélectionnées", "✓ pile00, pile01, "},
+		{each, "◆ Réglages par application", "> pile%02d", "20 applications, aucune en installation automatique", "✓ 20 applications, aucune en installation automatique"},
+	} {
+		l := c.l
+		l.height = 12
+		for _, down := range []int{0, 10, 19} {
+			l.cur = down
+			got := l.lines(palette{}, 0)
+			text := strings.Join(got, "\n")
+			if len(got) > l.height-1 {
+				t.Errorf("curseur %d : %d lignes pour un terminal de %d", down, len(got), l.height)
+			}
+			mustHave(t, text, fmt.Sprintf(c.row, down), c.title, c.total)
+			if (down > 0) != strings.Contains(text, "│  ↑ ") || (down < 19) != strings.Contains(text, "│  ↓ ") {
+				t.Errorf("curseur %d : repères ↑ ↓ :\n%s", down, text)
+			}
 		}
-		if !strings.Contains(text, fmt.Sprintf("> [x] pile%02d", down)) || !strings.Contains(text, "◆ Applications à suivre") || !strings.Contains(text, "20 applications sélectionnées") {
-			t.Errorf("curseur %d : titre, ligne du curseur et total attendus :\n%s", down, text)
+		l.cur = -1
+		if got := strings.Join(l.lines(palette{}, 0), "\n"); !strings.HasPrefix(got, " "+c.title+"\n │  "+c.end) {
+			t.Fatalf("écran final :\n%s", got)
 		}
-		if (down > 0) != strings.Contains(text, "│  ↑ ") || (down < 19) != strings.Contains(text, "│  ↓ ") {
-			t.Errorf("curseur %d : repères ↑ ↓ :\n%s", down, text)
+		l.height, l.cur = 0, 10
+		if len(l.lines(palette{}, 0)) < 20 {
+			t.Fatal("hauteur inconnue : pas de défilement")
 		}
-	}
-	l.cur = -1
-	if got := strings.Join(l.lines(palette{}, 0), "\n"); got != " ◆ Applications à suivre\n │  ✓ 20 applications, aucune en installation automatique" {
-		t.Fatalf("écran final :\n%s", got)
-	}
-	l.height, l.cur = 0, 10
-	if len(l.lines(palette{}, 0)) < 20 {
-		t.Fatal("hauteur inconnue : pas de défilement")
 	}
 }

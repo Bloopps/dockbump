@@ -83,6 +83,7 @@ type rig struct {
 	vars                  map[string]string
 	private               map[string]string // registre fictif : image -> « compte:jeton » qui la lit ; absente : publique ; "" : introuvable
 	silent                map[string]bool   // image dont le registre ne répond pas
+	steps                 []string          // plays : les écrans montrés, avec leur numéro
 }
 
 type fakeRegistry func(image string) (bool, error)

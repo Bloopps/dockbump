@@ -73,7 +73,7 @@ func TestPageTool_AutoSaysWhenItWillBeInstalledThenThatItIsDone(t *testing.T) {
 		auto | 0.2.0 → 0.2.1 | S'installe {dans 259200} · {heure 259200}
 		Notes : 0.2.1<Bloopps/dockbump/releases/tag/v0.2.1>`)
 	if got := planText(s); got != "dockbump 0.2.0 → 0.2.1 dans 259200" {
-		t.Errorf("frise : %s", got)
+		t.Errorf("installations prévues : %s", got)
 	}
 	r.clock.days(3.1)
 	r.voit(r.look(false), "dockbump", `

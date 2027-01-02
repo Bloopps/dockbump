@@ -46,8 +46,8 @@ sudo chmod +x /usr/local/sbin/dockbump
 sudo dockbump init
 ```
 
-`init` vous pose quatre questions : les applications à suivre, le traitement des nouvelles versions, l'adresse de notification, et l'activation
-de la page web. Il affiche un récapitulatif avant d'installer, et ne met rien à jour. Les notifications et la page peuvent être
+`init` vous pose trois questions : les applications à suivre, le traitement des nouvelles versions, et la façon de vous prévenir (par un message,
+sur une page web, ou les deux). Il affiche un récapitulatif avant d'installer, et ne met rien à jour. Les notifications et la page peuvent être
 configurées plus tard : relancez `sudo dockbump init`. Si une application choisie utilise des images privées, il propose aussi de se connecter
 à leur registre.
 

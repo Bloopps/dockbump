@@ -17,6 +17,10 @@ const (
 	MaxReleasesBody = 8 << 20
 )
 
+// TooLarge est le code rendu quand la réponse dépasse la limite de lecture. Ce n'est pas une panne : GitHub répond, et une demande plus
+// courte peut passer.
+const TooLarge = http.StatusRequestEntityTooLarge
+
 // GetFunc est la requête injectée dans le cœur : (code HTTP, contenu JSON décodé, ETag). Code 0 si le réseau échoue
 // ou si la réponse est illisible.
 type GetFunc func(url, token, etag string) (code int, body any, newEtag string)
@@ -62,8 +66,11 @@ func Get(url, token, etag string) (int, any, string) {
 	}
 	// limite+1 octets : un corps trop grand est un échec (jamais un JSON tronqué que l'on tenterait de lire)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || int64(len(raw)) > limit {
+	if err != nil {
 		return 0, nil, ""
+	}
+	if int64(len(raw)) > limit {
+		return TooLarge, nil, ""
 	}
 	var body any
 	dec := json.NewDecoder(bytes.NewReader(raw))

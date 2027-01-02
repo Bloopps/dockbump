@@ -108,13 +108,12 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		oldUnits = append(oldUnits, u.name)
 	}
 	ck := &checker{run: run, euid: env.Euid(), cfgPath: p.Config, paths: p, tool: env.RegistryTool(run), unitDir: env.UnitDir,
-		binary: env.InstallBin, getenv: env.Getenv, dial: env.Dial, trusted: env.CheckTrusted, oldUnits: oldUnits}
+		binary: env.InstallBin, getenv: env.Getenv, dial: env.Dial, trusted: env.CheckTrusted, oldUnits: oldUnits, noUnits: sub.flags["--no-install"]}
 	ck.pass, _ = schedule(env)
-	checks := ck.all(sub.flags["--skip-checks"])
 	pal := newPalette(env)
 	if sub.flags["--check"] { // le détail, ligne par ligne, pour le dépannage
 		log("Contrôle de l'installation. Rien n'est modifié.")
-		blocked, warned := printChecks(checks, log)
+		blocked, warned := printChecks(ck.all(sub.flags["--skip-checks"]), log)
 		if blocked+warned == 0 {
 			log(pal.success("Aucun problème détecté."))
 			return 0, nil
@@ -128,7 +127,9 @@ func initCmd(env *Env, g globals, sub subArgs, log func(string)) (int, error) {
 		log(" " + pal.strong("dockbump") + pal.dim(" · installation"))
 	}
 	log("")
-	if !sub.flags["--no-install"] {
+	done := s.busy("Contrôle du serveur…")
+	checks := ck.all(sub.flags["--skip-checks"])
+	if done(); !sub.flags["--no-install"] {
 		s.steps, s.reload = installPlan(env, p)
 	}
 	if can, _ := writableDir(filepath.Dir(p.Config)); env.Euid() != 0 && !g.dryRun && (len(s.steps) > 0 || !can) {
@@ -230,6 +231,8 @@ func (s *setup) askStacks(l *pickList) error {
 
 // askEach : le réglage de chaque application, par numéro, hors terminal.
 func (s *setup) askEach(cands []*candidate) error {
+	s.log(s.pal.title(s.step().numbered("Réglages par application"), ""))
+	s.log("")
 	var picked []int
 	for i, c := range cands {
 		if c.following() {
@@ -238,15 +241,15 @@ func (s *setup) askEach(cands []*candidate) error {
 		}
 	}
 	s.log("")
-	s.log(s.pal.bar("notify : prévenir ; auto : installer automatiquement ; manual : ignorer."))
+	s.log(s.pal.bar("notify : prévenir ; auto : installer automatiquement."))
 	for {
-		a, err := s.pr.ask("   Votre choix, par exemple 2=auto, 5=manual (Entrée : prévenir partout) : ")
+		a, err := s.pr.ask("   Votre choix, par exemple 2=auto, 5=auto (Entrée : prévenir partout) : ")
 		if err != nil {
 			return err
 		}
 		modes, all, ok := parseModes(a, picked)
 		if !ok {
-			s.log("   Réponse non valide. Exemple : 2=auto, 5=manual")
+			s.log("   Réponse non valide. Exemple : 2=auto, 5=auto")
 			continue
 		}
 		for _, i := range picked {

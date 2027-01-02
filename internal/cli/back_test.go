@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,16 +18,17 @@ import (
 
 // Revenir en arrière dans init : Échap ramène à la question précédente, sa réponse proposée d'avance.
 
-// turn : un écran attendu, par son titre, et ce qu'on y fait : un int (le choix), enter (Entrée, sur la réponse attendue), une string
-// (la saisie), une func(*pickList), ou goBack (Échap).
+// turn : un écran attendu, par son titre, et ce qu'on y fait : un int (le choix), enter ou enterText (Entrée, sur la réponse attendue), une
+// string (la saisie), une func(*pickList), ou goBack (Échap).
 type turn struct {
 	title string
 	do    any
 }
 
 type (
-	enter  int
-	goBack struct{}
+	enter     int
+	enterText string
+	goBack    struct{}
 )
 
 // plays joue ces écrans dans l'ordre, au terminal, et rend de quoi lire l'écran à la fin.
@@ -46,12 +48,16 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 	})
 	r.env.Stdout = f
 	r.env.IsTerminal = func(io.Reader) bool { return true }
-	steps := map[string]progress{} // une question garde son numéro
+	var last progress
+	dropped := 0 // l'adresse des messages, annoncée avec la question d'avant, que la réponse a pu retirer
 	next := func(title string, step progress, back bool) any {
-		if old, seen := steps[title]; seen && old != step {
-			t.Errorf("%q : numéro %v, puis %v", title, old, step)
+		if r.steps = append(r.steps, title+" "+step.String()); title == qRecap {
+			if left := last.total - last.n; left != 0 && left != dropped { // toutes les questions annoncées ont été posées
+				t.Errorf("dernière question avant le récapitulatif : %v", last)
+			}
+		} else if last = step; step.total > 0 && (step.n < 1 || step.n > step.total) {
+			t.Errorf("%q : numéro %v", title, step)
 		}
-		steps[title] = step
 		if len(turns) == 0 {
 			t.Errorf("écran en trop : %q", title)
 			return nil
@@ -64,6 +70,12 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 		}
 		if _, ok := x.do.(goBack); ok && !back {
 			t.Errorf("%q : Échap n'y est pas proposé", title)
+		}
+		if title != qRecap {
+			dropped = 0
+		}
+		if title == qTell && (x.do == byPage || x.do == byNothing) {
+			dropped = 1
 		}
 		return x.do
 	}
@@ -78,6 +90,12 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 		switch do := next(l.title, l.step, l.back).(type) {
 		case goBack:
 			return errBack
+		case func(*pickList) int:
+			if do(l) == keyAside {
+				return errAside
+			}
+			l.cur = -1
+			return left(l.lines(p, 100))
 		case func(*pickList):
 			do(l)
 			l.cur = -1
@@ -105,8 +123,20 @@ func (r *rig) plays(turns ...turn) (screen func() string) {
 		switch do := next(in.title, in.step, in.back).(type) {
 		case goBack:
 			return errBack
+		case enterText:
+			if in.buf != string(do) {
+				t.Errorf("%q : %q proposé, attendu %q", in.title, in.buf, do)
+			}
+			in.done = true
+			return left(in.lines(p, 100))
 		case string:
-			in.buf, in.done = do, true
+			if in.dial == nil {
+				in.buf = do
+			} else {
+				dialed(in.dial, do)
+				in.buf = in.dial.text()
+			}
+			in.done = true
 			return left(in.lines(p, 100))
 		}
 		return errQuit
@@ -159,6 +189,7 @@ const (
 	qEach    = "Réglages par application"
 	qDelay   = "Délai avant l'installation automatique"
 	qHours   = "À quel moment installer ?"
+	qTell    = "Comment vous prévenir ?"
 	qAlert   = "Notifications"
 	qPage    = "Activer la page web ?"
 	qRecap   = "Récapitulatif"
@@ -175,8 +206,8 @@ func TestInitGoesBackToEachQuestion(t *testing.T) {
 			}
 			keys(l, "\x1b[B", "\x1b[B", " ") // other décochée
 		}},
-		turn{qMode, 1}, turn{qDelay, 3}, turn{qHours, 1}, turn{qAlert, url}, turn{qPage, goBack{}},
-		turn{qAlert, ""}, turn{qPage, goBack{}}, turn{qAlert, goBack{}}, turn{qHours, goBack{}}, turn{qDelay, goBack{}}, turn{qMode, goBack{}}, // jusqu'au début
+		turn{qMode, 1}, turn{qDelay, 3}, turn{qHours, 1}, turn{qTell, byMessage}, turn{qAlert, url}, turn{qRecap, goBack{}},
+		turn{qAlert, ""}, turn{qRecap, goBack{}}, turn{qAlert, goBack{}}, turn{qTell, goBack{}}, turn{qHours, goBack{}}, turn{qDelay, goBack{}}, turn{qMode, goBack{}}, // jusqu'au début
 		turn{qApps, func(l *pickList) {
 			if got := l.answer(); got != "app, edge" || l.back {
 				t.Errorf("le premier choix est gardé : %q", got)
@@ -184,9 +215,10 @@ func TestInitGoesBackToEachQuestion(t *testing.T) {
 			keys(l, "\x1b[B", "\x1b[B", " ")
 		}},
 		turn{qMode, enter(1)}, turn{qDelay, enter(3)}, turn{qHours, enter(1)}, // chaque réponse est proposée d'avance
-		turn{qAlert, goBack{}}, turn{qHours, goBack{}}, turn{qDelay, goBack{}},
-		turn{qMode, 0}, turn{qAlert, goBack{}}, turn{qMode, enter(0)}, // sans installation automatique, ni délai ni heures
-		turn{qAlert, ""}, turn{qPage, 0}, turn{qRecap, goBack{}}, turn{qPage, enter(0)}, turn{qRecap, 0})
+		turn{qTell, goBack{}}, turn{qHours, goBack{}}, turn{qDelay, goBack{}},
+		turn{qMode, 0}, turn{qTell, goBack{}}, turn{qMode, enter(0)}, // sans installation automatique, ni délai ni heures
+		turn{qTell, enter(byMessage)}, turn{qAlert, goBack{}}, turn{qTell, byBoth}, turn{qAlert, ""}, turn{qRecap, goBack{}}, turn{qAlert, goBack{}},
+		turn{qTell, enter(byBoth)}, turn{qAlert, ""}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, screen())
 	}
@@ -201,7 +233,7 @@ func TestInitGoesBackToEachQuestion(t *testing.T) {
 		t.Fatal("page demandée")
 	}
 	got := screen()
-	for _, l := range []string{"✓ Applications  ", "✓ Nouvelles versions  ", "✓ Notifications  ", "✓ Page web  "} {
+	for _, l := range []string{"✓ Applications  ", "✓ Nouvelles versions  ", "✓ Pour vous prévenir  ", "✓ Notifications  "} {
 		if strings.Count(got, l) != 1 {
 			t.Errorf("%q : %d fois\n%s", l, strings.Count(got, l), got)
 		}
@@ -211,7 +243,7 @@ func TestInitGoesBackToEachQuestion(t *testing.T) {
 			t.Errorf("%q devait être effacé\n%s", l, got)
 		}
 	}
-	mustHave(t, got, "✓ Applications         app, edge, other", "✓ Notifications        adresse conservée")
+	mustHave(t, got, "✓ Applications         app, edge, other", "✓ Pour vous prévenir   Par un message et sur une page web\n", "✓ Notifications        adresse conservée")
 }
 
 // « auto » ne vient que d'un choix : une réponse abandonnée n'en laisse rien, mais ce qui a été réglé application par application se retrouve.
@@ -231,11 +263,12 @@ func TestInitGoingBackKeepsThePerApplicationSettings(t *testing.T) {
 	screen := r.plays(turn{qApps, func(*pickList) {}}, turn{qMode, 1}, turn{qDelay, goBack{}}, turn{qMode, 2},
 		turn{qEach, func(l *pickList) {
 			modes("notify notify notify")(l)
-			keys(l, "\x1b[B", "m", "d") // edge en auto, 7 jours
+			keys(l, "\x1b[B", " ") // edge en auto, 7 jours
+			wait(t, l, "7d")
 		}},
 		turn{qHours, goBack{}}, turn{qEach, modes("notify auto7d notify")}, turn{qHours, goBack{}}, turn{qEach, goBack{}},
-		turn{qMode, 0}, turn{qAlert, goBack{}}, turn{qMode, 1}, turn{qDelay, 0}, turn{qHours, goBack{}}, turn{qDelay, goBack{}},
-		turn{qMode, 2}, turn{qEach, modes("notify auto7d notify")}, turn{qHours, 1}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+		turn{qMode, 0}, turn{qTell, goBack{}}, turn{qMode, 1}, turn{qDelay, 0}, turn{qHours, goBack{}}, turn{qDelay, goBack{}},
+		turn{qMode, 2}, turn{qEach, modes("notify auto7d notify")}, turn{qHours, 1}, turn{qTell, byNothing}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, screen())
 	}
@@ -248,8 +281,8 @@ func TestInitGoingBackKeepsThePerApplicationSettings(t *testing.T) {
 // Un délai réglé pour une application, puis abandonné, ne vaut plus quand tout s'installe automatiquement.
 func TestInitGoingBackDropsAnAbandonedDelay(t *testing.T) {
 	r := newInitRig(t)
-	screen := r.plays(turn{qApps, func(*pickList) {}}, turn{qMode, 2}, turn{qEach, func(l *pickList) { keys(l, "m", "d", "d", "d") }}, // app : 1 jour
-		turn{qHours, goBack{}}, turn{qEach, goBack{}}, turn{qMode, 1}, turn{qDelay, 2}, turn{qHours, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+	screen := r.plays(turn{qApps, func(*pickList) {}}, turn{qMode, 2}, turn{qEach, func(l *pickList) { keys(l, " "); wait(t, l, "1d") }}, // app : 1 jour
+		turn{qHours, goBack{}}, turn{qEach, goBack{}}, turn{qMode, 1}, turn{qDelay, 2}, turn{qHours, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 {
 		t.Fatalf("code %d\n%s", code, screen())
 	}
@@ -258,13 +291,31 @@ func TestInitGoingBackDropsAnAbandonedDelay(t *testing.T) {
 	}
 }
 
+// Une adresse saisie puis abandonnée n'est pas enregistrée ; elle est reprise si l'on choisit de nouveau un message.
+func TestInitGoingBackDropsAnAbandonedAddress(t *testing.T) {
+	url, hits := hookServer(t)
+	back := []turn{{qApps, nothing}, {qMode, 0}, {qTell, byMessage}, {qAlert, url}, {qRecap, goBack{}}, {qAlert, goBack{}}, {qTell, byPage}}
+	r := newInitRig(t)
+	screen := r.plays(append(slices.Clone(back), turn{qRecap, 0})...)
+	if code := r.run("init"); code != 0 || r.webhook() != "" || !slices.Contains(r.docker.mutated, enablePage) || strings.Contains(screen(), "✓ Notifications") {
+		t.Fatalf("code %d, adresse %q, %v\n%s", code, r.webhook(), r.docker.mutated, screen())
+	}
+	r = newInitRig(t)
+	screen = r.plays(append(slices.Clone(back), turn{qRecap, goBack{}}, turn{qTell, byMessage}, turn{qAlert, ""}, turn{qRecap, 0})...)
+	if code := r.run("init"); code != 0 || r.webhook() != url+"\n" || slices.Contains(r.docker.mutated, enablePage) {
+		t.Fatalf("code %d, adresse %q, %v\n%s", code, r.webhook(), r.docker.mutated, screen())
+	}
+	if len(*hits) != 2 {
+		t.Fatalf("un seul message de test à chaque fois : %v", *hits)
+	}
+}
+
 func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	r := privateRig(t)
-	nothing := func(*pickList) {}
-	screen := r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{qMode, goBack{}}, turn{qConnect, enter(0)}, turn{qMode, goBack{}},
-		turn{qConnect, 2}, turn{qMode, goBack{}}, turn{qConnect, enter(2)}, turn{qMode, goBack{}}, turn{qConnect, goBack{}},
+	screen := r.plays(turn{qApps, nothing}, turn{qMode, 0}, turn{qTell, byNothing}, turn{qConnect, 0}, turn{qRecap, goBack{}}, turn{qConnect, enter(0)}, turn{qRecap, goBack{}},
+		turn{qConnect, 2}, turn{qRecap, goBack{}}, turn{qConnect, enter(2)}, turn{qRecap, goBack{}}, turn{qConnect, goBack{}}, turn{qTell, goBack{}}, turn{qMode, goBack{}},
 		turn{qApps, func(l *pickList) { keys(l, " ") }}, // app décochée : plus de connexion à demander
-		turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+		turn{qMode, 0}, turn{qTell, byNothing}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "" || strings.Contains(screen(), "ghcr.io") {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
 	}
@@ -272,27 +323,69 @@ func TestInitGoesBackToARegistryConnection(t *testing.T) {
 	r = privateRig(t)
 	r.vars["SUDO_USER"] = "" // aucune connexion sur le serveur : le jeton est saisi
 	account, token := "Compte pour ghcr.io", "Jeton d'accès à ghcr.io"
-	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}},
-		turn{qConnect, 0}, turn{account, "moi"}, turn{token, "SECRET-bon"}, turn{qMode, goBack{}},
+	screen = r.plays(turn{qApps, nothing}, turn{qMode, 0}, turn{qTell, byNothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}},
+		turn{account, "moi"}, turn{token, "SECRET-bon"}, turn{qRecap, goBack{}},
 		turn{qConnect, enter(0)}, // la connexion saisie n'est pas redemandée
-		turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+		turn{qRecap, 0})
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
 	}
-	mustHave(t, screen(), "✓ Connexion            Garder le compte moi")
-	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Contains(got, "SECRET") || strings.Count(got, "Connexion réussie") != 1 {
+	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Contains(got, "SECRET") || strings.Count(got, "✓ Connexion            ghcr.io, compte moi, vérifiée\n") != 1 {
 		t.Fatalf("écran :\n%s", got)
 	}
 
 	r = privateRig(t)
 	r.vars["SUDO_USER"] = "" // une saisie abandonnée ne laisse rien à l'écran
-	screen = r.plays(turn{qApps, nothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}}, turn{qConnect, 0}, turn{account, goBack{}},
-		turn{qConnect, 1}, turn{qMode, 0}, turn{qAlert, ""}, turn{qPage, 1}, turn{qRecap, 0})
+	screen = r.plays(turn{qApps, nothing}, turn{qMode, 0}, turn{qTell, byNothing}, turn{qConnect, 0}, turn{account, "moi"}, turn{token, goBack{}}, turn{account, goBack{}},
+		turn{qConnect, 1}, turn{qRecap, 0})
 	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "" {
 		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
 	}
-	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Count(got, "✓ Connexion  ") != 1 {
+	if got := screen(); strings.Contains(got, "✓ Compte ") || strings.Count(got, "✓ Connexion            ghcr.io, à configurer plus tard\n") != 1 {
 		t.Fatalf("écran :\n%s", got)
+	}
+
+	r = privateRig(t)
+	r.vars["SUDO_USER"] = "" // un jeton refusé, ou oublié, se corrige sur place ; le nom du compte est gardé
+	screen = r.plays(turn{qApps, nothing}, turn{qMode, 0}, turn{qTell, byNothing}, turn{qConnect, 0}, turn{account, ""}, turn{account, "moi"}, turn{token, "SECRET-faux"},
+		turn{token, ""}, turn{token, goBack{}}, turn{account, enterText("moi")}, turn{token, "SECRET-bon"}, turn{qRecap, 0})
+	var warned []string
+	secret := r.env.AskSecret
+	r.env.AskSecret = func(p palette, in *secretInput) error {
+		warned = append(warned, in.label+" : "+in.warn)
+		if got := screen(); strings.Contains(got, "Ajouter un compte") || in.label == "Jeton" && strings.Count(got, "✓ Compte               moi\n") != 1 || strings.Contains(got, "vérification…") {
+			t.Errorf("au-dessus de la saisie :\n%s", got)
+		}
+		return secret(p, in)
+	}
+	if code := r.run("init"); code != 0 || r.logged("ghcr.io") != "moi:SECRET-bon" {
+		t.Fatalf("code %d, enregistré %q\n%s", code, r.logged("ghcr.io"), screen())
+	}
+	refused := "Connexion refusée par ghcr.io, ou ce compte n'a pas accès à ces images. Rien n'a été enregistré."
+	if want := []string{"Compte : ", "Compte : Saisissez le nom du compte. Échap revient au choix précédent.", "Jeton : ", "Jeton : " + refused,
+		"Jeton : Saisissez le jeton. Échap revient au nom du compte.", "Compte : ", "Jeton : "}; !slices.Equal(warned, want) {
+		t.Fatalf("messages :\n%s", strings.Join(warned, "\n"))
+	}
+	if got := screen(); strings.Contains(got, "refusée") || strings.Contains(got, "✓ Compte ") {
+		t.Fatalf("à la fin :\n%s", got)
+	}
+}
+
+// Les comptes proposés : une simple liste de noms ; d'où vient la connexion, seulement si deux ont le même nom.
+func TestOffers(t *testing.T) {
+	for _, c := range []struct {
+		saved []login
+		want  []reply
+	}{
+		{[]login{{user: "moi", from: "ubuntu"}}, []reply{{"moi", ""}}},
+		{[]login{{user: "moi", from: "ubuntu"}, {user: "lui", from: "root"}}, []reply{{"moi", ""}, {"lui", ""}}},
+		{[]login{{user: "moi", from: "ubuntu"}, {user: "moi", from: "root"}}, []reply{{"moi", "connexion de ubuntu"}, {"moi", "connexion de root"}}},
+		{[]login{{user: "moi"}, {user: "moi", from: "root"}}, []reply{{"moi", "connexion saisie"}, {"moi", "connexion de root"}}},
+		{[]login{{user: "ghp_x", from: "root"}}, []reply{{"Compte enregistré", ""}}},
+	} {
+		if got := offers(c.saved); !slices.Equal(got, c.want) {
+			t.Errorf("%+v : %q", c.saved, got)
+		}
 	}
 }
 
@@ -302,8 +395,8 @@ func TestInitAgainGoesBack(t *testing.T) {
 	r.writeCfg("[edge]\n")
 	url, hits := hookServer(t)
 	const timer = "Activer la vérification automatique ?"
-	screen := r.plays(turn{qAlert, url}, turn{timer, 1}, turn{qPage, goBack{}}, turn{timer, enter(1)}, turn{qPage, goBack{}}, turn{timer, goBack{}},
-		turn{qAlert, ""}, turn{timer, 0}, turn{qPage, 1})
+	screen := r.plays(turn{timer, 1}, turn{qTell, goBack{}}, turn{timer, enter(1)}, turn{qTell, byMessage}, turn{qAlert, goBack{}}, turn{qTell, goBack{}},
+		turn{timer, 0}, turn{qTell, enter(byMessage)}, turn{qAlert, url})
 	if code := r.run("init"); code != 0 || !slices.Contains(r.docker.mutated, enableTimer) || r.webhook() != url+"\n" || len(*hits) != 1 {
 		t.Fatalf("code %d, %v, messages %v\n%s", code, r.docker.mutated, *hits, screen())
 	}
@@ -357,10 +450,14 @@ func openTerminal(t *testing.T) (master, tty *os.File) {
 	return master, tty
 }
 
-// Avec un vrai terminal : l'écran quitté et la réponse précédente s'effacent, la question revient à la même place.
-func TestInitGoesBackAtARealTerminal(t *testing.T) {
+// touch : ce qui doit être à l'écran, puis la touche.
+type touch struct{ wait, key string }
+
+// atTerminal lance « init --dry-run » dans un vrai terminal et y joue ces touches ; seen reçoit l'écran avant chacune. Rend l'écran final.
+func (r *rig) atTerminal(touches []touch, seen func(i int, screen string)) string {
+	t := r.t
+	t.Helper()
 	master, tty := openTerminal(t)
-	r := newInitRig(t)
 	r.env.Stdin, r.env.Stdout, r.env.IsTerminal = tty, tty, isTerminal
 	var mu sync.Mutex
 	var raw strings.Builder
@@ -379,12 +476,7 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 	screen := func() string { mu.Lock(); defer mu.Unlock(); return screenOf(raw.String()) }
 	done := make(chan int, 1)
 	go func() { done <- r.run("--dry-run", "init") }()
-	first := ""
-	for i, s := range []struct{ wait, key string }{ // l'écran attendu, puis la touche
-		{"3 applications sélectionnées", "\r"}, {qMode, "\x1b[B"}, {"▌ L'installer", "\r"}, {qDelay, "\r"}, {qHours, "\x1b"}, {qDelay, "\x1b"}, {qMode, "\x1b"},
-		{"3 applications sélectionnées", "\r"}, {"▌ L'installer", "\x1b[A"}, {"▌ Me prévenir", "\r"}, {qAlert, "\x1b"}, {"▌ Me prévenir", "\r"}, {qAlert, "\r"}, {qPage, "\r"},
-		{"▌ Enregistrer", "\r"},
-	} {
+	for i, s := range touches {
 		limit := time.Now().Add(10 * time.Second)
 		for !strings.Contains(screen(), s.wait) {
 			if time.Now().After(limit) {
@@ -392,14 +484,7 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		switch got := screen(); i {
-		case 0:
-			first = got
-		case 7:
-			if got != first {
-				t.Fatalf("la première question revient telle quelle :\n%s\n--- au lieu de\n%s", got, first)
-			}
-		}
+		seen(i, screen())
 		time.Sleep(20 * time.Millisecond) // ce qui est tapé avant la question est oublié
 		if _, err := master.WriteString(s.key); err != nil {
 			t.Fatal(err)
@@ -408,8 +493,28 @@ func TestInitGoesBackAtARealTerminal(t *testing.T) {
 	if code := <-done; code != 0 {
 		t.Fatalf("code %d\n%s", code, screen())
 	}
-	got := screen()
-	if strings.Contains(got, "✓ Délai") || strings.Count(got, "✓ Nouvelles versions ") != 1 || strings.Count(got, "✓ Applications ") != 1 {
+	return screen()
+}
+
+// Avec un vrai terminal : l'écran quitté et la réponse précédente s'effacent, la question revient à la même place.
+func TestInitGoesBackAtARealTerminal(t *testing.T) {
+	first := ""
+	got := newInitRig(t).atTerminal([]touch{
+		{"3 applications sélectionnées", "\r"}, {qMode, "\x1b[B"}, {"▌ L'installer", "\r"}, {qDelay, "\r"}, {qHours, "\x1b"}, {qDelay, "\x1b"}, {qMode, "\x1b"},
+		{"3 applications sélectionnées", "\r"}, {"▌ L'installer", "\x1b[A"}, {"▌ Me prévenir", "\r"}, {qTell, "\x1b"}, {"▌ Me prévenir", "\r"}, {qTell, "\r"}, {qAlert, "\x1b"},
+		{qTell, "\r"}, {qAlert, "\r"}, {"▌ Enregistrer", "\r"},
+	}, func(i int, got string) {
+		switch i {
+		case 0:
+			first = got
+		case 7: // au total près : « installer automatiquement » est encore proposé, et ajoute des questions
+			if count := regexp.MustCompile(`1 sur \d|[━─]+`); count.ReplaceAllString(got, "") != count.ReplaceAllString(first, "") {
+				t.Fatalf("la première question revient telle quelle :\n%s\n--- au lieu de\n%s", got, first)
+			}
+		}
+	})
+	if strings.Contains(got, "✓ Délai") || strings.Count(got, "✓ Nouvelles versions ") != 1 || strings.Count(got, "✓ Applications ") != 1 ||
+		strings.Count(got, "✓ Pour vous prévenir ") != 1 {
 		t.Fatalf("écran :\n%s", got)
 	}
 }

@@ -11,13 +11,13 @@ import (
 )
 
 // Jeux d'essai neutres de la page (aucune donnée d'un vrai serveur : exemple.fr, example.org, 192.0.2.x). Les heures sont
-// relatives à `now`, pour que les décomptes et la frise aient toujours quelque chose à montrer.
+// relatives à `now`, pour que les décomptes et les installations prévues aient toujours quelque chose à montrer.
 //
 //	DOCKBUMP_PAGE_DEMO=/tmp/demos go test -count=1 -run TestWriteDemos ./internal/pagesrv
 //
 // écrit un dossier par jeu contenant page/page.json, prêt pour `dockbump page`.
 
-var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret", "outil", "readme"}
+var demoKinds = []string{"etats", "calme", "charge", "semaine", "plugins", "arret", "outil", "readme", "premiere", "premiere-faire"}
 
 func ep(now time.Time, d time.Duration) int64 { return now.Add(d).Unix() }
 
@@ -90,6 +90,15 @@ func demoSnapshot(kind string, now time.Time) *page.Snapshot {
 	case "calme":
 		calm("blog", "cloud", "dns", "photos", "rss")
 		s.Verdict, s.Off = green("Tout est à jour"), nil
+	case "premiere", "premiere-faire": // juste après l'installation : la limite de GitHub retarde une partie de la lecture
+		calm("agenda", "blog", "musique", "rss")
+		s.Off = nil
+		s.Verdict = page.Verdict{Tone: page.ToneBlue, Icon: page.IconClock, Title: "Première vérification en cours",
+			Parts: f(txt("Failles pas encore lues pour 3 applications"), txt(", suite "), at(page.PartClock, s.Timer.Next))}
+		if kind == "premiere-faire" {
+			s.Verdict = page.Verdict{Tone: page.ToneRed, Icon: page.IconShield, Title: "2 applications à mettre à jour", Count: 2,
+				Parts: f(txt("dont 1 pour la sécurité"), p(page.PartBreak, ""), txt("Première vérification en cours : failles pas encore lues pour 3 applications"))}
+		}
 	case "readme": // l'image du README : tout en « prévenir », comme après l'installation
 		since := func(d time.Duration) page.Part { return at(page.PartSince, ep(now, -d)) }
 		s.Apps = []page.App{

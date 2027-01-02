@@ -3,6 +3,7 @@ package updater
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/Bloopps/dockbump/internal/state"
 	"github.com/Bloopps/dockbump/internal/textutil"
@@ -17,20 +18,23 @@ const (
 	githubShare  = 50 // part que l'outil se permet : le reste est pour ce qui partage l'adresse
 	githubSlack  = 10 * 60
 	githubRetry  = 10 * 60 // après un refus, pas de nouvel essai avant ce temps
+	githubWait   = 5 * 60  // au plus, l'attente de la fin de l'heure que compte GitHub
 	kindIssues   = "issues"
+	kindFlaws    = "security-advisories"
+	kindReleases = "releases"
 )
 
-// GithubSteps : les intervalles conseillés, en heures.
-var GithubSteps = []int64{1, 2, 3, 4, 6, 8, 12, 24}
+// githubSteps : les intervalles conseillés, en heures.
+var githubSteps = []int64{1, 2, 3, 4, 6, 8, 12, 24}
 
 // GithubAdvice : le plus court intervalle (en secondes) qui permet de lire autant de listes sans jeton.
 func GithubAdvice(lists int) int64 {
-	for _, h := range GithubSteps {
+	for _, h := range githubSteps {
 		if githubFits(lists, h*3600) {
 			return h * 3600
 		}
 	}
-	return GithubSteps[len(GithubSteps)-1] * 3600
+	return githubSteps[len(githubSteps)-1] * 3600
 }
 
 func githubFits(lists int, every int64) bool { return int64(lists)*3600 <= githubShare*every }
@@ -43,13 +47,13 @@ func GithubHint(lists int, token bool) string {
 	case lists == 0:
 		return ""
 	}
-	return fmt.Sprintf("Conseillé : %s. %s.", textutil.FmtDuration(GithubAdvice(lists)), GithubNeed(lists, ""))
+	return fmt.Sprintf("Conseillé : %s. %s.", textutil.FmtDuration(GithubAdvice(lists)), githubNeed(lists))
 }
 
-// GithubNeed dit ce que demandent les applications, et la limite. about : « environ » pour une estimation.
-func GithubNeed(lists int, about string) string {
-	return fmt.Sprintf("Vos applications demandent %s%d requêtes à chaque lecture. dockbump se limite à %d par heure, car GitHub en accepte %d sans jeton",
-		about, lists, githubShare, githubHourly)
+// githubNeed dit ce que demandent les applications, et la limite.
+func githubNeed(lists int) string {
+	return fmt.Sprintf("Vos applications demandent %d requêtes à chaque lecture. dockbump se limite à %d par heure, car GitHub en accepte %d sans jeton",
+		lists, githubShare, githubHourly)
 }
 
 // githubPass : les requêtes d'une vérification.
@@ -64,12 +68,18 @@ type githubPass struct {
 	failed  int             // lectures qui n'ont pas pu être faites
 	unread  int             // parmi les lectures manquantes, celles qui n'ont encore jamais été faites
 	repos   int             // services dont le dépôt reste à chercher
+	hunted  []string        // parmi eux, ceux dont il n'a encore jamais été cherché
 	oldest  int64           // date de la plus ancienne donnée gardée faute de mieux
+
+	// ce que la recherche des dépôts a déjà demandé (repos.go)
+	images    map[string]repoAnswer // résultat, par image
+	repoLists map[string]*repoList  // dernières releases, par dépôt (en minuscules)
+	tagged    map[string]string     // release cherchée par son étiquette : nom du dépôt, "" si elle n'existe pas
 }
 
 func (u *Updater) quota() *githubPass {
 	if u.github == nil {
-		u.github = &githubPass{lists: map[string]bool{}}
+		u.github = &githubPass{lists: map[string]bool{}, images: map[string]repoAnswer{}, repoLists: map[string]*repoList{}, tagged: map[string]string{}}
 		if g := u.state.Github; g != nil {
 			u.github.queue = slices.Clone(g.Late)
 		}
@@ -93,8 +103,8 @@ func throttled(code int) bool { return code == 0 || code == 429 }
 // deux de suite, c'est GitHub.
 func (u *Updater) askGithub(path, etag string) (int, any, string) {
 	st, q := u.cfg.Settings, u.quota()
-	u.state.CountGithub(u.now())
 	code, body, newEtag := u.ghGet(st.GithubAPI+path, readTokenFile(st.GithubTokenFile), etag)
+	u.state.CountGithub(u.now()) // après la réponse : l'heure de GitHub a commencé au plus tard maintenant
 	if !throttled(code) {
 		q.refused = 0
 		return code, body, newEtag
@@ -105,9 +115,25 @@ func (u *Updater) askGithub(path, etag string) (int, any, string) {
 	return code, body, newEtag
 }
 
+// room dit si une requête tient dans la part de l'heure, une fois servies les rank requêtes qui passent avant elle. La vérification
+// automatique part parfois quelques secondes avant que finisse l'heure entamée par la précédente. Elle attend alors cette fin : ses lectures
+// seraient sinon reportées d'une heure.
+func (u *Updater) room(rank int) bool {
+	now := u.now()
+	if rank < githubShare-u.state.GithubCalled(now) {
+		return true
+	}
+	left := u.state.GithubEnds(now) - now
+	if !u.patient || rank >= githubShare || left > githubWait {
+		return false
+	}
+	u.sleep(time.Duration(left) * time.Second)
+	return true
+}
+
 // mayAsk : une requête de plus est permise.
 func (u *Updater) mayAsk() bool {
-	return !u.quota().down && (u.hasToken() || u.state.GithubCalled(u.now()) < githubShare)
+	return !u.quota().down && (u.hasToken() || u.room(0))
 }
 
 // mayRead : la liste peut être lue maintenant ; sinon elle attend son tour, dans l'ordre d'arrivée. Sans cette file, les mêmes passeraient
@@ -117,18 +143,39 @@ func (u *Updater) mayRead(key, kind string) bool {
 	if u.hasToken() || kind == kindIssues {
 		return true
 	}
-	left := githubShare - u.state.GithubCalled(u.now())
-	place := slices.Index(q.queue, key)
-	if place < 0 {
-		place = len(q.queue) // après toutes celles qui attendent
-	} else if place < left {
-		q.queue = slices.Delete(q.queue, place, place+1)
+	rank := slices.Index(q.queue, key)
+	if rank < 0 {
+		rank = len(q.queue) // après toutes celles qui attendent
 	}
-	if place < left {
-		return true
+	if !u.room(rank) {
+		q.late = append(q.late, key)
+		return false
 	}
-	q.late = append(q.late, key)
-	return false
+	q.served(key)
+	return true
+}
+
+// served : la liste n'attend plus (son tour est venu, ou la recherche du dépôt vient de la lire) ; sa place revient aux suivantes.
+func (q *githubPass) served(key string) {
+	q.queue = slices.DeleteFunc(q.queue, func(k string) bool { return k == key })
+}
+
+// seek retient un service dont le dépôt reste à chercher. known : un résultat précédent sert en attendant.
+func (q *githubPass) seek(name string, known bool) {
+	q.repos++
+	if !known {
+		q.hunted = append(q.hunted, name)
+	}
+}
+
+// waits : cette liste n'a encore jamais été lue et son tour n'est pas venu (limite de GitHub, ou GitHub muet pour tous). Un dépôt qui
+// échoue quand les autres répondent n'attend rien : c'est un échec, dit comme tel.
+func waits[T any](q *githubPass, cache map[string]*state.Feed[T], repo, kind string) bool {
+	rec := cache[repo]
+	if rec != nil && rec.Ok {
+		return false
+	}
+	return slices.Contains(q.late, repo+"/"+kind) || (rec != nil && rec.Failed() && (rec.Err == 429 || (rec.Err == 0 && q.down)))
 }
 
 // miss retient une lecture qui n'a pas été faite, et l'âge de ce qu'on garde à la place.
@@ -176,7 +223,7 @@ func (u *Updater) githubFacts() {
 		return
 	}
 	set, advice := textutil.FmtDuration(every), textutil.FmtDuration(GithubAdvice(lists))
-	text := GithubNeed(lists, "") + fmt.Sprintf(". Intervalle conseillé : %s (réglage actuel : %s)", advice, set)
+	text := githubNeed(lists) + fmt.Sprintf(". Intervalle conseillé : %s (réglage actuel : %s)", advice, set)
 	u.add(secCheck, Fact{Mark: MarkInfo, Who: "GitHub", Text: text,
 		More: []string{"Pour le régler, ouvrez « Réglages communs », « Réglages avancés », puis « Lecture de GitHub » :", "sudo dockbump edit"}})
 	u.alert(false, []string{"lecture-github:" + set + ":" + advice}, "Lecture de GitHub : intervalle conseillé, "+advice,
