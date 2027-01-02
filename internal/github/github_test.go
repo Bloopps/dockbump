@@ -114,15 +114,15 @@ func TestReleasesEndpointAcceptsLargeBodies(t *testing.T) {
 	if list, _ := body.([]any); len(list) != 1 || list[0].(map[string]any)["tag_name"] != "v1.0.0" {
 		t.Errorf("corps : %.80v", body)
 	}
-	if code, _, _ := Get(srv.URL+"/repos/big/x/security-advisories?per_page=50", "", ""); code != 0 {
+	if code, _, _ := Get(srv.URL+"/repos/big/x/security-advisories?per_page=50", "", ""); code != TooLarge {
 		t.Errorf("la limite des avis reste de 2 Mio : %d", code)
 	}
-	// Dépassement de la limite des releases (8 Mio) : un échec, jamais un JSON tronqué.
+	// Dépassement de la limite des releases (8 Mio) : un échec qui porte son nom (GitHub n'est pas en panne), jamais un JSON tronqué.
 	huge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`[{"body": "` + strings.Repeat("x", 9<<20) + `"}]`))
 	}))
 	defer huge.Close()
-	if code, _, _ := Get(huge.URL+"/repos/a/b/releases?per_page=30", "", ""); code != 0 {
+	if code, body, _ := Get(huge.URL+"/repos/a/b/releases?per_page=30", "", ""); code != TooLarge || body != nil {
 		t.Errorf("au-delà de 8 Mio : %d", code)
 	}
 }

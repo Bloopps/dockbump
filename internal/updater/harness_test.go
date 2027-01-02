@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/Bloopps/dockbump/internal/config"
 	"github.com/Bloopps/dockbump/internal/dockerx"
 	"github.com/Bloopps/dockbump/internal/fakeworld"
+	"github.com/Bloopps/dockbump/internal/github"
 	"github.com/Bloopps/dockbump/internal/notify"
 	"github.com/Bloopps/dockbump/internal/registry"
 	"github.com/Bloopps/dockbump/internal/smoke"
@@ -99,7 +101,10 @@ type env struct {
 	digCalls []string          // étiquettes demandées au registre
 	hubDesc  map[string]string // image (telle que dans le compose) -> description Docker Hub
 	hubErr   error             // panne de Docker Hub
+	hubCalls []string          // descriptions demandées à Docker Hub
 	absent   map[string]bool   // images que le registre ne connaît pas (Available faux)
+	// ghLong : dépôts aux notes très longues ; au-delà de ce nombre de releases, la réponse dépasse la limite de lecture.
+	ghLong map[string]int
 	// ports : « ip:port » -> réponses successives (la dernière reste) ; absent : fermé. portCalls : adresses sondées.
 	ports     map[string][]smoke.PortResult
 	portCalls []string
@@ -122,6 +127,7 @@ func (f fakeFinder) VersionOf(image, digest string) (registry.Match, error) {
 }
 
 func (f fakeFinder) Description(image string) (string, error) {
+	f.b.hubCalls = append(f.b.hubCalls, image)
 	if f.b.hubErr != nil {
 		return "", f.b.hubErr
 	}
@@ -160,7 +166,7 @@ func newBase(t *testing.T) *env {
 	t.Helper()
 	b := &env{t: t, tmp: t.TempDir(), clock: &clock{t: 1_000_000}, world: fakeworld.New(), minutes: 180,
 		httpCodes: map[string]int{}, ports: map[string][]smoke.PortResult{}, gh: map[string]ghReply{}, ghRel: map[string]ghReply{}, ghGlobal: map[string]ghReply{},
-		ghIssues: map[string]ghReply{}, heads: map[string]int{}}
+		ghIssues: map[string]ghReply{}, heads: map[string]int{}, ghLong: map[string]int{}}
 	b.urlFile = filepath.Join(b.tmp, "notify_url")
 	if err := os.WriteFile(b.urlFile, []byte("https://discord.test/api/webhooks/1/SECRET-TOKEN\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -226,9 +232,19 @@ func (b *env) ghGet(url, token, etag string) (int, any, string) {
 	}
 	if repo, _, isIssues := strings.Cut(strings.SplitN(url, "/repos/", 2)[1], "/issues?"); isIssues {
 		rep, ok = b.ghIssues[repo]
-	} else if strings.Contains(url, "/releases?") {
+	} else if _, page, isList := strings.Cut(url, "/releases?per_page="); isList {
 		repo := strings.SplitN(strings.SplitN(url, "/repos/", 2)[1], "/releases", 2)[0]
 		rep, ok = b.ghRel[repo]
+		n, err := strconv.Atoi(page)
+		if err != nil {
+			b.t.Fatalf("adresse inattendue : %s", url)
+		}
+		if most := b.ghLong[repo]; most > 0 && n > most {
+			return github.TooLarge, nil, ""
+		}
+		if list, _ := rep.body.([]any); len(list) > n {
+			rep.body = list[:n]
+		}
 	} else {
 		repo := strings.SplitN(strings.SplitN(url, "/repos/", 2)[1], "/security-advisories", 2)[0]
 		rep, ok = b.gh[repo]

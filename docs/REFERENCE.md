@@ -499,16 +499,20 @@ d'abord, 3 au plus). GitHub tranche :
   propriétaire, et si l'image n'en désigne pas un autre dans ses étiquettes ;
 - **aucun** : rien n'est lu ; `list` le dit.
 
-Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image (refait à chaque nouvelle
-image, sinon chaque semaine s'il est certain, chaque jour sinon). Une panne n'est pas mémorisée ; GitHub injoignable ou limite de
-requêtes atteinte suspend la détection jusqu'à la vérification suivante. Un dépôt détecté qui change donne une
-alerte unique « Dépôt GitHub changé ».
+Le nom retenu est celui que donne GitHub (renommage suivi). Résultat mémorisé par service et par image : refait à chaque nouvelle
+image, sinon chaque semaine s'il est certain, chaque jour sinon. Chaque image a son heure, pour que tout ne soit pas revérifié en même temps.
+Une panne n'est pas mémorisée ; GitHub injoignable ou limite de requêtes atteinte suspend la détection jusqu'à la vérification suivante. Un
+dépôt détecté qui change donne une alerte unique « Dépôt GitHub changé ».
+
+La recherche lit les 30 dernières releases de chaque candidat. Une version plus ancienne est demandée par son tag. Rien n'est demandé deux fois
+pendant une vérification : ni pour plusieurs services du même dépôt, ni pour les notes de version, qui reprennent la liste déjà lue.
 
 ## Limite de GitHub
 
 Sans jeton, GitHub accepte 60 requêtes par heure pour toute votre adresse internet. Chaque dépôt suivi en demande deux par lecture : ses failles et
-ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 50 par heure ; le reste est pour ce qui partage votre adresse.
+ses notes de version. dockbump compte ses requêtes et se limite à 50 par heure ; le reste est pour ce qui partage votre adresse.
 
+- **À l'installation** : la recherche des dépôts s'ajoute à la première lecture. Avec une trentaine de services, tout est lu en deux vérifications.
 - **Jusqu'à 25 dépôts environ** : tout est relu chaque heure. Il n'y a rien à régler.
 - **Au-delà** : dockbump étale les lectures d'une vérification à l'autre, celles qui attendent depuis le plus longtemps d'abord. `check` et une notification unique
   conseillent un intervalle, calculé d'après vos applications ; `init` le règle dès l'installation. Pour le régler : `sudo dockbump edit`,
@@ -523,7 +527,8 @@ ses notes de version. dockbump compte ses requêtes et n'en fait jamais plus de 
 | au-delà | `6h`, `8h`, `12h` ou `1d` |
 
 La recherche des nouvelles versions ne dépend pas de ce réglage : elle interroge le registre des images, toutes les heures. Les issues des plugins
-Traefik en installation automatique ne sont jamais reportées. Avec un jeton GitHub (`/etc/dockbump/github_token`), il n'y a ni étalement ni conseil.
+Traefik en installation automatique ne sont jamais reportées, même au-delà de 50 requêtes : elles peuvent bloquer une installation. Avec un jeton
+GitHub (`/etc/dockbump/github_token`), il n'y a ni étalement ni conseil.
 
 Si GitHub refuse une requête ou ne répond plus, dockbump arrête de l'interroger pour cette vérification, garde ce qu'il a déjà lu, le dit en
 une ligne et reprend à la vérification suivante.
@@ -636,7 +641,8 @@ image.
 
 1. Dépôt lu : `depot`, à défaut le dépôt détecté. dockbump lit `GET /repos/{dépôt}/releases`, avec les mêmes ETag, le même jeton et
    la même fréquence que les avis. La première lecture demande les 30 dernières releases ; ensuite les 10 dernières ; 30 de
-   nouveau après 7 jours sans lecture complète. Un échec de l'API n'est jamais une erreur.
+   nouveau après 7 jours sans lecture complète. Si ces 30 releases dépassent 8 Mo (des notes très longues), dockbump lit les 10
+   dernières. Un échec de l'API n'est jamais une erreur.
 2. Version en cours : voir « Détections ». Illisible : **une seule information « Notes de version non lues »**, aucune note lue.
 3. Sont considérées les releases **strictement plus récentes** que la version en cours. Brouillons, pré-versions (drapeau GitHub
    ou tag `-rc1`) et tags illisibles sont ignorés.

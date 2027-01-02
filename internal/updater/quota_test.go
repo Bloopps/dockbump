@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Bloopps/dockbump/internal/fakeworld"
 	"github.com/Bloopps/dockbump/internal/state"
 )
 
@@ -320,4 +321,127 @@ func TestQuota_RepoDetectionStopsAtTheShare(t *testing.T) {
 	b.cycle(u, true)
 	b.eq(u.state.Repos["traefik"].Repo, "traefik/traefik")
 	b.eq(len(b.githubFact(u)), 0)
+}
+
+// crowd : n applications dont le dépôt est à chercher. La description de chaque image cite d'abord un dépôt absent et un dépôt sans release,
+// puis le bon, dont la version en cours est plus ancienne que sa liste : cinq requêtes par recherche, et deux listes ensuite.
+func (b *env) crowd(n int) []M {
+	b.hubDesc = map[string]string{}
+	var services []M
+	for i := range n {
+		repo := fmt.Sprintf("acme/app%02d", i)
+		services = append(services, b.app(fmt.Sprintf("app%02d", i), repo+":latest", 1, ""))
+		b.hubDesc[repo+":latest"] = fmt.Sprintf("https://github.com/acme/none%02d https://github.com/acme/docker%02d https://github.com/%s", i, i, repo)
+		b.ghRel[fmt.Sprintf("acme/docker%02d", i)] = ghReply{200, []any{}, ""}
+		b.versions(repo, 30, "v1.4.0")
+	}
+	return services
+}
+
+// La recherche des dépôts compte chaque requête, même au milieu d'une application : jamais plus de 50, et tout finit par être trouvé et lu.
+// L'outil attend son tour comme les autres.
+func TestQuota_TheRepoSearchNeverGoesAboveTheShare(t *testing.T) {
+	b := newTool(t, "notify", "v0.2.1").env
+	u := b.make(b.crowd(18))
+	u.state.Github = &state.GithubUse{Calls: []state.GithubCalls{{At: b.clock.now(), N: 3}}} // la limite tombe au milieu d'une application
+	var found, asked []int
+	for range 5 {
+		b.ghCalls = nil
+		b.cycle(u, true)
+		asked, found = append(asked, len(b.ghCalls)), append(found, len(u.state.Repos))
+		for _, f := range b.githubFact(u) {
+			b.eq(f.Mark, MarkInfo, "ni refus ni panne : "+f.Text)
+		}
+		b.clock.days(60.0 / 1440)
+	}
+	b.eq(found, []int{9, 18, 18, 18, 18})
+	b.eq(asked, []int{47, 50, 37, 36, 36}, "90 pour la recherche, puis les listes ; les notes lues par la recherche ne sont pas redemandées")
+	for name, r := range u.state.Repos {
+		b.eq(r.Level, "certain", name)
+		b.ok(u.state.Advisories[r.Repo].Ok && u.state.Releases[r.Repo].Ok, name)
+	}
+	b.in("dockbump 0.2.0 → 0.2.1", b.allPosts())
+}
+
+// Trop d'applications : la demande de l'outil pour lui-même ne dépasse pas la limite, et passe quand même à son tour.
+func TestQuota_TheToolWaitsForItsTurn(t *testing.T) {
+	b := newRel(t)
+	r := newTool(t, "notify", "v0.2.1")
+	b.tool, b.toolRel = r.tool, r.toolRel
+	u := b.many(40)
+	var at []int
+	for i := range 24 {
+		b.ghCalls = nil
+		b.cycle(u, true)
+		b.ok(len(b.ghCalls) <= 50, fmt.Sprint(len(b.ghCalls)))
+		for _, c := range b.ghCalls {
+			if strings.HasSuffix(c.url, "/releases/latest") {
+				at = append(at, i)
+			}
+		}
+		b.ok(i < 2 || strings.Contains(facts(u.View().New), "dockbump"), "une lecture reportée n'efface pas ce qu'on sait")
+		b.clock.days(60.0 / 1440)
+	}
+	b.ok(len(at) >= 3 && at[0] <= 2, fmt.Sprint(at))
+	for i := 1; i < len(at); i++ {
+		b.ok(at[i]-at[i-1] <= 8, fmt.Sprint(at))
+	}
+}
+
+// Les services d'une même image partagent la réponse, même quand la part de l'heure est dépensée entre les deux.
+func TestQuota_TheSameImageNeedsNoOtherRequest(t *testing.T) {
+	b := newBase(t)
+	services := []M{b.app("web", "acme/web:latest", 1, "acme/web"), b.app("other", "acme/other:latest", 2, "acme/other"), b.app("worker", "acme/web:latest", 1, "acme/web")}
+	b.versions("acme/web", 1, "v1.4.0")
+	b.versions("acme/other", 1, "v1.4.0")
+	u := b.make(services)
+	u.state.Github = &state.GithubUse{Calls: []state.GithubCalls{{At: b.clock.now(), N: 49}}}
+	b.cycle(u, true)
+	b.eq(b.asked(), []string{"acme/web/releases?per_page=30"})
+	b.ok(u.state.Repos["web"] != nil && u.state.Repos["worker"] != nil && u.state.Repos["other"] == nil)
+	b.eq(u.quota().hunted, []string{"other"})
+}
+
+// Une liste qui attendait et que la recherche vient de lire laisse sa place à la suivante.
+func TestQuota_AListReadByTheSearchLeavesTheQueue(t *testing.T) {
+	b := newBase(t)
+	kw := M{"mode": "notify", "release_notes": true, "advisories": []string{"acme/fixed"}}
+	b.world.Add("fixed", "/stack/fixed", "fixed", "acme/fixed:latest", 1, fakeworld.WithVersion("1.4.0"))
+	services := []M{svcN("fixed", "/stack/fixed", "", kw), b.app("web", "acme/web:latest", 2, "acme/web")}
+	b.versions("acme/web", 1, "v1.4.0")
+	b.versions("acme/fixed", 1, "v1.4.0")
+	u := b.make(services)
+	u.state.Github = &state.GithubUse{Calls: []state.GithubCalls{{At: b.clock.now(), N: 48}}, Late: []string{"acme/web/releases", "acme/fixed/releases"}}
+	b.cycle(u, true)
+	b.eq(b.asked(), []string{"acme/web/releases?per_page=30", "acme/fixed/releases?per_page=30"})
+	b.eq(u.state.Github.Late, []string{"acme/fixed/security-advisories", "acme/web/security-advisories"})
+}
+
+// Une installation entière trouvée le même jour : la revérification de ses dépôts ne retarde la lecture d'aucune faille, à aucune heure de la
+// semaine suivante.
+func TestQuota_TheRecheckNeverDelaysTheFlaws(t *testing.T) {
+	b := newBase(t)
+	u := b.make(b.crowd(18))
+	start, checks := b.clock.now(), map[string]int{}
+	for i := range 8*24 + 1 {
+		b.ghCalls = nil
+		b.cycle(u, true)
+		again := 0
+		for name, r := range u.state.Repos {
+			if i > 2 && r.At == b.clock.now() {
+				again++
+				checks[name]++
+			}
+		}
+		b.ok(again <= 2, fmt.Sprintf("heure %d : %d revérifications à la fois", i, again))
+		b.ok(len(b.ghCalls) <= 50, fmt.Sprint(len(b.ghCalls)))
+		for name, f := range u.state.Advisories {
+			if i > 2 && f.Fetched != b.clock.now() {
+				t.Fatalf("heure %d : les failles de %s n'ont pas été relues", i, name)
+			}
+		}
+		b.clock.days(60.0 / 1440)
+	}
+	b.eq(len(checks), 18, "toutes revérifiées dans la semaine")
+	b.ok(b.clock.now()-start > 8*day)
 }

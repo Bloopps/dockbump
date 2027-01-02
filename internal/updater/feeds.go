@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Bloopps/dockbump/internal/github"
 	"github.com/Bloopps/dockbump/internal/state"
 	"github.com/Bloopps/dockbump/internal/textutil"
 )
@@ -54,6 +55,9 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 		return rec.Items
 	}
 	code, body, etag := u.askGithub("/repos/"+repo+"/"+path, rec.Etag)
+	if code == github.TooLarge && path == releasesPath(releasesFirst) && u.mayAsk() { // notes très longues : les dernières seulement
+		code, body, etag = u.askGithub("/repos/"+repo+"/"+releasesPath(releasesNext), rec.Etag)
+	}
 	list, isList := body.([]any)
 	switch {
 	case code == 304 && rec.Ok:
@@ -62,13 +66,7 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 		}
 		rec.Fetched, rec.Err, rec.Tried = now, 0, 0
 	case code == 200 && isList:
-		items := make([]T, 0, len(list))
-		for _, a := range list {
-			if c, ok := compact(a); ok {
-				items = append(items, c)
-			}
-		}
-		rec = &state.Feed[T]{Ok: true, Fetched: now, Etag: etag, Items: items}
+		rec = &state.Feed[T]{Ok: true, Fetched: now, Etag: etag, Items: compactAll(list, compact)}
 		if meta != nil {
 			meta(rec)
 		}
@@ -91,6 +89,17 @@ func pollFeed[T any](u *Updater, cache map[string]*state.Feed[T], repo, path str
 	}
 	cache[repo] = rec
 	return rec.Items
+}
+
+// compactAll réduit une liste GitHub à ses éléments utilisables.
+func compactAll[T any](list []any, compact func(any) (T, bool)) []T {
+	items := make([]T, 0, len(list))
+	for _, v := range list {
+		if c, ok := compact(v); ok {
+			items = append(items, c)
+		}
+	}
+	return items
 }
 
 // advisories : avis publiés par le dépôt. Une plage qui se contredit s'arrête à sa version corrigée
@@ -131,8 +140,11 @@ func (u *Updater) latestCachedRelease(repo string) string {
 
 // releases : dernières releases du dépôt (compactées) : 30 à la première lecture (historique), puis 10 seulement, car
 // on ne cherche que les nouveautés ; 30 de nouveau si la dernière lecture complète a plus de 7 jours.
-// 404 : dépôt sans release lisible, ce n'est pas une erreur.
+// 404 : dépôt sans release lisible, ce n'est pas une erreur. Ce que la recherche du dépôt vient de lire n'est pas redemandé.
 func (u *Updater) releases(repo string) []textutil.Release {
+	if l := u.quota().repoLists[strings.ToLower(repo)]; l != nil && l.feed != nil {
+		u.state.Releases[repo] = l.feed
+	}
 	rec := u.state.Releases[repo]
 	if rec == nil {
 		rec = &state.Feed[textutil.Release]{}
@@ -144,7 +156,7 @@ func (u *Updater) releases(repo string) []textutil.Release {
 		n = releasesFirst
 	}
 	lastFull := rec.Full
-	return pollFeed(u, u.state.Releases, repo, fmt.Sprintf("releases?per_page=%d", n), textutil.CompactRelease,
+	return pollFeed(u, u.state.Releases, repo, releasesPath(n), textutil.CompactRelease,
 		"notes de version", []int{404}, func(f *state.Feed[textutil.Release]) {
 			if full {
 				f.Full = now
@@ -153,6 +165,9 @@ func (u *Updater) releases(repo string) []textutil.Release {
 			}
 		})
 }
+
+// releasesPath : adresse des n dernières releases, après celle du dépôt.
+func releasesPath(n int) string { return fmt.Sprintf("%s?per_page=%d", kindReleases, n) }
 
 func (u *Updater) labels(target string) map[string]any {
 	r := u.sh("docker", "image", "inspect", "--format", "{{json .Config.Labels}}", target)
@@ -202,6 +217,8 @@ func githubDown(code int) string {
 		return "GitHub refuse l'accès (HTTP 403)"
 	case 429:
 		return "limite de requêtes de GitHub atteinte"
+	case github.TooLarge:
+		return "réponse de GitHub trop longue pour être lue"
 	}
 	return fmt.Sprintf("GitHub a répondu HTTP %d", code)
 }

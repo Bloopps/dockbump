@@ -105,6 +105,12 @@ func (u *Updater) toolRelease(fresh bool) *state.ToolRelease {
 		u.quota().miss(rec.Fetched, rec.Tag != "")
 		return nil
 	}
+	if !fresh && !u.mayRead(selfupdate.Repo+"/latest", "latest") { // part de l'heure dépensée : à son tour, comme les listes
+		if rec.Tag == "" {
+			return nil
+		}
+		return rec
+	}
 	code, body, etag := u.askGithub("/repos/"+selfupdate.Repo+"/releases/latest", rec.Etag)
 	switch {
 	case code == 304 && rec.Tag != "":

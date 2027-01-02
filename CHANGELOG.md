@@ -25,9 +25,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 
 ### Changé
 
-- dockbump ne fait jamais plus de 50 requêtes par heure à GitHub sans jeton (la limite est de 60). Avec beaucoup d'applications, il étale ses
+- dockbump se limite à 50 requêtes par heure à GitHub sans jeton (GitHub en accepte 60). Avec beaucoup d'applications, il étale ses
   lectures d'une vérification à l'autre. Tant que la première lecture n'est pas finie, la page web titre « Première
   vérification en cours » au lieu de « Tout est à jour », et dit pour combien d'applications les failles n'ont pas encore été lues.
+- Recherche du dépôt GitHub de chaque application : plus de deux fois moins de requêtes. Une seule lecture sert à tous les services du même dépôt
+  et aux notes de version. Après l'installation, les dépôts sont revérifiés un par un au fil de la semaine, et non plus tous à la même heure.
 - La vérification automatique garde le même décalage d'une heure à l'autre. Avant, il changeait à chaque fois : deux vérifications pouvaient tomber
   dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`.
 - Les proxys d'accès à Docker (`socket-proxy`) sont suivis comme toute application, et `init` les propose. Avant, ils étaient écartés d'office : ni leurs
@@ -118,6 +120,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
   comme certaines.
 - Dépôt GitHub : quand deux dépôts d'un même propriétaire ont publié la version installée (un agent et son serveur, par exemple), celui qui
   porte le nom de l'image est choisi. Avant, dockbump vous demandait de choisir et montrait les failles de l'autre.
+- Dépôt GitHub : les images jointes et les liens de parrainage d'une description Docker Hub ne sont plus pris pour des dépôts.
+- Notes de version : quand elles sont très longues, dockbump lit les dix dernières. Avant, il croyait que GitHub ne répondait plus.
 - Limite de GitHub atteinte : `check` le dit en une seule ligne, au lieu d'une par dépôt. La lecture est vraiment reprise à la vérification suivante ;
   avant, elle pouvait attendre une heure de plus. Un dépôt qui refuse l'accès n'empêche plus de lire les autres.
 - `edit` : l'explication d'un réglage avancé n'est plus écrite deux fois.

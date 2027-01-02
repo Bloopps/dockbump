@@ -5,9 +5,8 @@
 package sources
 
 import (
-	"fmt"
-	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -50,6 +49,11 @@ var (
 	hubLinkRE = regexp.MustCompile(`(?i)github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100})`)
 )
 
+// reserved : premiers mots d'une adresse que GitHub garde pour ses propres pages (images jointes, parrainages, organisations…).
+// Aucun compte ne peut porter ces noms : ce qui suit n'est jamais un dépôt.
+var reserved = []string{"apps", "collections", "features", "marketplace", "orgs", "settings", "sponsors", "stars", "topics",
+	"user-attachments", "users"}
+
 // GitHubRepo extrait « propriétaire/dépôt » d'une adresse GitHub (`https://github.com/o/r`, `…/r.git`,
 // `git@github.com:o/r.git`, `github.com/o/r/tree/main`…). false si ce n'est pas un dépôt GitHub.
 func GitHubRepo(s string) (string, bool) {
@@ -75,7 +79,7 @@ func GitHubRepo(s string) (string, bool) {
 
 func check(owner, repo string) (string, bool) {
 	repo = strings.TrimSuffix(strings.TrimRight(repo, "."), ".git")
-	if !ownerRE.MatchString(owner) || !repoRE.MatchString(repo) || repo == "." || repo == ".." {
+	if !ownerRE.MatchString(owner) || !repoRE.MatchString(repo) || repo == "." || repo == ".." || slices.Contains(reserved, strings.ToLower(owner)) {
 		return "", false
 	}
 	return owner + "/" + repo, true
@@ -182,34 +186,54 @@ type Result struct {
 	Others []string // autres candidats confirmés eux aussi (ambiguïté : le niveau tombe à Probable)
 }
 
-// GetFunc lit l'API GitHub : chemin (`/repos/o/r/releases/tags/v1`) -> code HTTP (0 : réseau) et JSON décodé.
-type GetFunc func(path string) (int, any)
+// Listing : les dernières releases d'un dépôt. Vide : le dépôt n'existe pas, ou n'en publie aucune.
+type Listing struct {
+	Repo string   // nom canonique donné par GitHub (renommage suivi)
+	Tags []string // leurs étiquettes, telles qu'écrites, sans les brouillons
+	More bool     // il peut y en avoir de plus anciennes
+}
+
+// Reader lit GitHub. Une erreur (réseau, limite de requêtes, réponse inattendue) n'est pas une réponse : à réessayer plus tard.
+type Reader interface {
+	// Latest donne les dernières releases d'un dépôt.
+	Latest(repo string) (Listing, error)
+	// Tagged cherche une release par son étiquette, même ancienne, et donne le nom canonique du dépôt. "" : elle n'existe pas.
+	Tagged(repo, tag string) (string, error)
+}
 
 // Resolve valide les candidats auprès de GitHub.
 //
 //   - Certain : le dépôt publie une release dont l'étiquette est la version de l'image (`v1.2.3` ou `1.2.3`).
 //     Si plusieurs candidats le sont, celui qui porte le nom de l'image l'emporte (voir sameName) ; à défaut, le premier
 //     (source la plus fiable) est retenu au niveau Probable, les autres sont donnés dans Others : jamais d'accélération
-//     sur un cas ambigu.
+//     sur un cas ambigu. Tous les candidats sont donc examinés, même quand le premier convient.
 //   - Probable : version inconnue ou absente des releases ; premier candidat qui existe et publie des releases.
 //   - None : aucun candidat valide (dépôt absent, ou sans aucune release : dépôt d'empaquetage, par exemple).
 //
-// Une erreur (réseau, limite de débit, réponse inattendue) n'est pas une réponse : à réessayer plus tard.
-func Resolve(get GetFunc, image string, cands []Candidate, version string) (Result, error) {
+// Une erreur de gh arrête la recherche et est rendue telle quelle.
+func Resolve(gh Reader, image string, cands []Candidate, version string) (Result, error) {
 	var confirmed []Result
-	if version != "" {
-		for _, c := range cands {
-			for _, tag := range tagForms(version) {
-				code, body := get("/repos/" + c.Repo + "/releases/tags/" + url.PathEscape(tag))
-				if code == 404 {
-					continue
-				}
-				if code != 200 {
-					return Result{}, ghError(code)
-				}
-				confirmed = append(confirmed, Result{Repo: canonical(body, c.Repo), Level: Certain, Source: c.Source})
-				break
-			}
+	fallback := Result{Level: None}
+	for _, c := range cands {
+		l, err := gh.Latest(c.Repo)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(l.Tags) == 0 && !l.More {
+			continue
+		}
+		if fallback.Level == None {
+			fallback = Result{Repo: l.Repo, Level: Probable, Source: c.Source}
+		}
+		if version == "" {
+			break // rien à confirmer : les candidats suivants n'y changeraient rien
+		}
+		repo, err := publishes(gh, l, version)
+		if err != nil {
+			return Result{}, err
+		}
+		if repo != "" {
+			confirmed = append(confirmed, Result{Repo: repo, Level: Certain, Source: c.Source})
 		}
 	}
 	if r, ok := sameName(confirmed, image); ok {
@@ -227,24 +251,25 @@ func Resolve(get GetFunc, image string, cands []Candidate, version string) (Resu
 		}
 		return r, nil
 	}
-	for _, c := range cands {
-		code, body := get("/repos/" + c.Repo + "/releases?per_page=1")
-		if code == 404 {
-			continue
-		}
-		if code != 200 {
-			return Result{}, ghError(code)
-		}
-		list, ok := body.([]any)
-		if !ok {
-			return Result{}, fmt.Errorf("GitHub : réponse inattendue")
-		}
-		if len(list) == 0 {
-			continue // dépôt sans release
-		}
-		return Result{Repo: canonical(list[0], c.Repo), Level: Probable, Source: c.Source}, nil
+	return fallback, nil
+}
+
+// publishes donne le nom du dépôt s'il a publié une release pour cette version de l'image, sinon "". La liste déjà lue répond presque
+// toujours ; une version plus ancienne est demandée par son étiquette.
+func publishes(gh Reader, l Listing, version string) (string, error) {
+	forms := tagForms(version)
+	if slices.ContainsFunc(forms, func(tag string) bool { return slices.Contains(l.Tags, tag) }) {
+		return l.Repo, nil
 	}
-	return Result{Level: None}, nil
+	if !l.More {
+		return "", nil
+	}
+	for _, tag := range forms {
+		if repo, err := gh.Tagged(l.Repo, tag); repo != "" || err != nil {
+			return repo, err
+		}
+	}
+	return "", nil
 }
 
 // sameName départage plusieurs dépôts qui publient tous la version de l'image, par hasard : l'image « acme/agent » vient de
@@ -303,30 +328,3 @@ func tagForms(version string) []string {
 	}
 	return forms
 }
-
-// canonical : nom du dépôt d'après l'adresse de la release (GitHub suit les renommages) ; sinon le candidat.
-func canonical(release any, fallback string) string {
-	if m, ok := release.(map[string]any); ok {
-		if u, ok := m["html_url"].(string); ok {
-			if r, ok := GitHubRepo(u); ok {
-				return r
-			}
-		}
-	}
-	return fallback
-}
-
-// GitHubError : GitHub n'a pas répondu (Code 0) ou a répondu autre chose que 200 / 404.
-type GitHubError struct{ Code int }
-
-func (e *GitHubError) Error() string {
-	if e.Code == 0 {
-		return "GitHub injoignable"
-	}
-	return fmt.Sprintf("GitHub : réponse HTTP %d", e.Code)
-}
-
-// Throttled : GitHub injoignable ou limite de débit atteinte (429, voir github.Get) ; insister ne servirait à rien.
-func (e *GitHubError) Throttled() bool { return e.Code == 0 || e.Code == 429 }
-
-func ghError(code int) error { return &GitHubError{Code: code} }

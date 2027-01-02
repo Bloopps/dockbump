@@ -408,6 +408,28 @@ func TestReleaseNotes_HistoryOnceThenOnlyTheLatestReleases(t *testing.T) {
 	b.eq(last(), url("10"))
 }
 
+// Des notes très longues : l'historique dépasse la limite de lecture, les dernières releases suffisent. Il n'est redemandé qu'une semaine après.
+func TestReleaseNotes_AHistoryTooLongToReadFallsBackToTheLatest(t *testing.T) {
+	b := newRel(t)
+	b.versions("traefik/traefik", 20)
+	b.ghLong["traefik/traefik"] = 10
+	u := b.mkRel(rel{})
+	pass := func(want ...string) {
+		t.Helper()
+		b.ghCalls = nil
+		b.cycle(u, true)
+		b.eq(b.asked(), want)
+		b.eq(len(u.state.Releases["traefik/traefik"].Items), 10)
+		b.eq(len(b.githubFact(u)), 0, "GitHub n'est pas en panne")
+		b.notIn("notes de version).", facts(u.View().Check), "et la lecture a réussi")
+		b.clock.days(2.0 / 24)
+	}
+	pass("traefik/traefik/releases?per_page=30", "traefik/traefik/releases?per_page=10")
+	pass("traefik/traefik/releases?per_page=10")
+	b.clock.days(8)
+	pass("traefik/traefik/releases?per_page=30", "traefik/traefik/releases?per_page=10")
+}
+
 func TestReleaseNotes_AFailedFirstReadIsRetriedWithTheFullHistory(t *testing.T) {
 	b := newRel(t)
 	b.ghRel["traefik/traefik"] = ghReply{500, nil, ""}

@@ -68,11 +68,16 @@ type githubPass struct {
 	repos   int             // services dont le dépôt reste à chercher
 	hunted  []string        // parmi eux, ceux dont il n'a encore jamais été cherché
 	oldest  int64           // date de la plus ancienne donnée gardée faute de mieux
+
+	// ce que la recherche des dépôts a déjà demandé (repos.go)
+	images    map[string]repoAnswer // résultat, par image
+	repoLists map[string]*repoList  // dernières releases, par dépôt (en minuscules)
+	tagged    map[string]string     // release cherchée par son étiquette : nom du dépôt, "" si elle n'existe pas
 }
 
 func (u *Updater) quota() *githubPass {
 	if u.github == nil {
-		u.github = &githubPass{lists: map[string]bool{}}
+		u.github = &githubPass{lists: map[string]bool{}, images: map[string]repoAnswer{}, repoLists: map[string]*repoList{}, tagged: map[string]string{}}
 		if g := u.state.Github; g != nil {
 			u.github.queue = slices.Clone(g.Late)
 		}
@@ -132,6 +137,11 @@ func (u *Updater) mayRead(key, kind string) bool {
 	}
 	q.late = append(q.late, key)
 	return false
+}
+
+// served : la liste vient d'être lue autrement (recherche du dépôt) ; sa place revient aux suivantes.
+func (q *githubPass) served(key string) {
+	q.queue = slices.DeleteFunc(q.queue, func(k string) bool { return k == key })
 }
 
 // seek retient un service dont le dépôt reste à chercher. known : un résultat précédent sert en attendant.
