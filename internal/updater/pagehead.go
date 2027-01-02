@@ -12,6 +12,56 @@ import (
 
 // Instantané de la page, l'ensemble : la réponse en tête, les installations prévues, ce qui n'est pas suivi, les réglages.
 
+// headline : la réponse en tête de page. Tant que des failles n'ont encore jamais été lues, rien ne permet de dire « tout est à jour » :
+// une ligne le dit, et elle devient le titre quand il n'y a rien à faire.
+func (c *composer) headline(apps []*pageApp) page.Verdict {
+	v, n := verdict(apps), 0
+	for _, a := range apps {
+		if c.u.unread(a) {
+			n++
+		}
+	}
+	if n == 0 {
+		return v
+	}
+	const title = "Première vérification en cours"
+	what := "ailles pas encore lues pour " + some(n, "application", "applications")
+	if v.Tone != page.ToneGreen {
+		if len(v.Parts) > 0 {
+			v.Parts = append(v.Parts, page.Part{K: page.PartBreak})
+		}
+		v.Parts = append(v.Parts, text(title+" : f"+what))
+		return v
+	}
+	v = page.Verdict{Tone: page.ToneBlue, Icon: page.IconClock, Title: title, Parts: frag(text("F" + what))}
+	if c.next != 0 {
+		v.Parts = append(v.Parts, text(", suite "), livePart(page.PartClock, c.next))
+	}
+	return v
+}
+
+// unread : une partie des failles ou des notes de version de l'application n'a encore jamais été lue, parce que son tour n'est pas venu.
+// Un service dont les failles ne peuvent pas être suivies n'attend rien : sa ligne le dit déjà.
+func (u *Updater) unread(a *pageApp) bool {
+	q := u.quota()
+	waiting := func(flaws, notes []string) bool {
+		return slices.ContainsFunc(flaws, func(r string) bool { return waits(q, u.state.Advisories, r, kindFlaws) }) ||
+			slices.ContainsFunc(notes, func(r string) bool { return waits(q, u.state.Releases, r, kindReleases) })
+	}
+	return slices.ContainsFunc(a.svcs, func(s *pageSvc) bool {
+		if !isActive(s.e) || s.gap == gapVersion || s.gap == gapShort {
+			return false
+		}
+		var notes []string
+		if s.e.Svc.ReleaseNotes {
+			notes = s.e.notesRepos()
+		}
+		return slices.Contains(q.hunted, s.e.Svc.Name) || waiting(s.e.advisoryRepos(), notes)
+	}) || slices.ContainsFunc(a.units, func(n *unit) bool {
+		return n.plug != nil && n.plug.Repo != "" && waiting([]string{n.plug.Repo}, []string{n.plug.Repo})
+	})
+}
+
 // verdict répond à « y a-t-il quelque chose à faire ? » : le plus pressant d'abord, une phrase et au plus un complément.
 func verdict(apps []*pageApp) page.Verdict {
 	pick := func(f func(*pageApp) bool) []*pageApp {

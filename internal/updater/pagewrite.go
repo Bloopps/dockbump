@@ -91,7 +91,7 @@ func (u *Updater) pageSnapshot(cmd string, start int64, exit int, evals []*Eval)
 			snap.Apps = append(snap.Apps, a.out)
 		}
 	}
-	snap.Verdict = verdict(apps)
+	snap.Verdict = c.headline(apps)
 	snap.Plan = plan(apps)
 	snap.Off = u.off(apps, evals)
 	snap.Settings = c.settings(apps)

@@ -1049,11 +1049,20 @@ func TestPage_APluginWhoseFirstReadingIsPostponedIsNotCalledUnreadable(t *testin
 	for range githubShare {
 		u.state.CountGithub(u.now())
 	}
-	b.voit(b.snap(u, false), "traefik", `
+	s := b.snap(u, false)
+	b.voit(s, "traefik", `
 		part | 3.6.2 | Plugin pas encore vérifié
 		* part crowdsec-bouncer-traefik-plugin | 1.7.1
 		  Suivi : première lecture de GitHub en cours, suite à la prochaine vérification
 		= traefik 3.6.2 [v3.6]`)
+	b.eq(verdictText(s), "blue | Première vérification en cours | Failles pas encore lues pour 1 application")
+
+	// l'image est lue, il ne reste que le plugin : l'application compte encore
+	b.clock.days(0.05)
+	for range githubShare - 2 {
+		u.state.CountGithub(u.now())
+	}
+	b.in("pas encore lues pour 1 application", verdictText(b.snap(u, false)))
 
 	b.clock.days(0.05) // plus d'une heure après : le plugin est lu
 	b.voit(b.snap(u, false), "traefik", `
@@ -1065,10 +1074,108 @@ func TestPage_APluginWhoseFirstReadingIsPostponedIsNotCalledUnreadable(t *testin
 	delete(u.state.Releases, repo)
 	b.ghRel[repo] = ghReply{500, nil, ""}
 	b.clock.days(0.05)
-	s := b.snap(u, false)
+	s = b.snap(u, false)
 	if got := vue(s, appNamed(t, s, "traefik")); !strings.Contains(got, "Plugin non suivi : versions GitHub illisibles") {
 		t.Errorf("échec de lecture mal dit :\n%s", got)
 	}
+}
+
+// « Tout est à jour » ne se dit pas de failles jamais lues : tant que la limite de GitHub retarde la première lecture, l'en-tête le dit.
+func TestPage_TheHeadlineSaysTheFirstReadingIsNotOver(t *testing.T) {
+	b := newBase(t)
+	for i, n := range []string{"one", "two", "mute"} {
+		opts := []fakeworld.AddOpt{fakeworld.WithVersion("1.0.0")}
+		if n == "mute" {
+			opts = nil // version illisible : ses failles ne seront jamais lues, elle n'attend rien
+		}
+		b.world.Add(n, "/stack/"+n, n, "example.org/"+n+":1", i+1, opts...)
+		b.world.Registry["example.org/"+n+":1"] = manifest(i + 1)
+		b.gh["example/"+n] = ghReply{200, []any{}, "e"}
+	}
+	b.gh["example/one"] = ghReply{200, []any{b.adv(advGHSA(ghsaA), advSev("high"), advRange("< 1.1.0"))}, "e"}
+	of := func(names ...string) (l []M) {
+		for _, n := range names {
+			l = append(l, svcN(n, "/stack/"+n, "", M{"mode": "notify", "advisories": []string{"example/" + n}, "release_notes": false}))
+		}
+		return l
+	}
+	spend := func(u *Updater, n int) {
+		for range n {
+			u.state.CountGithub(u.now())
+		}
+	}
+	u := b.mkPage(of("one", "two", "mute"))
+	spend(u, githubShare)
+	b.eq(verdictText(b.snap(u, false)), "blue | Première vérification en cours | Failles pas encore lues pour 2 applications")
+	b.world.Systemctl = fmt.Sprintf("ActiveState=active\nNextElapseUSecRealtime=@%d\n", b.clock.t+1800)
+	s := b.snap(u, false)
+	b.eq(s.Verdict.Icon, page.IconClock)
+	b.eq(s.Verdict.Parts[1:], []page.Part{{K: page.PartText, T: ", suite "}, {K: page.PartClock, At: b.clock.t + 1800}}, "l'heure de la suite, quand elle est connue")
+
+	// la lecture avance : la faille trouvée passe devant, l'application restante est dite dessous
+	b.clock.days(0.05)
+	spend(u, githubShare-1)
+	s = b.snap(u, false)
+	b.eq(s.Verdict.Tone+" | "+s.Verdict.Title, "red | 1 application à mettre à jour")
+	b.eq(s.Verdict.Parts[len(s.Verdict.Parts)-1].T, "Première vérification en cours : failles pas encore lues pour 1 application")
+	b.eq(s.Verdict.Parts[len(s.Verdict.Parts)-2].K, page.PartBreak)
+
+	b.clock.days(0.05)
+	if got := verdictText(b.snap(u, false)); strings.Contains(got, "Première") {
+		t.Errorf("tout est lu : %s", got)
+	}
+
+	// une lecture retardée plus tard garde l'ancien contenu : ce n'est plus une première lecture
+	b.clock.days(0.05)
+	spend(u, githubShare)
+	if got := verdictText(b.snap(u, false)); strings.Contains(got, "Première") {
+		t.Errorf("relecture retardée : %s", got)
+	}
+}
+
+// Le dépôt d'une application n'a pas encore été cherché : ses failles n'ont pas été lues non plus.
+func TestPage_TheHeadlineCountsAnApplicationWhoseRepoIsStillToBeFound(t *testing.T) {
+	b := newDetect(t, "https://github.com/traefik/traefik")
+	b.releasesOf("traefik/traefik", "e1", release(b.clock, "v3.6.2", ""))
+	b.gh["traefik/traefik"] = ghReply{200, []any{}, "e"}
+	u := b.mkPage([]M{svc(M{"mode": "notify"})})
+	for range githubShare {
+		u.state.CountGithub(u.now())
+	}
+	s := b.snap(u, false)
+	b.in("Première vérification en cours", verdictText(s))
+	b.in("ailles pas encore lues pour 1 application", verdictText(s))
+	b.clock.days(0.05)
+	if got := verdictText(b.snap(u, false)); strings.Contains(got, "Première") {
+		t.Errorf("le dépôt est trouvé et lu : %s", got)
+	}
+}
+
+// Un dépôt qui échoue seul n'est pas une première lecture en cours : l'en-tête resterait bloqué dessus.
+func TestPage_ARepoThatAlwaysFailsDoesNotFreezeTheHeadline(t *testing.T) {
+	for _, c := range []struct {
+		code  int
+		first bool // GitHub refuse tout le monde : la lecture reprendra
+	}{{404, false}, {500, false}, {0, false}, {429, true}} {
+		b := newBase(t)
+		b.world.Add("one", "/stack/one", "one", "example.org/one:1", 1, fakeworld.WithVersion("1.0.0"))
+		b.world.Registry["example.org/one:1"] = manifest(1)
+		b.gh["example/one"] = ghReply{c.code, nil, ""}
+		u := b.mkPage([]M{svcN("one", "/stack/one", "", M{"mode": "notify", "advisories": []string{"example/one"}, "release_notes": false})})
+		if got := verdictText(b.snap(u, false)); strings.Contains(got, "Première") != c.first {
+			t.Errorf("HTTP %d : %s", c.code, got)
+		}
+	}
+	// plus aucune réponse, pour personne : c'est le réseau, la lecture reprendra
+	b := newBase(t)
+	var list []M
+	for i, n := range []string{"one", "two"} {
+		b.world.Add(n, "/stack/"+n, n, "example.org/"+n+":1", i+1, fakeworld.WithVersion("1.0.0"))
+		b.world.Registry["example.org/"+n+":1"] = manifest(i + 1)
+		b.gh["example/"+n] = ghReply{0, nil, ""}
+		list = append(list, svcN(n, "/stack/"+n, "", M{"mode": "notify", "advisories": []string{"example/" + n}, "release_notes": false}))
+	}
+	b.in("pour 2 applications", verdictText(b.snap(b.mkPage(list), false)))
 }
 
 // ── pied de page, services écartés, ordre, historique ───────────────────────

@@ -18,6 +18,8 @@ const (
 	githubSlack  = 10 * 60
 	githubRetry  = 10 * 60 // après un refus, pas de nouvel essai avant ce temps
 	kindIssues   = "issues"
+	kindFlaws    = "security-advisories"
+	kindReleases = "releases"
 )
 
 // githubSteps : les intervalles conseillés, en heures.
@@ -64,6 +66,7 @@ type githubPass struct {
 	failed  int             // lectures qui n'ont pas pu être faites
 	unread  int             // parmi les lectures manquantes, celles qui n'ont encore jamais été faites
 	repos   int             // services dont le dépôt reste à chercher
+	hunted  []string        // parmi eux, ceux dont il n'a encore jamais été cherché
 	oldest  int64           // date de la plus ancienne donnée gardée faute de mieux
 }
 
@@ -129,6 +132,24 @@ func (u *Updater) mayRead(key, kind string) bool {
 	}
 	q.late = append(q.late, key)
 	return false
+}
+
+// seek retient un service dont le dépôt reste à chercher. known : un résultat précédent sert en attendant.
+func (q *githubPass) seek(name string, known bool) {
+	q.repos++
+	if !known {
+		q.hunted = append(q.hunted, name)
+	}
+}
+
+// waits : cette liste n'a encore jamais été lue et son tour n'est pas venu (limite de GitHub, ou GitHub muet pour tous). Un dépôt qui
+// échoue quand les autres répondent n'attend rien : c'est un échec, dit comme tel.
+func waits[T any](q *githubPass, cache map[string]*state.Feed[T], repo, kind string) bool {
+	rec := cache[repo]
+	if rec != nil && rec.Ok {
+		return false
+	}
+	return slices.Contains(q.late, repo+"/"+kind) || (rec != nil && rec.Failed() && (rec.Err == 429 || (rec.Err == 0 && q.down)))
 }
 
 // miss retient une lecture qui n'a pas été faite, et l'âge de ce qu'on garde à la place.

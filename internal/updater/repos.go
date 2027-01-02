@@ -44,7 +44,7 @@ func (u *Updater) detectRepos(evals []*Eval) {
 				e.useRepo(prev)
 			}
 			if !fresh {
-				u.quota().repos++
+				u.quota().seek(svc.Name, prev != nil)
 			}
 			continue
 		}
@@ -57,7 +57,7 @@ func (u *Updater) detectRepos(evals []*Eval) {
 			var ge *sources.GitHubError
 			if errors.As(err, &ge) && ge.Throttled() { // dit en une ligne (githubFacts)
 				halted = true
-				u.quota().repos++
+				u.quota().seek(svc.Name, prev != nil)
 				u.quota().stopped = true
 				u.log("  détection des dépôts GitHub suspendue jusqu'à la prochaine vérification (un jeton GitHub relève la limite de débit)")
 				continue

@@ -144,7 +144,7 @@ func (u *Updater) pluginAlert(e *Eval, all []traefik.Plugin, p traefik.Plugin) *
 	if latestTag == "" {
 		rec := u.state.Releases[repo]
 		info.UpToDate = rec != nil && rec.Ok && len(rec.Items) > 0 // un dépôt sans release lisible (404) ne dit rien
-		info.Unread = rec == nil || (!rec.Ok && !rec.Failed())
+		info.Unread = waits(u.quota(), u.state.Releases, repo, kindReleases)
 		return info
 	}
 	link := fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, latestTag)

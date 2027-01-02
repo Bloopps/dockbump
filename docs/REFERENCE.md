@@ -822,7 +822,8 @@ français ; les heures sont des secondes epoch UTC ; les liens sont construits p
 
 ## Page web (`dockbump page`)
 
-Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Puis les applications par
+Une page web en lecture seule. En tête, une réponse : tout est à jour, rien à faire, ou ce qu'il y a à faire. Tant que la limite de GitHub
+retarde la première lecture des failles, elle dit « Première vérification en cours » et pour combien d'applications. Puis les applications par
 groupe : **Problèmes**, **Sécurité**, **Nouvelles versions**, **Suivi incomplet**, **À jour**. Une ligne dit quoi et quand ; un toucher ouvre
 la fiche (tag, failles, issues, notes, services, historique). « Installations prévues » place sur un axe ce que
 dockbump installera seul. Tout ce qu'elle affiche vient de dockbump, déjà composé (voir « Instantané de la page ») ; le navigateur ne

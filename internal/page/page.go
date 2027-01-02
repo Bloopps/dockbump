@@ -86,6 +86,7 @@ const (
 	IconWarn   = "warn"
 	IconUp     = "up"
 	IconCheck  = "check"
+	IconClock  = "clock" // première lecture de GitHub pas encore finie
 )
 
 // Snapshot : l'instantané complet.

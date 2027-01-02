@@ -26,7 +26,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), les num
 ### Changé
 
 - dockbump ne fait jamais plus de 50 requêtes par heure à GitHub sans jeton (la limite est de 60). Avec beaucoup d'applications, il étale ses
-  lectures d'une vérification à l'autre. Sur la page web, un plugin Traefik qui attend la sienne est « pas encore vérifié ».
+  lectures d'une vérification à l'autre. Tant que la première lecture n'est pas finie, la page web titre « Première
+  vérification en cours » au lieu de « Tout est à jour », et dit pour combien d'applications les failles n'ont pas encore été lues.
 - La vérification automatique garde le même décalage d'une heure à l'autre. Avant, il changeait à chaque fois : deux vérifications pouvaient tomber
   dans la même heure de GitHub et dépasser sa limite. Pour l'appliquer à une installation existante : `sudo dockbump migrate`.
 - Les proxys d'accès à Docker (`socket-proxy`) sont suivis comme toute application, et `init` les propose. Avant, ils étaient écartés d'office : ni leurs
